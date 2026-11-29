@@ -30,7 +30,7 @@ l.appendChild(document.createTextNode(' ' + p[1]));
 toggles.appendChild(l);
 });
 
-function act(label, o) { send(o); setStatus('sent ' + label); }
+function act(label, o) { send(o); setStatus(state.online ? 'sent ' + label : 'sent ' + label + ' - NO DEVICE'); }
 
 document.getElementById('addPlace').onclick = function () {
 if (!last) { setStatus('no fix yet'); return; }

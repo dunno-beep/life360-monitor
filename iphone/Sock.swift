@@ -1,0 +1,62 @@
+import Foundation
+
+final class Sock {
+    static let shared = Sock()
+    private var task: URLSessionWebSocketTask?
+    private var timer: DispatchSourceTimer?
+    private var backoff: TimeInterval = 3
+    private let q = DispatchQueue(label: "sock")
+
+    func start() { q.async { if self.task == nil { self.connect() } } }
+
+    private func connect() {
+        guard let u = URL(string: "ws://\(Config.relayHost):\(Config.relayPort)") else { return }
+        var r = URLRequest(url: u)
+        r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
+        let t = URLSession.shared.webSocketTask(with: r)
+        task = t
+        t.resume()
+        listen(t)
+        arm()
+    }
+
+    private func arm() {
+        timer?.cancel()
+        let d = DispatchSource.makeTimerSource(queue: q)
+        d.schedule(deadline: .now() + 30, repeating: 30)
+        d.setEventHandler { [weak self] in
+            guard let self else { return }
+            guard let t = self.task else { self.connect(); return }
+            t.sendPing { err in
+                if err != nil { self.q.async { self.task = nil; self.connect() } }
+            }
+        }
+        d.resume()
+        timer = d
+    }
+
+    private func listen(_ t: URLSessionWebSocketTask) {
+        t.receive { [weak self] res in
+            guard let self else { return }
+            switch res {
+            case .failure:
+                self.q.async {
+                    self.task = nil
+                    self.backoff = min(self.backoff * 2, 60)
+                    DispatchQueue.global().asyncAfter(deadline: .now() + self.backoff) { self.connect() }
+                }
+            case .success:
+                self.listen(t)
+            }
+        }
+    }
+
+    func send(_ b64: String) {
+        q.async {
+            guard let t = self.task else { return }
+            t.send(.string(b64)) { err in
+                if err != nil { self.q.async { self.task = nil; self.connect() } }
+            }
+        }
+    }
+}

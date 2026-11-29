@@ -125,7 +125,7 @@ wss.on('connection', (ws, req) => {
       if (!r) return;
       const m = r.json;
       if (m.type === 'photo') state.photo = m.b64;
-      if (m.type === 'gps') state.gps = m;
+      if (m.type === 'gps' || m.type === 'loc') state.gps = m;
       if (m.type === 'keys') state.keys = m.lines;
       if (m.type === 'settings') Object.assign(state.settings, m.values || {});
       if (m.type === 'alert') {
@@ -143,6 +143,7 @@ wss.on('connection', (ws, req) => {
       for (const [k, v] of Object.entries(m)) if (k !== 'type' && k !== 'values') state.settings[k] = v;
     }
     if (device && device.readyState === 1) device.send(enc(m));
+    else ws.send(JSON.stringify({ type: 'status', online: false, note: 'no device connected' }));
     viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(m)));
   });
 });

@@ -17,6 +17,7 @@ final class Relay {
         }
         Mqtt.shared.onUp = { Outbox.shared.flush() }
         Mqtt.shared.start()
+        Sock.shared.start()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
     }
 
@@ -60,6 +61,7 @@ final class Relay {
               let s = String(data: d, encoding: .utf8),
               let e = Crypto.seal(s) else { return }
         Mqtt.shared.publish(e)
+        Sock.shared.send(e)
     }
 
     func sendPCM(_ buf: AVAudioPCMBuffer) {
