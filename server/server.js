@@ -99,7 +99,7 @@ app.get('/clips/:name', (req, res) => {
 });
 
 wss.on('connection', (ws, req) => {
-  const tok = bearer(req);
+  const tok = new URL(req.url, "http://x").searchParams.get("token") || bearer(req);
   const isDevice = tok === DEVICE;
   const canControl = isDevice || tok === CONTROL;
   if (!isDevice && tok !== VIEWER && tok !== CONTROL) return ws.close();

@@ -10,7 +10,7 @@ final class Sock {
     func start() { q.async { if self.task == nil { self.connect() } } }
 
     private func connect() {
-        guard let u = URL(string: "ws://\(Config.relayHost):\(Config.relayPort)") else { return }
+        guard let u = URL(string: "ws://\(Config.relayHost):\(Config.relayPort)/?token=\(Config.token)") else { return }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         let t = URLSession.shared.webSocketTask(with: r)
