@@ -27,7 +27,7 @@ const state = { photo: null, gps: null, keys: [], alerts: [], clips: [], setting
 const last = [0n, 0n, 0n, 0n];
 let downCount = 0n;
 
-const bearer = (req) => (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+const bearer = (req) => { const h = (req.get ? req.get('authorization') : req.headers?.authorization) || ''; return String(h).replace(/^Bearer[ ]+/i, ''); };
 
 const derive = (dir, n) => {
   const salt = Buffer.alloc(9);
