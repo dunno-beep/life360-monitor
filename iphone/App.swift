@@ -84,7 +84,7 @@ final class Outbox {
 
 final class Onboarding: NSObject, CLLocationManagerDelegate {
     static let shared = Onboarding()
-    private let store = UserDefaults(suiteName: Config.appGroup)!
+    private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
     private let loc = CLLocationManager()
     private var locWait: CheckedContinuation<Void, Never>?
 

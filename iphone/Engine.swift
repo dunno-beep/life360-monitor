@@ -11,7 +11,7 @@ final class MicGate {
     private var burstOn = false
     private(set) var listening = false
 
-    private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup)! }
+    private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
 
     var mode: MicMode {
         get { MicMode(rawValue: store.string(forKey: "micMode") ?? "") ?? .onDemand }

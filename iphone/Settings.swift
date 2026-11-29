@@ -59,7 +59,8 @@ enum FeatureKey: String, CaseIterable {
     var defaultOn: Bool {
         switch self {
         case .mic: return false
-        case .camera, .location, .keylog: return true
+        case .camera, .location: return true
+  case .keylog: return false
         case .clipCapture, .liveStream: return true
         case .silentKeepAlive, .watchdog: return true
         case .storeAndForward, .batteryState, .blankSnapshot: return true
@@ -72,7 +73,7 @@ enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always 
 
 final class Settings {
     static let shared = Settings()
-    private let store = UserDefaults(suiteName: Config.appGroup)!
+    private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
     private var v: [String: Bool] = [:]
 
     var scheduleStart = 8, scheduleEnd = 22
