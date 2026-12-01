@@ -34,8 +34,6 @@ const viewers = new Set();
 const state = { photo: null, gps: null, keys: [], alerts: [], clips: [], settings: {}, online: false };
 const last = [0n, 0n, 0n, 0n];
 
-<<<<<<< HEAD
-=======
 let downCount = 0n;
 try {
   const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
@@ -46,7 +44,6 @@ const saveDown = () => { try { fs.writeFileSync(STATE_FILE, JSON.stringify({ dow
 let saveTimer = null;
 const bumpDown = () => { downCount += 1n; if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; saveDown(); }, 2000); };
 
->>>>>>> 217622e (init)
 const bearer = (req) => { const h = (req.get ? req.get('authorization') : req.headers?.authorization) || ''; return String(h).replace(/^Bearer[ ]+/i, ''); };
 
 const derive = (dir, n) => {
@@ -126,11 +123,7 @@ app.get('/clips/:name', (req, res) => {
 const alive = new WeakMap();
 
 wss.on('connection', (ws, req) => {
-<<<<<<< HEAD
-  const tok = new URL(req.url, "http://x").searchParams.get("token") || bearer(req);
-=======
   const tok = new URL(req.url, 'http://x').searchParams.get('token') || bearer(req);
->>>>>>> 217622e (init)
   const isDevice = tok === DEVICE;
   const canControl = isDevice || tok === CONTROL;
   if (!isDevice && tok !== VIEWER && tok !== CONTROL) {

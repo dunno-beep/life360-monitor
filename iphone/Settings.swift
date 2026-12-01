@@ -61,12 +61,7 @@ enum FeatureKey: String, CaseIterable {
         switch self {
         case .mic: return false
         case .camera, .location: return true
-<<<<<<< HEAD
-  case .keylog: return false
-  case .keylog: return false
-=======
         case .keylog: return false
->>>>>>> 217622e (init)
         case .clipCapture, .liveStream: return true
         case .silentKeepAlive, .watchdog: return true
         case .relayWatchdog: return true
@@ -133,7 +128,7 @@ final class Settings {
         if let x = d["vadSensitivity"] as? Double { vadSensitivity = x; store.set(x, forKey: "vadSens") }
         if let x = d["vadHangover"]    as? Double { vadHangover    = x; store.set(x, forKey: "vadHang") }
         if let x = d["vadAlert"]       as? Bool   { vadAlert       = x; store.set(x, forKey: "vadAlert") }
-        if let x = d["micMode"] as? String, let m = MicMode(rawValue: x) {
+        if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }
         Relay.shared.sendJSON(["type": "settings", "values": snapshot as [String: Any]], log: false)
@@ -209,14 +204,14 @@ enum Permissions {
         case .screenTime:
             return AuthorizationCenter.shared.authorizationStatus == .approved
                 ? nil : "Screen Time not authorised (FamilyControls)"
-        case .relayWatchdog:
-            let s = RelayHealth.shared.state
-            return (s == "up" || s == "off") ? nil : "relay \(s)"
         case .clipCapture:
             return Settings.shared.isOn(.mic) ? nil : "Clip capture needs the mic enabled"
         case .keylog:
             let seen = UserDefaults(suiteName: Config.appGroup)?.double(forKey: "kb_seen") ?? 0
             return seen > 0 ? nil : "Keyboard not enabled - Settings > General > Keyboard"
+        case .relayWatchdog:
+            let s = RelayHealth.shared.state
+            return (s == "up" || s == "off") ? nil : "relay \(s)"
         default:
             return nil
         }

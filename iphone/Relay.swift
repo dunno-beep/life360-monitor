@@ -18,11 +18,6 @@ final class Relay {
         Mqtt.shared.onUp = { Outbox.shared.flush() }
         Mqtt.shared.start()
         Sock.shared.start()
-<<<<<<< HEAD
-        Sock.shared.start()
-        Sock.shared.start()
-=======
->>>>>>> 217622e (init)
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
     }
 
@@ -71,10 +66,6 @@ final class Relay {
               let e = Crypto.seal(s) else { return }
         Mqtt.shared.publish(e)
         Sock.shared.send(e)
-<<<<<<< HEAD
-        Sock.shared.send(e)
-=======
->>>>>>> 217622e (init)
     }
 
     private func sendSockOnly(_ o: [String: Any]) {

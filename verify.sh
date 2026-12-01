@@ -24,6 +24,7 @@ ck "tailnet probe"       "grep -q '100.64.0.0/10' iphone/Tailnet.swift"
 ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
 ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
+ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo
