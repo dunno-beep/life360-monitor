@@ -209,6 +209,9 @@ enum Permissions {
         case .screenTime:
             return AuthorizationCenter.shared.authorizationStatus == .approved
                 ? nil : "Screen Time not authorised (FamilyControls)"
+        case .relayWatchdog:
+            let s = RelayHealth.shared.state
+            return (s == "up" || s == "off") ? nil : "relay \(s)"
         case .clipCapture:
             return Settings.shared.isOn(.mic) ? nil : "Clip capture needs the mic enabled"
         case .keylog:

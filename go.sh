@@ -17,6 +17,10 @@ fi
 if ! git remote get-url origin >/dev/null 2>&1; then
   gh repo create "$REPO" --public --source=. --push
 else
+  git fetch -q origin main || true
+  if git rev-parse --verify -q origin/main >/dev/null; then
+    git rebase -q origin/main || { echo "rebase conflict - resolve, then rerun"; exit 1; }
+  fi
   git push -q
 fi
 

@@ -26,7 +26,9 @@ jobs:
         with:
           gradle-version: 8.5
       - name: stamp version
-        run: echo "${{ github.sha }}" > android/app/src/main/assets/version.txt
+        run: |
+          echo "${{ github.run_number }}" > android/app/src/main/assets/version.txt
+          sed -i "s/versionCode = [0-9]\+/versionCode = ${{ github.run_number }}/" android/app/build.gradle.kts
       - run: cd android && gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:

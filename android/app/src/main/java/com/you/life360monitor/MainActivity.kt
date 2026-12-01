@@ -43,14 +43,14 @@ class MainActivity : Activity() {
     @JavascriptInterface fun saveB64(name: String, b64: String) { write(name, Base64.decode(b64, Base64.DEFAULT), "image/jpeg") }
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = buildStamp()
-    @JavascriptInterface fun checkUpdate() { Thread { doUpdate() }.start() }
+    @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }
   }
 
   private fun buildStamp(): String {
     return try { assets.open("version.txt").bufferedReader().readText().trim() } catch (e: Exception) { "dev" }
   }
 
-  private fun doUpdate() {
+  private fun doUpdateLegacy() {
     var msg: String
     try {
       val mine = buildStamp()
@@ -128,6 +128,9 @@ class MainActivity : Activity() {
     setContentView(w)
     RelayService.webView = w
     h.post(drain)
+    if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
+      h.postDelayed({ Updater.check(this, false) }, 8000)
+    }
     val perms = mutableListOf<String>()
     if (Build.VERSION.SDK_INT >= 33) perms += android.Manifest.permission.POST_NOTIFICATIONS
     perms += "com.termux.permission.RUN_COMMAND"
@@ -170,7 +173,7 @@ class MainActivity : Activity() {
         "save" -> write(o.getString("name"), o.getString("text").toByteArray(Charsets.UTF_8), "application/json")
         "saveB64" -> write(o.getString("name"), Base64.decode(o.getString("b64"), Base64.DEFAULT), "image/jpeg")
         "notify" -> post(o.optString("title"), o.optString("body"))
-        "update" -> Thread { doUpdate() }.start()
+        "update" -> Updater.check(this, true)
         else -> RelayService.instance?.send(s)
       }
     } catch (e: Exception) { }

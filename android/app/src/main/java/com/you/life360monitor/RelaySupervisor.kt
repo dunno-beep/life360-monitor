@@ -67,8 +67,8 @@ object RelaySupervisor {
         if (!running) return
 
         when {
-            !installed(ctx, TERMUX_PKG) -> { set(State.FATAL, "Termux not installed"); return }
-            !installed(ctx, TS_PKG)     -> { set(State.FATAL, "Tailscale not installed"); return }
+            !installed(ctx, TERMUX_PKG) -> { set(State.FATAL, "Termux not installed"); schedule(60_000); return }
+            !installed(ctx, TS_PKG)     -> { set(State.FATAL, "Tailscale not installed"); schedule(60_000); return }
             !tailnetUp()                -> { set(State.WAIT_TAILNET, "waiting for tailnet"); schedule(5_000); return }
             healthy()                   -> { fails = 0; set(State.UP, ""); schedule(POLL_MS); return }
             state == State.OFF          -> { set(State.STARTING, "starting"); fire(ctx); schedule(6_000); return }
@@ -80,7 +80,7 @@ object RelaySupervisor {
 
         val now = System.currentTimeMillis()
         if (now < nextAt) { schedule(nextAt - now); return }
-        if (attempts >= 20) { set(State.FATAL, "gave up after 20 restarts"); return }
+        if (attempts >= 20) { attempts = 0; set(State.FATAL, "cooling down"); schedule(300_000); return }
         attempts++
         val backoff = minOf(15_000L * attempts, 300_000L)
         nextAt = now + backoff

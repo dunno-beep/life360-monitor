@@ -77,6 +77,16 @@ final class Relay {
 >>>>>>> 217622e (init)
     }
 
+    private func sendSockOnly(_ o: [String: Any]) {
+        var body = o
+        body["proto"] = proto
+        if body["dev"] == nil { body["dev"] = Dev.id }
+        guard let d = try? JSONSerialization.data(withJSONObject: body),
+              let t = String(data: d, encoding: .utf8),
+              let e = Crypto.seal(t) else { return }
+        Sock.shared.send(e)
+    }
+
     func sendPCM(_ buf: AVAudioPCMBuffer) {
         guard let copy = buf.copy() as? AVAudioPCMBuffer else { return }
         audioQ.async {
@@ -86,6 +96,7 @@ final class Relay {
             for i in 0..<n { pcm[i] = Int16(max(-1, min(1, ch[i])) * 32767) }
             let data = pcm.withUnsafeBufferPointer { Data(buffer: $0) }
             Mqtt.shared.publishData(data)
+            self.sendSockOnly(["type": "pcm", "b64": data.base64EncodedString()])
         }
     }
 

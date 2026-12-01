@@ -28,4 +28,5 @@ android {
 
 dependencies {
     implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
+    implementation("androidx.core:core-ktx:1.12.0")
 }
