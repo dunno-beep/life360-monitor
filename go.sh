@@ -24,6 +24,7 @@ else
   git push -q
 fi
 
+SLUG="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
 echo "== Triggering builds =="
 gh workflow run ios.yml
 gh workflow run android.yml
@@ -31,17 +32,18 @@ sleep 8
 
 echo "== Building (3-6 min). Coffee. =="
 while :; do
-  n=$(gh run list --limit 20 --json status --jq '[.[]|select(.status!="completed")]|length' 2>/dev/null || echo 1)
+  n=$(gh run list -R "$SLUG" --limit 20 --json status --jq '[.[]|select(.status!="completed")]|length' 2>/dev/null || echo 1)
   [ "$n" -eq 0 ] && break
   echo "   $n still running..."
   sleep 20
 done
 
 echo "== Downloading =="
-mkdir -p ~/dl && cd ~/dl
+mkdir -p ~/dl
 for wf in ios.yml android.yml; do
-  id=$(gh run list --workflow="$wf" --limit 1 --json databaseId --jq '.[0].databaseId')
-  gh run download "$id" || echo "   (no artifact for $wf)"
+  id=$(gh run list -R "$SLUG" --workflow="$wf" --limit 1 --json databaseId --jq '.[0].databaseId')
+  [ -n "$id" ] || { echo "   (no run for $wf)"; continue; }
+  gh run download "$id" -R "$SLUG" -D ~/dl || echo "   (no artifact for $wf)"
 done
 
 echo ""

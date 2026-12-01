@@ -56,6 +56,7 @@ class RelayService : Service() {
         }
 
         connect()
+        RelaySupervisor.start(this)
     }
 
     private fun connect() {
@@ -124,6 +125,7 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         instance = null
+        RelaySupervisor.stop()
         try { client?.disconnect() } catch (e: Exception) { }
         try { client?.close() } catch (e: Exception) { }
         try { wake?.release() } catch (e: Exception) { }
