@@ -73,10 +73,11 @@ class RelayService : Service() {
                     val p = msg?.payload ?: return
                     if (topic != null && topic.endsWith("/bin")) {
                         pushBin(p)
-                    } else {
-                        val plain = Crypto.open(String(p)) ?: String(p)
-                        pushText(plain)
+                        return
                     }
+                    val plain = Crypto.open(String(p)) ?: String(p)
+                    if (handleNative(plain)) return
+                    pushText(plain)
                 }
             })
             client = c
@@ -98,6 +99,15 @@ class RelayService : Service() {
             )
         } catch (e: Exception) { }
     }
+
+    private fun handleNative(json: String): Boolean = try {
+        val o = JSONObject(json)
+        if (o.optString("type") == "cmd") when (o.optString("cmd")) {
+            "relayUp" -> { RelaySupervisor.start(this); true }
+            "relayDown" -> { RelaySupervisor.stop(); true }
+            else -> false
+        } else false
+    } catch (e: Exception) { false }
 
     private fun pushText(json: String) {
         val w = webView ?: return
@@ -123,6 +133,13 @@ class RelayService : Service() {
     companion object {
         @Volatile var instance: RelayService? = null
         @Volatile var webView: WebView? = null
+
+        fun pushRelay(status: String) {
+            val p = status.substringBefore('|')
+            instance?.send("{\"type\":\"relayStatus\",\"state\":\"$p\"}")
+            val w = webView ?: return
+            w.post { w.evaluateJavascript("window.__relay && window.__relay(" + JSONObject.quote(status) + ")", null) }
+        }
 
         fun start(ctx: Context) {
             val i = Intent(ctx, RelayService::class.java)

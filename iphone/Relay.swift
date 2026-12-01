@@ -18,8 +18,11 @@ final class Relay {
         Mqtt.shared.onUp = { Outbox.shared.flush() }
         Mqtt.shared.start()
         Sock.shared.start()
+<<<<<<< HEAD
         Sock.shared.start()
         Sock.shared.start()
+=======
+>>>>>>> 217622e (init)
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
     }
 
@@ -39,6 +42,10 @@ final class Relay {
         case "recheck":    HealthMon.sweep()
         case "locate":     MonitorEngine.shared.locateNow()
         case "hist":       Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
+        case "relayStatus":
+            RelayHealth.shared.state = (m["state"] as? String) ?? "?"
+            Relay.shared.sendJSON(["type": "relayStatus", "state": RelayHealth.shared.state], log: false)
+        case "relayCheck": RelayHealth.shared.check()
         case "openSettings":
             if let u = URL(string: UIApplication.openSettingsURLString) {
                 DispatchQueue.main.async { UIApplication.shared.open(u) }
@@ -64,7 +71,10 @@ final class Relay {
               let e = Crypto.seal(s) else { return }
         Mqtt.shared.publish(e)
         Sock.shared.send(e)
+<<<<<<< HEAD
         Sock.shared.send(e)
+=======
+>>>>>>> 217622e (init)
     }
 
     func sendPCM(_ buf: AVAudioPCMBuffer) {
@@ -75,7 +85,7 @@ final class Relay {
             var pcm = [Int16](repeating: 0, count: n)
             for i in 0..<n { pcm[i] = Int16(max(-1, min(1, ch[i])) * 32767) }
             let data = pcm.withUnsafeBufferPointer { Data(buffer: $0) }
-            self.sendJSON(["type": "pcm", "b64": data.base64EncodedString()], log: false)
+            Mqtt.shared.publishData(data)
         }
     }
 

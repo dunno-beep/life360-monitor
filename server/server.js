@@ -5,15 +5,23 @@ import fs from 'fs';
 import path from 'path';
 import { WebSocketServer } from 'ws';
 
-const DEVICE  = process.env.DEVICE_TOKEN  || 'CHANGE_ME';
-const VIEWER  = process.env.VIEWER_TOKEN  || 'CHANGE_ME_VIEWER';
+const DEVICE  = process.env.DEVICE_TOKEN  || '';
+const VIEWER  = process.env.VIEWER_TOKEN  || '';
 const CONTROL = process.env.CONTROL_TOKEN || VIEWER;
 const NTFY    = process.env.NTFY || '';
 const HOST    = process.env.HOST || '0.0.0.0';
 const PORT    = Number(process.env.PORT || 8080);
 
+for (const [k, v] of [['DEVICE_TOKEN', DEVICE], ['VIEWER_TOKEN', VIEWER]]) {
+  if (!v || v.startsWith('CHANGE_ME')) {
+    console.error(`FATAL: ${k} unset or placeholder. Run configure.sh, then start-relay.sh.`);
+    process.exit(1);
+  }
+}
+
 const MASTER = crypto.createHash('sha256').update(DEVICE).digest();
 const CLIP_DIR = 'clips';
+const STATE_FILE = '.relay-state.json';
 fs.mkdirSync(CLIP_DIR, { recursive: true });
 
 const app = express();
@@ -25,8 +33,20 @@ let device = null;
 const viewers = new Set();
 const state = { photo: null, gps: null, keys: [], alerts: [], clips: [], settings: {}, online: false };
 const last = [0n, 0n, 0n, 0n];
-let downCount = 0n;
 
+<<<<<<< HEAD
+=======
+let downCount = 0n;
+try {
+  const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+  if (s && s.downCount) downCount = BigInt(s.downCount);
+} catch {}
+if (downCount === 0n) downCount = BigInt(Date.now());
+const saveDown = () => { try { fs.writeFileSync(STATE_FILE, JSON.stringify({ downCount: downCount.toString() })); } catch {} };
+let saveTimer = null;
+const bumpDown = () => { downCount += 1n; if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; saveDown(); }, 2000); };
+
+>>>>>>> 217622e (init)
 const bearer = (req) => { const h = (req.get ? req.get('authorization') : req.headers?.authorization) || ''; return String(h).replace(/^Bearer[ ]+/i, ''); };
 
 const derive = (dir, n) => {
@@ -54,7 +74,7 @@ const dec = (s) => {
 };
 
 const enc = (o) => {
-  downCount += 1n;
+  bumpDown();
   const iv = crypto.randomBytes(12);
   const c = crypto.createCipheriv('aes-256-gcm', derive(1, Number(downCount)), iv);
   const ct = Buffer.concat([c.update(JSON.stringify(o)), c.final()]);
@@ -62,13 +82,18 @@ const enc = (o) => {
   return Buffer.concat([head, iv, ct, c.getAuthTag()]).toString('base64');
 };
 
-const clipKey = (name) =>
-  Buffer.from(crypto.hkdfSync('sha256', MASTER, Buffer.from('clip:' + name), 'l360.clip', 32));
+const clipKey = (name) => Buffer.from(crypto.hkdfSync('sha256', MASTER, Buffer.from('clip:' + name), 'l360.clip', 32));
 
 function push(title, body, prio = 'default') {
   if (!NTFY) return;
   fetch(NTFY, { method: 'POST', headers: { Title: title, Priority: prio, Tags: 'eyes' }, body }).catch(() => {});
 }
+
+const online = (v) => { if (state.online !== v) { state.online = v; viewers.forEach(w => w.readyState === 1 && w.send(JSON.stringify({ type: 'status', online: v }))); } };
+
+app.get('/health', (req, res) => {
+  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString() });
+});
 
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
   if (bearer(req) !== DEVICE) return res.status(403).end();
@@ -98,20 +123,34 @@ app.get('/clips/:name', (req, res) => {
   res.type('audio/wav').send(fs.readFileSync(p));
 });
 
+const alive = new WeakMap();
+
 wss.on('connection', (ws, req) => {
+<<<<<<< HEAD
   const tok = new URL(req.url, "http://x").searchParams.get("token") || bearer(req);
+=======
+  const tok = new URL(req.url, 'http://x').searchParams.get('token') || bearer(req);
+>>>>>>> 217622e (init)
   const isDevice = tok === DEVICE;
   const canControl = isDevice || tok === CONTROL;
-  if (!isDevice && tok !== VIEWER && tok !== CONTROL) return ws.close();
+  if (!isDevice && tok !== VIEWER && tok !== CONTROL) {
+    ws.send(JSON.stringify({ type: 'status', online: false, note: 'bad token' }));
+    return ws.close(4001, 'bad token');
+  }
+
+  alive.set(ws, true);
+  ws.on('pong', () => alive.set(ws, true));
 
   if (isDevice) {
-    device = ws; state.online = true;
+    if (device && device.readyState === 1) { try { device.close(4000, 'superseded'); } catch {} }
+    device = ws; online(true);
+    console.log('device connected');
     const bools = {}, scalars = {};
     for (const [k, v] of Object.entries(state.settings)) {
       if (typeof v === 'boolean') bools[k] = v; else scalars[k] = v;
     }
     ws.send(enc({ type: 'settings', values: bools, ...scalars }));
-    ws.on('close', () => { if (device === ws) { device = null; state.online = false; } });
+    ws.on('close', () => { if (device === ws) { device = null; online(false); console.log('device gone'); } });
   } else {
     viewers.add(ws);
     ws.on('close', () => viewers.delete(ws));
@@ -149,6 +188,14 @@ wss.on('connection', (ws, req) => {
 });
 
 setInterval(() => {
+  wss.clients.forEach(ws => {
+    if (alive.get(ws) === false) return ws.terminate();
+    alive.set(ws, false);
+    try { ws.ping(); } catch { ws.terminate(); }
+  });
+}, 20000);
+
+setInterval(() => {
   const days = state.settings.clipRetentionDays || 7;
   const cut = Date.now() - days * 86400000;
   fs.readdir(CLIP_DIR, (_, files) => (files || []).forEach(f => {
@@ -158,4 +205,8 @@ setInterval(() => {
   state.clips = state.clips.filter(c => c.at > cut);
 }, 3600000);
 
-server.listen(PORT, HOST, () => console.log(`relay on ${HOST}:${PORT}`));
+const shutdown = () => { saveDown(); process.exit(0); };
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+server.listen(PORT, HOST, () => console.log(`relay on ${HOST}:${PORT}  device=${DEVICE.slice(0, 8)}…  viewer=${VIEWER.slice(0, 8)}…`));

@@ -21,8 +21,10 @@ object Crypto {
     private fun derive(dir: Byte, n: Long): ByteArray {
         val salt = ByteBuffer.allocate(9).put(dir).putLong(n).array()
         val mac = Mac.getInstance("HmacSHA256")
-        mac.init(SecretKeySpec(master, "HmacSHA256"))
-        val prk = mac.doFinal(salt)
+        // HKDF-Extract: PRK = HMAC(key = salt, msg = IKM)
+        mac.init(SecretKeySpec(salt, "HmacSHA256"))
+        val prk = mac.doFinal(master)
+        // HKDF-Expand, single 32-byte block: HMAC(key = PRK, msg = info || 0x01)
         mac.init(SecretKeySpec(prk, "HmacSHA256"))
         return mac.doFinal("l360.v2".toByteArray() + byteArrayOf(1)).copyOf(32)
     }

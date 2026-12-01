@@ -20,6 +20,10 @@ ck "publish url fixed"         "grep -q browserDownloadUrl publish-ipa.sh"
 ck "configure handles secrets" "grep -q 'VIEW=' configure.sh"
 ck "no stray root ipa"         "[ ! -e Life360-signed.ipa ]"
 ck "no stray version-ios.txt"  "[ ! -e version-ios.txt ]"
+ck "tailnet probe"       "grep -q '100.64.0.0/10' iphone/Tailnet.swift"
+ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
+ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

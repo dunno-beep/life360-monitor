@@ -1,11 +1,28 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/server"
-[ -d node_modules ] || { [ -f package.json ] || npm init -y >/dev/null 2>&1; npm i >/dev/null 2>&1; }
-export DEVICE_TOKEN="$(cat ../.device 2>/dev/null || echo CHANGE_ME)"
+
+CFG_TOKEN="$(sed -n 's/.*static let token[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' ../iphone/Config.swift)"
+[ -n "$CFG_TOKEN" ] || { echo "FATAL: no token in iphone/Config.swift - run configure.sh"; exit 1; }
+if [ -s ../.token ] && [ "$(cat ../.token)" != "$CFG_TOKEN" ]; then
+  echo "warn: .token disagrees with Config.swift - using Config.swift"
+fi
+
+export DEVICE_TOKEN="$CFG_TOKEN"
 export VIEWER_TOKEN="$(cat ../.viewer 2>/dev/null || echo CHANGE_ME_VIEWER)"
 export CONTROL_TOKEN="$(cat ../.control 2>/dev/null || echo CHANGE_ME_CONTROL)"
-export HOST="$(sed -n 's/.*relayHost = "\(.*\)".*/\1/p' ../iphone/Config.swift)"
-echo "relay on ${HOST:-0.0.0.0}:8080"
+export HOST="${RELAY_HOST:-0.0.0.0}"
+
+[ -d node_modules ] || { [ -f package.json ] || npm init -y >/dev/null 2>&1; npm i >/dev/null 2>&1; }
+
+PIDFILE=../.relay.pid
+if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+  echo "relay already running (pid $(cat "$PIDFILE"))"; exit 0
+fi
+
+echo "relay on ${HOST}:8080  device=${DEVICE_TOKEN:0:8}…"
 command -v termux-wake-lock >/dev/null && termux-wake-lock || true
-exec node server.js
+node server.js &
+echo $! > "$PIDFILE"
+trap 'kill "$(cat "$PIDFILE")" 2>/dev/null; rm -f "$PIDFILE"' EXIT INT TERM
+wait $!

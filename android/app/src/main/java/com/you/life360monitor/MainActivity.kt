@@ -29,6 +29,16 @@ class MainActivity : Activity() {
   inner class Bridge {
     @JavascriptInterface fun send(s: String) { RelayService.instance?.send(s) }
     @JavascriptInterface fun token(): String = BuildConfig.TOKEN
+    @JavascriptInterface fun relay(): String = RelaySupervisor.status()
+    @JavascriptInterface fun relayRepo(): String =
+        getSharedPreferences("l360", 0).getString("repo", "") ?: ""
+    @JavascriptInterface fun setRepo(p: String) { RelaySupervisor.setRepo(this@MainActivity, p) }
+    @JavascriptInterface fun openTailscale() {
+        try { startActivity(packageManager.getLaunchIntentForPackage("com.tailscale.ipn")) } catch (e: Exception) {}
+    }
+    @JavascriptInterface fun openTermux() {
+        try { startActivity(packageManager.getLaunchIntentForPackage("com.termux")) } catch (e: Exception) {}
+    }
     @JavascriptInterface fun save(name: String, text: String) { write(name, text.toByteArray(Charsets.UTF_8), "application/json") }
     @JavascriptInterface fun saveB64(name: String, b64: String) { write(name, Base64.decode(b64, Base64.DEFAULT), "image/jpeg") }
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
@@ -118,7 +128,11 @@ class MainActivity : Activity() {
     setContentView(w)
     RelayService.webView = w
     h.post(drain)
-    if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+    val perms = mutableListOf<String>()
+    if (Build.VERSION.SDK_INT >= 33) perms += android.Manifest.permission.POST_NOTIFICATIONS
+    perms += "com.termux.permission.RUN_COMMAND"
+    if (Build.VERSION.SDK_INT < 29) perms += android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+    if (perms.isNotEmpty()) requestPermissions(perms.toTypedArray(), 1)
     try {
       val pm = getSystemService(android.os.PowerManager::class.java)
       if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {

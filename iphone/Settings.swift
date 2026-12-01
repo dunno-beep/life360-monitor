@@ -16,7 +16,7 @@ enum FeatureKey: String, CaseIterable {
     case photoLibrary, contacts, calendar, reminders, clipboard
     case motion, batteryState, health, wifiInfo, geofence, screenTime
     case silentKeepAlive, schedule, storeAndForward, history
-    case pushAlerts, keywordTriggers, encryption, watchdog, blankSnapshot
+    case pushAlerts, keywordTriggers, encryption, watchdog, blankSnapshot, relayWatchdog
 
     var title: String {
         switch self {
@@ -47,6 +47,7 @@ enum FeatureKey: String, CaseIterable {
         case .keywordTriggers: return "Keyword triggers"
         case .encryption: return "Encrypt payloads"
         case .watchdog: return "Watchdog"
+        case .relayWatchdog: return "Relay watchdog"
         case .blankSnapshot: return "Blank switcher card"
         case .calls: return "Call log"
         case .installedApps: return "Installed apps"
@@ -60,10 +61,15 @@ enum FeatureKey: String, CaseIterable {
         switch self {
         case .mic: return false
         case .camera, .location: return true
+<<<<<<< HEAD
   case .keylog: return false
   case .keylog: return false
+=======
+        case .keylog: return false
+>>>>>>> 217622e (init)
         case .clipCapture, .liveStream: return true
         case .silentKeepAlive, .watchdog: return true
+        case .relayWatchdog: return true
         case .storeAndForward, .batteryState, .blankSnapshot: return true
         default: return false
         }

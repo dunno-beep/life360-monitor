@@ -40,6 +40,13 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <label><input type="checkbox" id="tgt"> target</label>
 </div>
 <div class="status" id="status">connecting</div>
+<div class="status" id="relay">relay: unknown</div>
+<div class="top" id="relaybar">
+<button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Termux</button>
+<button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Tailscale</button>
+<input id="repo" placeholder="repo path in Termux" style="flex:1">
+<button id="repoSave" style="width:auto;padding:5px 9px;font-size:12px">Set</button>
+</div>
 
 <div class="map" id="map"></div>
 <div id="where">no fix yet</div>
@@ -365,6 +372,11 @@ if (m.type === 'boot') {
 if (m.keys) addLog(m.keys, m.dev);
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
+if (m.type === 'relayStatus') {
+var r = document.getElementById('relay');
+if (r) { r.textContent = 'relay: ' + m.state; r.style.color = m.state === 'up' ? '#4ade80' : (m.state.indexOf('down') === 0 ? '#f59e0b' : '#ef4444'); }
+return;
+}
 if (m.type === 'hist') { (m.rows || []).forEach(function (r) { addLog((r.type || '?') + ' ' + JSON.stringify(r).slice(0, 120), r.dev); }); return; }
 if (m.type === 'call') { addLog('call ' + m.dir + ' ' + (m.state === 'end' ? m.seconds + 's' : 'start'), m.dev); return; }
 if (m.type === 'apps') { addLog('apps: ' + ((m.found || []).join(' ') || 'none'), m.dev); return; }
@@ -500,6 +512,19 @@ setStatus('feed cleared');
 document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
 document.getElementById('histBtn').onclick = function () { act('history', { type: 'cmd', cmd: 'hist' }); };
 window.__upd = function (s) { setStatus(s); };
+window.__relay = function (s) {
+var p = String(s).split('|'), st = p[0], note = p[1] || '';
+var el = document.getElementById('relay');
+if (el) el.textContent = 'relay: ' + st.toLowerCase().replace('_', ' ') + (note ? ' - ' + note : '');
+};
+document.getElementById('relayTermux').onclick = function () { B.openTermux && B.openTermux(); };
+document.getElementById('relayTs').onclick = function () { B.openTailscale && B.openTailscale(); };
+document.getElementById('repoSave').onclick = function () {
+var v = document.getElementById('repo').value.trim();
+if (v && B.setRepo) { B.setRepo(v); setStatus('repo set'); }
+};
+if (B.relayRepo) document.getElementById('repo').value = B.relayRepo();
+if (B.relay) window.__relay(B.relay());
 document.getElementById('update').onclick = function () {
 if (!B || !B.checkUpdate) { setStatus('no updater'); return; }
 setStatus('checking...');

@@ -233,6 +233,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             MicGate.shared.apply(); self?.startKeepAlive()
         }
         Relay.shared.connect()
+        RelayHealth.shared.start()
     }
 
     func startKeepAlive() {

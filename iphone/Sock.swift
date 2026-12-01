@@ -5,6 +5,10 @@ final class Sock {
     private var task: URLSessionWebSocketTask?
     private var timer: DispatchSourceTimer?
     private var backoff: TimeInterval = 3
+<<<<<<< HEAD
+=======
+    private var queue: [String] = []
+>>>>>>> 217622e (init)
     private let q = DispatchQueue(label: "sock")
 
     func start() { q.async { if self.task == nil { self.connect() } } }
@@ -46,14 +50,38 @@ final class Sock {
                     DispatchQueue.global().asyncAfter(deadline: .now() + self.backoff) { self.connect() }
                 }
             case .success:
+<<<<<<< HEAD
+=======
+                self.q.async {
+                    self.backoff = 3
+                    self.flush(t)
+                }
+>>>>>>> 217622e (init)
                 self.listen(t)
             }
         }
     }
 
+<<<<<<< HEAD
     func send(_ b64: String) {
         q.async {
             guard let t = self.task else { return }
+=======
+    private func flush(_ t: URLSessionWebSocketTask) {
+        guard task === t else { return }
+        while let next = queue.first {
+            queue.removeFirst()
+            t.send(.string(next)) { _ in }
+        }
+    }
+
+    func send(_ b64: String) {
+        q.async {
+            guard let t = self.task else {
+                if self.queue.count < 500 { self.queue.append(b64) }
+                return
+            }
+>>>>>>> 217622e (init)
             t.send(.string(b64)) { err in
                 if err != nil { self.q.async { self.task = nil; self.connect() } }
             }
