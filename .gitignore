@@ -12,3 +12,4 @@ zphisher/
 .relay-state.json
 .relay.pid
 >>>>>>> 217622e (init)
+!android/debug.keystore
