@@ -35,6 +35,8 @@ ck "clip queue serial"       "grep -q 'guard let small = self.down.process(copy)
 ck "outbox gates send"       "grep -q 'Mqtt.shared.isReady || Sock.shared.isUp' iphone/App.swift"
 ck "stop clears always"      "grep -q manualStop iphone/Engine.swift"
 ck "proto 2"                 "grep -q 'private let proto = 2' iphone/Relay.swift"
+ck "relay prepare on queue"   "grep -q 'audioQ.async { self.down.prepare' iphone/Relay.swift"
+ck "sock single connect"      "grep -q 'guard !connecting else { return }' iphone/Sock.swift"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

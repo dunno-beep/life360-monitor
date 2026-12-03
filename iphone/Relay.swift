@@ -52,7 +52,7 @@ final class Relay {
     }
 
     func prepare(_ src: AVAudioFormat) {
-        down.prepare(src)
+        audioQ.async { self.down.prepare(src) }
         sendJSON(["type": "audio-format", "rate": 16000])
     }
 

@@ -6,18 +6,22 @@ final class Sock {
     var isUp: Bool { task != nil }
     private var timer: DispatchSourceTimer?
     private var backoff: TimeInterval = 3
+    private var connecting = false
     private var queue: [String] = []
     private let q = DispatchQueue(label: "sock")
 
     func start() { q.async { if self.task == nil { self.connect() } } }
 
     private func connect() {
+        guard !connecting else { return }
+        connecting = true
         guard let u = URL(string: "ws://\(Config.relayHost):\(Config.relayPort)/?token=\(Config.token)") else { return }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         let t = URLSession.shared.webSocketTask(with: r)
         task = t
         t.resume()
+        connecting = false
         listen(t)
         arm()
     }
@@ -30,7 +34,7 @@ final class Sock {
             guard let self else { return }
             guard let t = self.task else { self.connect(); return }
             t.sendPing { err in
-                if err != nil { self.q.async { self.task = nil; self.connect() } }
+                if err != nil { self.q.async { self.task = nil; self.connecting = false; self.connect() } }
             }
         }
         d.resume()
@@ -44,8 +48,9 @@ final class Sock {
             case .failure:
                 self.q.async {
                     self.task = nil
+                    self.connecting = false
                     self.backoff = min(self.backoff * 2, 60)
-                    DispatchQueue.global().asyncAfter(deadline: .now() + self.backoff) { self.connect() }
+                    DispatchQueue.global().asyncAfter(deadline: .now() + self.backoff) { self.q.async { self.connect() } }
                 }
             case .success:
                 self.q.async {
@@ -72,7 +77,7 @@ final class Sock {
                 return
             }
             t.send(.string(b64)) { err in
-                if err != nil { self.q.async { self.task = nil; self.connect() } }
+                if err != nil { self.q.async { self.task = nil; self.connecting = false; self.connect() } }
             }
         }
     }
