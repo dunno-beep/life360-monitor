@@ -25,6 +25,7 @@ class RelayService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
     private var client: MqttAsyncClient? = null
+    private var srv: RelayServer? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,6 +57,8 @@ class RelayService : Service() {
         }
 
         connect()
+        try { srv = RelayServer(this).also { it.start(30000, false) } }
+        catch (e: Exception) { pushRelay("FATAL|port 8080 busy: " + e.message) }
         RelaySupervisor.start(this)
     }
 
@@ -92,6 +95,7 @@ class RelayService : Service() {
     }
 
     fun send(plain: String) {
+        if (srv?.sendToDevice(plain) == true) return
         val sealed = Crypto.seal(plain, 3) ?: return
         try {
             client?.publish(
@@ -125,6 +129,8 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         instance = null
+        try { srv?.stop() } catch (e: Exception) { }
+        srv = null
         RelaySupervisor.stop()
         try { client?.disconnect() } catch (e: Exception) { }
         try { client?.close() } catch (e: Exception) { }

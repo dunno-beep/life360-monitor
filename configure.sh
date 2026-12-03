@@ -21,6 +21,10 @@ g = re.sub(r'buildConfigField\("String", "RELAY", ".*?"\)',
            lambda m: f'buildConfigField("String", "RELAY", "\\"{H}:8080\\"")', g)
 g = re.sub(r'buildConfigField\("String", "TOKEN", ".*?"\)',
            lambda m: f'buildConfigField("String", "TOKEN", "\\"{T}\\"")', g)
+g = re.sub(r'buildConfigField\("String", "VIEWER", ".*?"\)',
+           lambda m: f'buildConfigField("String", "VIEWER", "\\"{V}\\"")', g)
+g = re.sub(r'buildConfigField\("String", "CONTROL", ".*?"\)',
+           lambda m: f'buildConfigField("String", "CONTROL", "\\"{C}\\"")', g)
 m = re.search(r'versionCode = (\d+)', g)
 if m: g = g.replace(m.group(0), f'versionCode = {int(m.group(1)) + 1}')
 gd.write_text(g)

@@ -67,7 +67,6 @@ object RelaySupervisor {
         if (!running) return
 
         when {
-            !installed(ctx, TERMUX_PKG) -> { set(State.FATAL, "Termux not installed"); schedule(60_000); return }
             !installed(ctx, TS_PKG)     -> { set(State.FATAL, "Tailscale not installed"); schedule(60_000); return }
             !tailnetUp()                -> { set(State.WAIT_TAILNET, "waiting for tailnet"); schedule(5_000); return }
             healthy()                   -> { fails = 0; set(State.UP, ""); schedule(POLL_MS); return }
@@ -111,19 +110,8 @@ object RelaySupervisor {
     } catch (e: Exception) { false }
 
     private fun fire(ctx: Context) {
-        val dir = ctx.getSharedPreferences(PREFS, 0).getString("repo", null) ?: DEFAULT_DIR
-        val i = Intent("com.termux.RUN_COMMAND").apply {
-            setClassName(TERMUX_PKG, "com.termux.app.RunCommandService")
-            putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-            putExtra("com.termux.RUN_COMMAND_ARGUMENTS",
-                arrayOf("-lc", "cd ${shellQuote(dir)} && exec bash start-relay.sh"))
-            putExtra("com.termux.RUN_COMMAND_WORKDIR", dir)
-            putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
-            putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "1")
-        }
-        try { ctx.startService(i); return } catch (e: Exception) { }
-        try { ctx.startForegroundService(i) }
-        catch (e2: Exception) { set(State.FATAL, "cannot reach Termux: ${e2.message}") }
+        try { RelayService.start(ctx) }
+        catch (e: Exception) { set(State.FATAL, "cannot start relay: ${e.message}") }
     }
 
     private fun shellQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"

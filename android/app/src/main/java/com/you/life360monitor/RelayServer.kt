@@ -1,0 +1,202 @@
+package com.you.life360monitor
+
+import android.content.Context
+import fi.iki.elonen.NanoHTTPD
+import fi.iki.elonen.NanoWSD
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+class RelayServer(private val ctx: Context) : NanoWSD(8080) {
+
+    private val prefs = ctx.getSharedPreferences("l360relay", 0)
+    private val clipsDir = File(ctx.filesDir, "clips").apply { mkdirs() }
+    private val lock = Any()
+    private val viewers = mutableSetOf<Client>()
+    private var device: Client? = null
+    private val clips = ArrayDeque<JSONObject>()
+    private var settings: JSONObject? = null
+    private var down = prefs.getLong("down", System.currentTimeMillis())
+
+    private fun nextDown(): Long = synchronized(lock) {
+        down += 1
+        prefs.edit().putLong("down", down).apply()
+        down
+    }
+
+    private fun bearer(s: NanoHTTPD.IHTTPSession): String? =
+        s.headers["authorization"]?.replace(Regex("^Bearer +", RegexOption.IGNORE_CASE), "")
+
+    override fun serveHttp(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val uri = session.uri
+        val tok = bearer(session)
+            ?: session.parameters["t"]?.firstOrNull()
+            ?: session.parameters["token"]?.firstOrNull()
+        return try {
+            when {
+                uri == "/health" -> ok(health())
+                uri == "/upload" -> upload(session)
+                uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
+                else -> asset(uri)
+            }
+        } catch (e: Exception) {
+            NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.INTERNAL_ERROR, "text/plain", "err")
+        }
+    }
+
+    private fun health(): String {
+        val d = synchronized(lock) { device }
+        return JSONObject()
+            .put("ok", true)
+            .put("device", d != null)
+            .put("deviceReady", d != null)
+            .put("viewers", synchronized(lock) { viewers.size })
+            .put("down", down.toString())
+            .put("up", "0")
+            .toString()
+    }
+
+    private fun upload(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        if (bearer(session) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        val name = (session.parameters["name"]?.firstOrNull() ?: "clip.wav").substringAfterLast('/')
+        val len = session.headers["content-length"]?.toIntOrNull() ?: 0
+        if (len < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        val buf = ByteArray(len)
+        var off = 0
+        while (off < len) {
+            val r = session.inputStream.read(buf, off, len - off)
+            if (r <= 0) break
+            off += r
+        }
+        val plain = RelayCrypto.openClip(name, buf) ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        File(clipsDir, name).writeBytes(plain)
+        val item = JSONObject()
+            .put("type", "clip")
+            .put("name", name)
+            .put("seconds", session.parameters["seconds"]?.firstOrNull()?.toDoubleOrNull() ?: 0.0)
+            .put("session", session.parameters["session"]?.firstOrNull() ?: "-")
+            .put("bytes", plain.size)
+            .put("at", System.currentTimeMillis())
+            .put("url", "/clips/" + name + "?t=" + BuildConfig.VIEWER)
+        synchronized(lock) {
+            clips.addFirst(item)
+            while (clips.size > 200) clips.removeLast()
+        }
+        broadcast(item.toString())
+        return status(NanoHTTPD.Response.Status.OK)
+    }
+
+    private fun clip(name: String, tok: String?): NanoHTTPD.Response {
+        if (tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL && tok != BuildConfig.TOKEN)
+            return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        val f = File(clipsDir, name.substringAfterLast('/'))
+        if (!f.exists()) return status(NanoHTTPD.Response.Status.NOT_FOUND)
+        return NanoHTTPD.newFixedLengthResponse(
+            NanoHTTPD.Response.Status.OK, "audio/wav", f.inputStream(), f.length())
+    }
+
+    private fun asset(uri: String): NanoHTTPD.Response {
+        val path = "public" + (if (uri == "/" || uri.isEmpty()) "/index.html" else uri)
+        val body = try { ctx.assets.open(path).use { it.readBytes() } } catch (e: Exception) {
+            return NanoHTTPD.newFixedLengthResponse(
+                NanoHTTPD.Response.Status.NOT_FOUND, "text/plain", "not found")
+        }
+        val mime = when (path.substringAfterLast('.', "")) {
+            "html" -> "text/html"
+            "js" -> "application/javascript"
+            "css" -> "text/css"
+            "json" -> "application/json"
+            else -> "application/octet-stream"
+        }
+        return NanoHTTPD.newFixedLengthResponse(
+            NanoHTTPD.Response.Status.OK, mime, body.inputStream(), body.size.toLong())
+    }
+
+    private fun ok(b: String) =
+        NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/json", b)
+
+    private fun status(s: NanoHTTPD.Response.Status) =
+        NanoHTTPD.newFixedLengthResponse(s, "text/plain", "")
+
+    private fun snapshot(): String {
+        val a = JSONArray()
+        synchronized(lock) { clips.forEach { a.put(it) } }
+        return JSONObject()
+            .put("type", "snapshot")
+            .put("online", synchronized(lock) { device != null })
+            .put("clips", a)
+            .put("alerts", JSONArray())
+            .put("settings", settings ?: JSONObject())
+            .toString()
+    }
+
+    fun sendToDevice(plain: String): Boolean {
+        val d = synchronized(lock) { device } ?: return false
+        val sealed = RelayCrypto.seal(plain, 1, nextDown()) ?: return false
+        d.sendText(sealed)
+        return true
+    }
+
+    fun broadcast(plain: String) {
+        synchronized(lock) { viewers.toList() }.forEach { it.sendText(plain) }
+    }
+
+    private fun broadcastBinary(b: ByteArray) {
+        synchronized(lock) { viewers.toList() }.forEach { it.sendBinary(b) }
+    }
+
+    private fun fromDevice(plain: String) {
+        val o = try { JSONObject(plain) } catch (e: Exception) { return }
+        if (o.optString("type") == "settings") settings = o.optJSONObject("values") ?: o
+        broadcast(plain)
+    }
+
+    override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
+        val tok = handshake.parameters["token"]?.firstOrNull() ?: bearer(handshake)
+        val isDevice = tok == BuildConfig.TOKEN
+        return Client(handshake, isDevice, isDevice || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL)
+    }
+
+    inner class Client(
+        hs: NanoHTTPD.IHTTPSession,
+        private val isDevice: Boolean,
+        private val okTok: Boolean
+    ) : WebSocket(hs) {
+
+        fun sendText(s: String) { try { send(WebSocketFrame.textFrame(s, true)) } catch (e: IOException) { } }
+        fun sendBinary(b: ByteArray) { try { send(WebSocketFrame.binaryFrame(b, true)) } catch (e: IOException) { } }
+
+        override fun onOpen() {
+            if (!okTok) { close(WebSocketFrame.CloseCode.PolicyViolation, "bad token", false); return }
+            if (isDevice) {
+                synchronized(lock) {
+                    device?.let { runCatching { it.close(WebSocketFrame.CloseCode.GoingAway, "superseded", false) } }
+                    device = this
+                }
+                settings?.let { sendToDevice(JSONObject().put("type", "settings").put("values", it).toString()) }
+            } else {
+                synchronized(lock) { viewers.add(this) }
+                sendText(snapshot())
+            }
+        }
+
+        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) {
+            synchronized(lock) { if (device === this) device = null; viewers.remove(this) }
+        }
+
+        override fun onMessage(frame: WebSocketFrame) {
+            if (isDevice) {
+                if (frame.isBinary) { broadcastBinary(frame.binaryPayload); return }
+                RelayCrypto.open(String(frame.textPayload))?.let { fromDevice(it) }
+            } else {
+                val t = String(frame.textPayload)
+                if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false}")
+                broadcast(t)
+            }
+        }
+
+        override fun onPong(p: WebSocketFrame) { }
+        override fun onException(e: IOException) { synchronized(lock) { if (device === this) device = null; viewers.remove(this) } }
+    }
+}
