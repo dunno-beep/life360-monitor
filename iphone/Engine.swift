@@ -128,6 +128,20 @@ final class Clips {
         while preroll.count > maxCount { preroll.removeFirst() }
     }
 
+    private func pcm16(_ b: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let src = b.floatChannelData?[0] else { return nil }
+        let n = Int(b.frameLength)
+        guard n > 0,
+              let fmt = AVAudioFormat(commonFormat: .pcmFormatInt16,
+                                      sampleRate: b.format.sampleRate,
+                                      channels: 1, interleaved: false),
+              let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n)),
+              let dst = out.int16ChannelData?[0] else { return nil }
+        out.frameLength = AVAudioFrameCount(n)
+        for i in 0..<n { dst[i] = Int16(max(-1, min(1, src[i])) * 32767) }
+        return out
+    }
+
     private func begin(preRoll: Bool) {
         guard file == nil else { return }
         let name = "clip-\(Int(Date().timeIntervalSince1970)).wav"
@@ -142,22 +156,23 @@ final class Clips {
             HealthMon.fail(.clipCapture, "Could not open clip file"); return
         }
         file = f; url = u; started = Date()
-        if preRoll { preroll.forEach { try? f.write(from: $0) } }
+        if preRoll { preroll.forEach { if let p = pcm16($0) { try? f.write(from: p) } } }
     }
 
     private func append(_ b: AVAudioPCMBuffer) {
         if file == nil { begin(preRoll: false) }
-        try? file?.write(from: b)
+        if let p = pcm16(b) { try? file?.write(from: p) }
         if let s = started, Date().timeIntervalSince(s) >= Settings.shared.clipMaxSeconds {
             end(); begin(preRoll: false)
         }
     }
 
     private func end() {
-        guard let f = file, let u = url, let s = started else { return }
+        guard let u = url, let s = started else { return }
         let dur = Date().timeIntervalSince(s)
-        if #available(iOS 18.0, *) { try? f.close() }
-        file = nil; url = nil; started = nil
+        if #available(iOS 18.0, *) { try? file?.close() }
+        file = nil
+        url = nil; started = nil
         guard dur >= Settings.shared.clipMinSeconds else {
             try? FileManager.default.removeItem(at: u); return
         }
@@ -484,7 +499,7 @@ enum Geofences {
         for r in m.monitoredRegions { m.stopMonitoring(for: r) }
         guard Settings.shared.isOn(.geofence) else { return }
         for f in Settings.shared.geofences {
-            guard let lat = f["lat"] as? Double, let lon = f["lon"] as? Double,
+            guard let lat = f["lat"] as? Double, let lon = (f["lon"] as? Double) ?? (f["lng"] as? Double),
                   let name = f["name"] as? String else { continue }
             let rad = (f["radius"] as? Double) ?? (f["r"] as? Double) ?? 200
             guard rad > 0 else { continue }

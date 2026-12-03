@@ -162,19 +162,10 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         }
     }
     private func locationAlways() async {
-        await withCheckedContinuation { c in
-            switch loc.authorizationStatus {
-            case .notDetermined, .authorizedWhenInUse:
-                locWait = c
-                loc.requestAlwaysAuthorization()
-            default:
-                c.resume()
-            }
-        }
-    }
-    func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
-        guard m.authorizationStatus != .notDetermined, let c = locWait else { return }
-        locWait = nil; c.resume()
+        let st = loc.authorizationStatus
+        guard st == .notDetermined || st == .authorizedWhenInUse else { return }
+        loc.requestAlwaysAuthorization()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
     }
 }
 

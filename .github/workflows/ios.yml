@@ -14,6 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
+      - name: stamp build number
+        run: sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
       - run: xcodegen generate
       - run: |
           xcodebuild -project Life360.xcodeproj -scheme Life360 \

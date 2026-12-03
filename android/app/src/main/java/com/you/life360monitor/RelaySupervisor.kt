@@ -121,11 +121,9 @@ object RelaySupervisor {
             putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
             putExtra("com.termux.RUN_COMMAND_SESSION_ACTION", "1")
         }
+        try { ctx.startService(i); return } catch (e: Exception) { }
         try { ctx.startForegroundService(i) }
-        catch (e: Exception) {
-            try { ctx.startService(i) }
-            catch (e2: Exception) { set(State.FATAL, "cannot reach Termux: ${e2.message}") }
-        }
+        catch (e2: Exception) { set(State.FATAL, "cannot reach Termux: ${e2.message}") }
     }
 
     private fun shellQuote(s: String) = "'" + s.replace("'", "'\\''") + "'"

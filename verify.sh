@@ -25,6 +25,9 @@ ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
 ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
 ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
+ck "clip pcm16"        "grep -q 'func pcm16' iphone/Engine.swift"
+ck "geofence lon"      "grep -q 'lon: p.lng' server/public/index.html"
+ck "ios build stamp"   "grep -q 'stamp build number' .github/workflows/ios.yml"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

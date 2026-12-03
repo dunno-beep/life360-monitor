@@ -561,7 +561,7 @@ document.getElementById('kw').value = '';
 renderKws(); pushKws(); setStatus('keywords: ' + kwList.length);
 };
 function pushFences() {
-send({ type: 'settings', geofences: places.map(function (p) { return { name: p.name, lat: p.lat, lng: p.lng, radius: p.r }; }) });
+send({ type: 'settings', geofences: places.map(function (p) { return { name: p.name, lat: p.lat, lon: p.lng, lng: p.lng, radius: p.r }; }) });
 }
 var addPlaceOld = document.getElementById('addPlace').onclick;
 document.getElementById('addPlace').onclick = function () { addPlaceOld(); pushFences(); };
