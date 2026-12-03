@@ -6,10 +6,8 @@ pass.txt
 .viewer
 .control
 .token
-<<<<<<< HEAD
 zphisher/
-=======
 .relay-state.json
 .relay.pid
->>>>>>> 217622e (init)
+*.keystore
 !android/debug.keystore

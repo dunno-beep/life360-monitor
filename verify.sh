@@ -28,6 +28,7 @@ ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
 ck "clip pcm16"        "grep -q 'func pcm16' iphone/Engine.swift"
 ck "geofence lon"      "grep -q 'lon: p.lng' server/public/index.html"
 ck "ios build stamp"   "grep -q 'stamp build number' .github/workflows/ios.yml"
+ck "keystore pinned"         "[ -s android/debug.keystore ]"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo
