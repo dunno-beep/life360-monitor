@@ -30,6 +30,7 @@ ck "geofence lon"      "grep -q 'lon: p.lng' server/public/index.html"
 ck "ios build stamp"   "grep -q 'stamp build number' .github/workflows/ios.yml"
 ck "keystore pinned"         "[ -s android/debug.keystore ]"
 ck "ios stamp block scalar"   "sed -n '/name: stamp build number/,+1p' .github/workflows/ios.yml | grep -q 'run: |'"
+ck "pages commits stamp"     "grep -q 'git add docs project.yml' .github/workflows/ios.yml"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo
