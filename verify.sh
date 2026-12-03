@@ -31,6 +31,10 @@ ck "ios build stamp"   "grep -q 'stamp build number' .github/workflows/ios.yml"
 ck "keystore pinned"         "[ -s android/debug.keystore ]"
 ck "ios stamp block scalar"   "sed -n '/name: stamp build number/,+1p' .github/workflows/ios.yml | grep -q 'run: |'"
 ck "pages commits stamp"     "grep -q 'git add docs project.yml' .github/workflows/ios.yml"
+ck "clip queue serial"       "grep -q 'guard let small = self.down.process(copy)' iphone/Engine.swift"
+ck "outbox gates send"       "grep -q 'Mqtt.shared.isReady || Sock.shared.isUp' iphone/App.swift"
+ck "stop clears always"      "grep -q manualStop iphone/Engine.swift"
+ck "proto 2"                 "grep -q 'private let proto = 2' iphone/Relay.swift"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

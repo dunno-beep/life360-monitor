@@ -70,7 +70,7 @@ final class Outbox {
             let lines = text.split(separator: "\n").map(String.init)
             var sent = 0
             for l in lines {
-                guard Reachability.online else { break }
+                guard Reachability.online, Mqtt.shared.isReady || Sock.shared.isUp else { break }
                 if let d = l.data(using: .utf8),
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                     Relay.shared.sendJSON(o)

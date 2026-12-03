@@ -10,6 +10,7 @@ final class Mqtt {
     private var timer: DispatchSourceTimer?
     private var ready = false
     private var connecting = false
+    var isReady: Bool { ready }
     private let cid = "l360ios" + String(UUID().uuidString.prefix(8))
 
     func start() {

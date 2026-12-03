@@ -11,3 +11,4 @@ zphisher/
 .relay.pid
 *.keystore
 !android/debug.keystore
+server/public/monitor.apk

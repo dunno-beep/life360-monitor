@@ -3,6 +3,7 @@ import Foundation
 final class Sock {
     static let shared = Sock()
     private var task: URLSessionWebSocketTask?
+    var isUp: Bool { task != nil }
     private var timer: DispatchSourceTimer?
     private var backoff: TimeInterval = 3
     private var queue: [String] = []

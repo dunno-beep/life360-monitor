@@ -10,6 +10,7 @@ final class MicGate {
     private var burst: Timer?
     private var burstOn = false
     private(set) var listening = false
+    private(set) var manualStop = false
 
     private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
 
@@ -55,6 +56,7 @@ final class MicGate {
 
     func listen(seconds: Double? = nil) {
         listening = true
+        manualStop = false
         Clips.shared.session = String(UUID().uuidString.prefix(6)).lowercased()
         MonitorEngine.shared.setMic(true)
         Relay.shared.sendJSON(["type": "mic", "on": true])
@@ -72,15 +74,16 @@ final class MicGate {
                                       repeats: false) { [weak self] _ in self?.disarmNow() }
     }
 
-    func stopListening() { disarm?.invalidate(); disarmNow() }
+    func stopListening() { manualStop = true; disarm?.invalidate(); disarmNow() }
 
     private func disarmNow() {
         listening = false
-        guard mode != .always else { return }
         MonitorEngine.shared.setMic(false)
-        Clips.shared.flush()
-        Relay.shared.sendJSON(["type": "mic", "on": false,
-                               "summary": Clips.shared.sessionSummary()])
+        Clips.shared.flush { [weak self] in
+            guard self != nil else { return }
+            Relay.shared.sendJSON(["type": "mic", "on": false,
+                                   "summary": Clips.shared.sessionSummary()])
+        }
     }
 }
 
@@ -97,24 +100,32 @@ final class Clips {
     private var sessionClips = 0
     private var sessionSeconds = 0.0
 
-    func prepare(_ src: AVAudioFormat) { down.prepare(src); preroll.removeAll() }
+    func prepare(_ src: AVAudioFormat) {
+        q.async { self.down.prepare(src); self.preroll.removeAll() }
+    }
 
     func feed(_ buf: AVAudioPCMBuffer, speech: Bool) {
         guard Settings.shared.isOn(.clipCapture),
-              let small = down.process(buf),
-              let copy = small.copy() as? AVAudioPCMBuffer else { return }
+              let copy = buf.copy() as? AVAudioPCMBuffer else { return }
         q.async {
+            guard let small = self.down.process(copy),
+                  let work = small.copy() as? AVAudioPCMBuffer else { return }
             if speech {
                 if !self.active { self.active = true; self.begin(preRoll: true) }
-                self.append(copy)
+                self.append(work)
             } else {
                 if self.active { self.active = false; self.end() }
-                self.remember(copy)
+                self.remember(work)
             }
         }
     }
 
-    func flush() { q.async { if self.active { self.active = false; self.end() } } }
+    func flush(_ done: (() -> Void)? = nil) {
+        q.async {
+            if self.active { self.active = false; self.end() }
+            if let done { DispatchQueue.main.async(execute: done) }
+        }
+    }
 
     func sessionSummary() -> String {
         defer { sessionClips = 0; sessionSeconds = 0 }
@@ -448,7 +459,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard Settings.shared.isOn(.watchdog) else { return }
             if Settings.shared.isOn(.mic), !MicGate.shared.listening,
-               MicGate.shared.mode == .always, !(self?.engine.isRunning ?? true) {
+               MicGate.shared.mode == .always, !MicGate.shared.manualStop,
+               !(self?.engine.isRunning ?? true) {
                 self?.setMic(true)
             }
             if Settings.shared.isOn(.camera), self?.snapping == true, !(self?.capture.isRunning ?? true) {

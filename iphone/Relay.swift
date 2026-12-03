@@ -6,7 +6,7 @@ final class Relay {
     static let shared = Relay()
     private let audioQ = DispatchQueue(label: "relay.audio")
     private let down = Downsampler()
-    private let proto = 1
+    private let proto = 2
 
     func connect() {
         Mqtt.shared.onPayload = { [weak self] raw in
