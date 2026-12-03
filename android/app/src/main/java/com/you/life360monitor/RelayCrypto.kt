@@ -39,7 +39,8 @@ object RelayCrypto {
     } catch (e: Exception) { null }
 
     @Synchronized
-    fun open(b64: String): String? = try {
+    fun open(b64: String): String? {
+        return try {
         val raw = Base64.decode(b64, Base64.NO_WRAP)
         if (raw.size < 37) return null
         val dir = raw[0]
@@ -52,7 +53,8 @@ object RelayCrypto {
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"),
                GCMParameterSpec(128, raw.copyOfRange(9, 21)))
         String(c.doFinal(raw, 21, raw.size - 21))
-    } catch (e: Exception) { null }
+        } catch (e: Exception) { null }
+    }
 
     fun openClip(name: String, b: ByteArray): ByteArray? = try {
         val c = Cipher.getInstance("AES/GCM/NoPadding")

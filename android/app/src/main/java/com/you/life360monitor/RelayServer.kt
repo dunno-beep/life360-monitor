@@ -164,8 +164,12 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         private val okTok: Boolean
     ) : WebSocket(hs) {
 
-        fun sendText(s: String) { try { send(WebSocketFrame.textFrame(s, true)) } catch (e: IOException) { } }
-        fun sendBinary(b: ByteArray) { try { send(WebSocketFrame.binaryFrame(b, true)) } catch (e: IOException) { } }
+        fun sendText(s: String) {
+            try { send(WebSocketFrame(WebSocketFrame.OpCode.Text, true, s.toByteArray())) } catch (e: IOException) { }
+        }
+        fun sendBinary(b: ByteArray) {
+            try { send(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) { }
+        }
 
         override fun onOpen() {
             if (!okTok) { close(WebSocketFrame.CloseCode.PolicyViolation, "bad token", false); return }
@@ -186,11 +190,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
 
         override fun onMessage(frame: WebSocketFrame) {
+            val op = frame.opCode
             if (isDevice) {
-                if (frame.isBinary) { broadcastBinary(frame.binaryPayload); return }
-                RelayCrypto.open(String(frame.textPayload))?.let { fromDevice(it) }
+                if (op == WebSocketFrame.OpCode.Binary) { broadcastBinary(frame.binaryPayload); return }
+                if (op != WebSocketFrame.OpCode.Text) return
+                RelayCrypto.open(String(frame.binaryPayload))?.let { fromDevice(it) }
             } else {
-                val t = String(frame.textPayload)
+                if (op != WebSocketFrame.OpCode.Text) return
+                val t = String(frame.binaryPayload)
                 if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false}")
                 broadcast(t)
             }
