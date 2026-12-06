@@ -26,6 +26,13 @@ class RelayService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var client: MqttAsyncClient? = null
     private var srv: RelayServer? = null
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    private val sweeper = object : Runnable {
+        override fun run() {
+            try { srv?.sweep() } catch (e: Exception) { }
+            h.postDelayed(this, 3_600_000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -57,8 +64,8 @@ class RelayService : Service() {
         }
 
         connect()
-        try { srv = RelayServer(this).also { it.start(30000, false) } }
-        catch (e: Exception) { pushRelay("FATAL|port 8080 busy: " + e.message) }
+        startServer()
+        h.postDelayed(sweeper, 60_000)
         RelaySupervisor.start(this)
     }
 
@@ -125,10 +132,20 @@ class RelayService : Service() {
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startServer()
+        return START_STICKY
+    }
+
+    private fun startServer() {
+        if (srv != null) return
+        try { srv = RelayServer(this).also { it.start(30000, false) } }
+        catch (e: Exception) { pushRelay("FATAL|port 8080 busy: " + e.message) }
+    }
 
     override fun onDestroy() {
         instance = null
+        h.removeCallbacks(sweeper)
         try { srv?.stop() } catch (e: Exception) { }
         srv = null
         RelaySupervisor.stop()

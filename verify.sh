@@ -37,6 +37,10 @@ ck "stop clears always"      "grep -q manualStop iphone/Engine.swift"
 ck "proto 2"                 "grep -q 'private let proto = 2' iphone/Relay.swift"
 ck "relay prepare on queue"   "grep -q 'audioQ.async { self.down.prepare' iphone/Relay.swift"
 ck "sock single connect"      "grep -q 'guard !connecting else { return }' iphone/Sock.swift"
+ck "relay retry bind"        "grep -q 'private fun startServer()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "clip retention"          "grep -q 'fun sweep()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "notify debounce"         "grep -q lastNote android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "no backup"               "grep -q allowBackup android/app/src/main/AndroidManifest.xml"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

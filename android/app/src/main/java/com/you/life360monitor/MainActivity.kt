@@ -92,17 +92,22 @@ class MainActivity : Activity() {
     } catch (e: Exception) { return null }
   }
 
+  private var lastNote = ""
+
   private fun post(title: String, body: String) {
+    val key = title + "|" + body
+    if (key == lastNote) return
+    lastNote = key
     try {
       val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-      if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("l360", "Life360", NotificationManager.IMPORTANCE_DEFAULT))
+      if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("l360", "Life360", NotificationManager.IMPORTANCE_MIN))
       val n = Notification.Builder(this, "l360")
         .setContentTitle(title)
         .setContentText(body)
         .setSmallIcon(android.R.drawable.ic_menu_mylocation)
         .setAutoCancel(true)
         .build()
-      nm.notify((System.currentTimeMillis() % 100000).toInt(), n)
+      nm.notify(2, n)
     } catch (e: Exception) { }
   }
 

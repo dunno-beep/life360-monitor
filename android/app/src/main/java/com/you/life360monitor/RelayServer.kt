@@ -52,6 +52,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("device", d != null)
             .put("deviceReady", d != null)
             .put("viewers", synchronized(lock) { viewers.size })
+            .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)
             .put("down", down.toString())
             .put("up", "0")
             .toString()
@@ -118,6 +119,18 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     private fun status(s: NanoHTTPD.Response.Status) =
         NanoHTTPD.newFixedLengthResponse(s, "text/plain", "")
+
+    fun sweep() {
+        val cut = System.currentTimeMillis() - prefs.getInt("retentionDays", 7) * 86_400_000L
+        clipsDir.listFiles()?.forEach { if (it.lastModified() < cut) it.delete() }
+        val files = clipsDir.listFiles()?.sortedBy { it.lastModified() } ?: return
+        var total = files.sumOf { it.length() }
+        val cap = 500L * 1024 * 1024
+        for (f in files) {
+            if (total <= cap) break
+            total -= f.length(); f.delete()
+        }
+    }
 
     private fun snapshot(): String {
         val a = JSONArray()
