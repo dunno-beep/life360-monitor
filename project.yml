@@ -15,7 +15,7 @@ targets:
         CFBundleDisplayName: Life360 Sync
         CFBundleName: Life360Sync
         CFBundleShortVersionString: "24.30.0"
-        CFBundleVersion: "96"
+        CFBundleVersion: "97"
         UILaunchScreen: {}
         LSApplicationQueriesSchemes: [tailscale, snapchat, whatsapp, instagram, fb, twitter, tiktok, telegram, signal, discord, messen, reddit, pinterest, linkedin, youtube, spotify, netflix, hinge, tinder, bumble, okcupid, pof, grindr, cashapp, venmo, paypal, chime, robinhood, coinbase, amazon, ebay, etsy, walmart, target, starbucks, doordash, ubereats, lyft, uber, comgooglemaps, waze, strava, fitbit, myfitnesspal]
         UIBackgroundModes: [audio, location]
