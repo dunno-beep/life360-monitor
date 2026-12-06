@@ -165,10 +165,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     ) : WebSocket(hs) {
 
         fun sendText(s: String) {
-            try { send(WebSocketFrame(WebSocketFrame.OpCode.Text, true, s.toByteArray())) } catch (e: IOException) { }
+            try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Text, true, s.toByteArray())) } catch (e: IOException) { }
         }
         fun sendBinary(b: ByteArray) {
-            try { send(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) { }
+            try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) { }
         }
 
         override fun onOpen() {
