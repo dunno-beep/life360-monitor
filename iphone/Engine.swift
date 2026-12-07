@@ -508,7 +508,6 @@ enum Geofences {
     }()
 
     static func rearm() {
-        var want: [(String, Double, Double, Double)] = []
         guard Settings.shared.isOn(.geofence) else {
             for r in m.monitoredRegions { m.stopMonitoring(for: r) }
             return
