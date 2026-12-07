@@ -63,6 +63,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         val name = (session.parameters["name"]?.firstOrNull() ?: "clip.wav").substringAfterLast('/')
         val len = session.headers["content-length"]?.toIntOrNull() ?: 0
         if (len < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        if (len > 8 * 1024 * 1024) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
         val buf = ByteArray(len)
         var off = 0
         while (off < len) {

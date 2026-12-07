@@ -155,7 +155,7 @@ final class Clips {
 
     private func begin(preRoll: Bool) {
         guard file == nil else { return }
-        let name = "clip-\(Int(Date().timeIntervalSince1970)).wav"
+        let name = "clip-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(4).lowercased()).wav"
         let u = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let settings: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
