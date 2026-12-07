@@ -110,17 +110,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload latest sign.log --clobber || true
       - name: publish pages
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p docs
-          cp Life360-signed.ipa manifest.plist docs/
-          echo "${{ github.run_number }}" > docs/version.txt
-          git config user.email "actions@users.noreply.github.com"
-          git config user.name "actions"
-          git add docs project.yml
-          git commit -m "pages: ${{ github.sha }} [skip ci]" || true
-          for i in 1 2 3 4 5; do
-            git pull --rebase --autostash -X theirs origin main || { git rebase --abort 2>/dev/null; sleep 5; continue; }
-            git push && break
-            sleep 5
-          done
+          rm -rf /tmp/pages && mkdir -p /tmp/pages
+          cp -r docs/. /tmp/pages/
+          cp Life360-signed.ipa manifest.plist /tmp/pages/
+          echo "${{ github.run_number }}" > /tmp/pages/version.txt
+          cd /tmp/pages
+          git init -q
+          git add -A
+          git -c user.email=actions@users.noreply.github.com -c user.name=actions commit -qm "pages: ${{ github.sha }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
