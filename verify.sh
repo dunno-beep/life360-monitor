@@ -44,6 +44,8 @@ ck "no backup"               "grep -q allowBackup android/app/src/main/AndroidMa
 ck "clip name unique"         "grep -q 'prefix(4).lowercased()).wav' iphone/Engine.swift"
 ck "upload ceiling"           "grep -q PAYLOAD_TOO_LARGE android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "clip length clamp"        "grep -q 'min(max(x, 5), 300)' iphone/Settings.swift"
+ck "status bar wired"          "grep -q status.js server/public/index.html"
+ck "status bar wired app"      "grep -q status.js android/app/src/main/assets/public/index.html"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

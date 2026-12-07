@@ -536,6 +536,7 @@ if (B && B.version) { setStatus('build ' + B.version().slice(0, 7)); } else { se
 send({ type: 'cmd', cmd: 'state' });
 if (map) setTimeout(function () { map.invalidateSize(); }, 200);
 </script>
+<script src="status.js"></script>
 </body>
 </html>
 <script>
