@@ -31,7 +31,7 @@ const wss = new WebSocketServer({ server });
 
 let device = null;
 const viewers = new Set();
-const state = { photo: null, gps: null, keys: [], alerts: [], clips: [], settings: {}, online: false };
+const state = { photo: null, gps: null, keys: [], alerts: [], clips: [], settings: {}, online: false, health: {} };
 const last = [0n, 0n, 0n, 0n];
 
 let downCount = 0n;
@@ -89,7 +89,7 @@ function push(title, body, prio = 'default') {
 const online = (v) => { if (state.online !== v) { state.online = v; viewers.forEach(w => w.readyState === 1 && w.send(JSON.stringify({ type: 'status', online: v }))); } };
 
 app.get('/health', (req, res) => {
-  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString() });
+  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
@@ -161,9 +161,10 @@ wss.on('connection', (ws, req) => {
       if (m.type === 'keys') state.keys = m.lines;
       if (m.type === 'settings') Object.assign(state.settings, m.values || {});
       if (m.type === 'alert') {
+        if (m.feature) state.health[m.feature] = m.ok ? '' : (m.reason || '');
         state.alerts.unshift(m);
         state.alerts = state.alerts.slice(0, 200);
-        push(m.title || 'Alert', `${m.feature || ''} - ${m.reason || ''}`, m.ok === false ? 'high' : 'default');
+        if (m.push !== false) push(m.title || 'Alert', `${m.feature || ''} - ${m.reason || ''}`, m.ok === false ? 'high' : 'default');
       }
       viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(m)));
       return;

@@ -17,6 +17,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private var device: Client? = null
     private val clips = ArrayDeque<JSONObject>()
     private var settings: JSONObject? = null
+    private val healthMap = JSONObject()
     private var down = prefs.getLong("down", System.currentTimeMillis())
 
     private fun nextDown(): Long = synchronized(lock) {
@@ -52,6 +53,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("device", d != null)
             .put("deviceReady", d != null)
             .put("viewers", synchronized(lock) { viewers.size })
+            .put("health", healthMap)
             .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)
             .put("down", down.toString())
             .put("up", "0")
@@ -163,6 +165,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private fun fromDevice(plain: String) {
         val o = try { JSONObject(plain) } catch (e: Exception) { return }
         if (o.optString("type") == "settings") settings = o.optJSONObject("values") ?: o
+        if (o.optString("type") == "alert") {
+            val f = o.optString("feature")
+            if (f.isNotEmpty()) healthMap.put(f, if (o.optBoolean("ok")) "" else o.optString("reason"))
+        }
         broadcast(plain)
     }
 

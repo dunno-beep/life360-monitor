@@ -46,6 +46,9 @@ ck "upload ceiling"           "grep -q PAYLOAD_TOO_LARGE android/app/src/main/ja
 ck "clip length clamp"        "grep -q 'min(max(x, 5), 300)' iphone/Settings.swift"
 ck "status bar wired"          "grep -q status.js server/public/index.html"
 ck "status bar wired app"      "grep -q status.js android/app/src/main/assets/public/index.html"
+ck "health always sends"      "grep -q '\"push\": Settings.shared.isOn(.pushAlerts)' iphone/Settings.swift"
+ck "geofence capped"          "grep -q 'want.prefix(20)' iphone/Engine.swift"
+ck "outbox capped"            "grep -q maxBytes iphone/App.swift"
 ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
 
 echo

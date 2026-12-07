@@ -8,10 +8,13 @@
   txt.style.flex = '1 1 auto';
   const meta = document.createElement('span');
   meta.style.cssText = 'opacity:.65;white-space:nowrap';
+  const list = document.createElement('div');
+  list.style.cssText = 'position:fixed;top:31px;left:0;right:0;z-index:99998;font:12px/1.5 system-ui,sans-serif;padding:0 10px;background:#15181c;color:#fca5a5';
   const banner = document.createElement('div');
   banner.style.cssText = 'position:fixed;top:31px;left:0;right:0;z-index:99998;display:none;padding:8px 10px;background:#7f1d1d;color:#fff;font:13px/1.4 system-ui,sans-serif';
   bar.append(dot, txt, meta);
   document.documentElement.appendChild(bar);
+  document.documentElement.appendChild(list);
   document.documentElement.appendChild(banner);
   document.body.style.paddingTop = '34px';
 
@@ -33,6 +36,10 @@
       banner.style.display = 'block';
       banner.textContent = 'Cannot reach the relay on this device. If the relay moved, reload this page from the new address.';
     }
+    if (j && j.health) {
+      const bad = Object.keys(j.health).filter(k => j.health[k] !== '');
+      list.innerHTML = bad.map(k => '<div>\u26a0 ' + k + ': ' + j.health[k] + '</div>').join('');
+    } else { list.innerHTML = ''; }
     if (j) {
       meta.textContent = 'viewers ' + j.viewers + ' · clips ' + Math.round((j.clipsBytes || 0) / 1048576) + ' MB · up ' + j.up;
       if (j.up !== '0') seenUp = Date.now();

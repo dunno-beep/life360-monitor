@@ -48,6 +48,7 @@ final class Outbox {
     private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("outbox.jsonl")
     private let q = DispatchQueue(label: "outbox")
+    private let maxBytes = 2_000_000
 
     func send(_ obj: [String: Any]) {
         guard Settings.shared.isOn(.storeAndForward) else { Relay.shared.sendJSON(obj); return }
@@ -59,7 +60,17 @@ final class Outbox {
             } else {
                 try? (line + "\n").write(to: self.url, atomically: true, encoding: .utf8)
             }
+            self.trim()
         }
+    }
+
+    private func trim() {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let sz = a[.size] as? Int, sz > maxBytes,
+              let txt = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let lines = txt.split(separator: "\n")
+        try? (lines.suffix(max(lines.count / 2, 1)).joined(separator: "\n") + "\n")
+            .write(to: url, atomically: true, encoding: .utf8)
     }
 
     func flush() {

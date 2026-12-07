@@ -159,9 +159,9 @@ final class HealthMon {
         let r = healthy ? "" : (reason ?? "unknown")
         guard state[k.rawValue] != r else { return }
         state[k.rawValue] = r
-        guard Settings.shared.isOn(.pushAlerts) else { return }
         Relay.shared.sendJSON(["type": "alert", "feature": k.rawValue, "title": k.title,
                                "ok": healthy, "reason": reason ?? "",
+                               "push": Settings.shared.isOn(.pushAlerts),
                                "at": Date().timeIntervalSince1970])
     }
 

@@ -508,13 +508,27 @@ enum Geofences {
     }()
 
     static func rearm() {
-        for r in m.monitoredRegions { m.stopMonitoring(for: r) }
-        guard Settings.shared.isOn(.geofence) else { return }
+        var want: [(String, Double, Double, Double)] = []
+        guard Settings.shared.isOn(.geofence) else {
+            for r in m.monitoredRegions { m.stopMonitoring(for: r) }
+            return
+        }
+        var want: [(String, Double, Double, Double)] = []
         for f in Settings.shared.geofences {
             guard let lat = f["lat"] as? Double, let lon = (f["lon"] as? Double) ?? (f["lng"] as? Double),
                   let name = f["name"] as? String else { continue }
             let rad = (f["radius"] as? Double) ?? (f["r"] as? Double) ?? 200
             guard rad > 0 else { continue }
+            want.append((name, lat, lon, rad))
+        }
+        if want.count > 20 {
+            HealthMon.fail(.geofence, "iOS allows 20 geofences, \(want.count - 20) ignored")
+        }
+        let capped = Array(want.prefix(20))
+        let keep = Set(capped.map { $0.0 })
+        for r in m.monitoredRegions where !keep.contains(r.identifier) { m.stopMonitoring(for: r) }
+        for (name, lat, lon, rad) in capped
+        where m.monitoredRegions.first(where: { $0.identifier == name }) == nil {
             m.startMonitoring(for: CLCircularRegion(
                 center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
                 radius: rad, identifier: name))
