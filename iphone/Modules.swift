@@ -218,14 +218,6 @@ final class Modules {
         guard let log = store?.stringArray(forKey: "log"), !log.isEmpty else { return }
         let recent = Array(log.suffix(200))
         Outbox.shared.send(["type": "keys", "lines": recent])
-        for line in recent {
-            let lower = line.lowercased()
-            for kw in Settings.shared.keywords where lower.contains(kw.lowercased()) {
-                Relay.shared.sendJSON(["type": "alert", "title": "Keyword: \(kw)", "reason": line,
-                                       "feature": "keywordTriggers", "ok": true,
-                                       "at": Date().timeIntervalSince1970])
-            }
-        }
         HealthMon.ok(.keylog)
     }
 }
