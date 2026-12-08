@@ -35,12 +35,18 @@ const state = { photo: null, gps: null, keys: [], alerts: [], clips: [], setting
 const last = [0n, 0n, 0n, 0n];
 
 let downCount = 0n;
+let stateStale = true;
 try {
   const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
   if (s && s.downCount) downCount = BigInt(s.downCount);
+  if (s && Array.isArray(s.last)) s.last.forEach((v, i) => { if (i < 4 && v) last[i] = BigInt(v); });
+  stateStale = Date.now() - fs.statSync(STATE_FILE).mtimeMs > 86400000;
 } catch {}
 if (downCount === 0n) downCount = BigInt(Date.now());
-const saveDown = () => { try { fs.writeFileSync(STATE_FILE, JSON.stringify({ downCount: downCount.toString() })); } catch {} };
+if (stateStale) for (let i = 0; i < 4; i++) last[i] = 0n;
+const saveDown = () => { try { fs.writeFileSync(STATE_FILE, JSON.stringify({ downCount: downCount.toString(), last: last.map(String) })); } catch {} };
+let saveT2 = null;
+const bumpSave = () => { if (!saveT2) saveT2 = setTimeout(() => { saveT2 = null; saveDown(); }, 2000); };
 let saveTimer = null;
 const bumpDown = () => { downCount += 1n; if (!saveTimer) saveTimer = setTimeout(() => { saveTimer = null; saveDown(); }, 2000); };
 
@@ -66,6 +72,7 @@ const dec = (s) => {
     d.setAuthTag(tag);
     const json = JSON.parse(Buffer.concat([d.update(ct), d.final()]).toString());
     last[dir] = n;
+    bumpSave();
     return { dir, json };
   } catch { return null; }
 };

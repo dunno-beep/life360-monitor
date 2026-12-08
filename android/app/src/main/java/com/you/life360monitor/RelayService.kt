@@ -39,6 +39,7 @@ class RelayService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        RelayCrypto.loadSeen(getSharedPreferences("l360relay", 0))
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "life360monitor:relay")

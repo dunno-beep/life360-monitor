@@ -118,6 +118,7 @@ jobs:
           cp -r docs/. /tmp/pages/
           cp Life360-signed.ipa manifest.plist /tmp/pages/
           echo "${{ github.run_number }}" > /tmp/pages/version.txt
+          echo "${{ github.run_number }}" > /tmp/pages/version-ios.txt
           cd /tmp/pages
           git init -q
           git add -A

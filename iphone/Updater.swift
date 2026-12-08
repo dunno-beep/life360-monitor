@@ -12,7 +12,7 @@ enum Updater {
     static func check(force: Bool) {
         guard force || Date().timeIntervalSince(lastCheck) > 86_400 else { return }
         lastCheck = Date()
-        guard let u = URL(string: pages + "version.txt") else { return }
+        guard let u = URL(string: pages + "version-ios.txt") else { return }
         var r = URLRequest(url: u)
         r.timeoutInterval = 10
         r.cachePolicy = .reloadIgnoringLocalCacheData

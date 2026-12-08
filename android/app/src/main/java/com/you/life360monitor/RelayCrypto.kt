@@ -15,6 +15,21 @@ object RelayCrypto {
     private val rng = SecureRandom()
     private val window = 1_000_000_000L
     private val upSeen = LongArray(4)
+    private var prefs: android.content.SharedPreferences? = null
+
+    fun loadSeen(p: android.content.SharedPreferences) {
+        prefs = p
+        for (i in 0..3) upSeen[i] = p.getLong("seen" + i, 0L)
+        if (System.currentTimeMillis() - p.getLong("seenAt", 0L) > 86_400_000L) for (i in 0..3) upSeen[i] = 0L
+    }
+
+    @Synchronized
+    private fun saveSeen() {
+        val p = prefs ?: return
+        val e = p.edit()
+        for (i in 0..3) e.putLong("seen" + i, upSeen[i])
+        e.putLong("seenAt", System.currentTimeMillis()).apply()
+    }
 
     private fun hkdf(salt: ByteArray, info: String): ByteArray {
         val mac = Mac.getInstance("HmacSHA256")
@@ -49,6 +64,7 @@ object RelayCrypto {
         val seen = upSeen[dir.toInt()]
         if (n <= seen && seen - n <= window) return null
         upSeen[dir.toInt()] = n
+        saveSeen()
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"),
                GCMParameterSpec(128, raw.copyOfRange(9, 21)))
