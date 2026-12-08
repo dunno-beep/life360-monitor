@@ -18,6 +18,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val clips = ArrayDeque<JSONObject>()
     private var settings: JSONObject? = null
     private val healthMap = JSONObject()
+    private val alerts = ArrayDeque<JSONObject>()
     private var down = prefs.getLong("down", System.currentTimeMillis())
 
     private fun nextDown(): Long = synchronized(lock) {
@@ -36,7 +37,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             ?: session.parameters["token"]?.firstOrNull()
         return try {
             when {
-                uri == "/health" -> ok(health())
+                uri == "/health" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
                 else -> asset(uri)
@@ -142,7 +143,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("type", "snapshot")
             .put("online", synchronized(lock) { device != null })
             .put("clips", a)
-            .put("alerts", JSONArray())
+            .put("alerts", JSONArray().also { a -> synchronized(lock) { alerts.forEach { a.put(it) } } })
             .put("settings", settings ?: JSONObject())
             .toString()
     }
@@ -166,6 +167,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         val o = try { JSONObject(plain) } catch (e: Exception) { return }
         if (o.optString("type") == "settings") settings = o.optJSONObject("values") ?: o
         if (o.optString("type") == "alert") {
+            synchronized(lock) { alerts.addFirst(o); while (alerts.size > 200) alerts.removeLast() }
             val f = o.optString("feature")
             if (f.isNotEmpty()) healthMap.put(f, if (o.optBoolean("ok")) "" else o.optString("reason"))
         }

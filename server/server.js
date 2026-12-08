@@ -92,6 +92,12 @@ app.get('/health', (req, res) => {
   res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
+app.get('/health', (req, res) => {
+  const t = bearer(req) || String(req.query.t || '');
+  if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
+  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
+});
+
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
   if (bearer(req) !== DEVICE) return res.status(403).end();
   const name = path.basename(String(req.query.name || `clip-${Date.now()}.wav`));
@@ -110,6 +116,24 @@ app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
     viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(clip)));
     res.status(200).end();
   } catch { res.status(400).end(); }
+});
+
+app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
+  if (bearer(req) !== DEVICE) return res.status(403).end();
+  const lines = Array.isArray(req.body?.lines) ? req.body.lines.map(String).slice(0, 50) : [];
+  if (!lines.length) return res.status(204).end();
+  state.keys = lines.concat(state.keys).slice(0, 2000);
+  const m = { type: 'keys', lines, at: Date.now() };
+  viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(m)));
+  const kws = Array.isArray(state.settings.keywords) ? state.settings.keywords : [];
+  for (const l of lines) for (const k of kws) {
+    if (!String(l).toLowerCase().includes(String(k).toLowerCase())) continue;
+    const a = { type: 'alert', title: 'Keyword: ' + k, reason: l, feature: 'keywordTriggers', ok: true, at: Date.now() };
+    state.alerts.unshift(a); state.alerts = state.alerts.slice(0, 200);
+    viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(a)));
+    push(a.title, l);
+  }
+  res.status(200).end();
 });
 
 app.get('/clips/:name', (req, res) => {

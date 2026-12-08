@@ -45,6 +45,7 @@ object Crypto {
     fun open(b64: String): String? {
         return try {
             val raw = Base64.decode(b64, Base64.NO_WRAP)
+            if (raw.size < 37) return null
             val dir = raw[0]
             if (dir > 3) return null
             val n = ByteBuffer.wrap(raw, 1, 8).long

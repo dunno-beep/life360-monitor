@@ -107,7 +107,7 @@ class MainActivity : Activity() {
         .setSmallIcon(android.R.drawable.ic_menu_mylocation)
         .setAutoCancel(true)
         .build()
-      nm.notify(2, n)
+      nm.notify((System.currentTimeMillis() % 1000).toInt(), n)
     } catch (e: Exception) { }
   }
 

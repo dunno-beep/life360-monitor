@@ -11,7 +11,8 @@ fi
 export DEVICE_TOKEN="$CFG_TOKEN"
 export VIEWER_TOKEN="$(cat ../.viewer 2>/dev/null || echo CHANGE_ME_VIEWER)"
 export CONTROL_TOKEN="$(cat ../.control 2>/dev/null || echo CHANGE_ME_CONTROL)"
-export HOST="${RELAY_HOST:-0.0.0.0}"
+TSIP="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^tailscale/ {print $4}' | cut -d/ -f1 | head -1)"
+export HOST="${RELAY_HOST:-${TSIP:-0.0.0.0}}"
 
 [ -d node_modules ] || { [ -f package.json ] || npm init -y >/dev/null 2>&1; npm i >/dev/null 2>&1; }
 

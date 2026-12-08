@@ -226,7 +226,6 @@ final class Modules {
                                        "at": Date().timeIntervalSince1970])
             }
         }
-        store?.set([], forKey: "log")
         HealthMon.ok(.keylog)
     }
 }

@@ -141,8 +141,7 @@ function b64(s) {
 var bin; try { bin = atob(s); } catch (e) { return new Uint8Array(0); }
 var u = new Uint8Array(bin.length);
 for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-if (u.length % 2) u = u.slice(0, u.length - 1);
-return u;
+return u.slice(0, u.length & ~1).buffer;
 }
 function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19); }
 function hhmm(t) { return new Date(t).toTimeString().slice(0, 8); }
@@ -179,7 +178,9 @@ row.className = 'cliprow';
 var src = c.url ? c.url : (c.b64 ? 'data:audio/mp4;base64,' + c.b64 : '');
 var head = document.createElement('div');
 head.style.flex = '1';
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + c.name + (c.d ? ' [' + c.d + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px" src="' + src + '"></audio>' : '');
+var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + safe + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
+if (src) head.querySelector('audio').src = src;
 row.appendChild(head);
 box.appendChild(row);
 });

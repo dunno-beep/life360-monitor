@@ -38,7 +38,8 @@
     }
     if (j && j.health) {
       const bad = Object.keys(j.health).filter(k => j.health[k] !== '');
-      list.innerHTML = bad.map(k => '<div>\u26a0 ' + k + ': ' + j.health[k] + '</div>').join('');
+      list.textContent = '';
+      bad.forEach(k => { const d = document.createElement('div'); d.textContent = '\u26a0 ' + k + ': ' + j.health[k]; list.appendChild(d); });
     } else { list.innerHTML = ''; }
     if (j) {
       meta.textContent = 'viewers ' + j.viewers + ' · clips ' + Math.round((j.clipsBytes || 0) / 1048576) + ' MB · up ' + j.up;
@@ -48,7 +49,8 @@
 
   async function tick() {
     try {
-      const r = await fetch('/health', { cache: 'no-store' });
+      const t = (window.Android && window.Android.token) ? window.Android.token() : '';
+      const r = await fetch('/health' + (t ? '?t=' + encodeURIComponent(t) : ''), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       const j = await r.json();
       fails = 0; lastOk = Date.now();
