@@ -49,7 +49,9 @@
 
   async function tick() {
     try {
-      const t = (window.Android && window.Android.token) ? window.Android.token() : '';
+      let t = '';
+      try { t = localStorage.getItem('l360.tok') || ''; } catch (e) {}
+      if (!t && window.Android && window.Android.token) t = window.Android.token();
       const r = await fetch('/health' + (t ? '?t=' + encodeURIComponent(t) : ''), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       const j = await r.json();
