@@ -21,7 +21,6 @@ final class Sock {
         let t = URLSession.shared.webSocketTask(with: r)
         task = t
         t.resume()
-        connecting = false
         listen(t)
         arm()
     }
@@ -47,6 +46,7 @@ final class Sock {
             switch res {
             case .failure:
                 self.q.async {
+                    self.timer?.cancel()
                     self.task = nil
                     self.connecting = false
                     self.backoff = min(self.backoff * 2, 60)

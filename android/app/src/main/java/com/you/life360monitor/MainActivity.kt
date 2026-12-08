@@ -154,6 +154,8 @@ class MainActivity : Activity() {
     if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
   }
 
+  override fun onDestroy() { h.removeCallbacks(drain); web = null; if (RelayService.webView === web) RelayService.webView = null; super.onDestroy() }
+
   private val h = android.os.Handler(android.os.Looper.getMainLooper())
 
   private val drain = object : Runnable {
@@ -167,7 +169,7 @@ class MainActivity : Activity() {
           }
         } catch (e: Exception) { }
       }
-      h.postDelayed(this, 120)
+      h.postDelayed(this, 250)
     }
   }
 

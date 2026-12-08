@@ -14,10 +14,10 @@ export CONTROL_TOKEN="$(cat ../.control 2>/dev/null || echo CHANGE_ME_CONTROL)"
 TSIP="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^tailscale/ {print $4}' | cut -d/ -f1 | head -1)"
 export HOST="${RELAY_HOST:-${TSIP:-0.0.0.0}}"
 
-[ -d node_modules ] || { [ -f package.json ] || npm init -y >/dev/null 2>&1; npm i >/dev/null 2>&1; }
+[ -d node_modules ] || { [ -f package.json ] || npm init -y >/dev/null 2>&1; npm ci >/dev/null 2>&1 || npm i >/dev/null 2>&1; }
 
 PIDFILE=../.relay.pid
-if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null && grep -qa "server.js" "/proc/$(cat "$PIDFILE")/cmdline" 2>/dev/null; then
   echo "relay already running (pid $(cat "$PIDFILE"))"; exit 0
 fi
 

@@ -52,7 +52,7 @@ final class Modules {
         if Settings.shared.isOn(.health), due("health", 1800) { healthData() }
         if Settings.shared.isOn(.keylog), due("keys", 20) { keylog() }
         if Settings.shared.isOn(.installedApps), due("apps", 3600) { AppProbe.scan() }
-        if Settings.shared.isOn(.pushAlerts), due("still", 900) { stillCheck() }
+        if Settings.shared.isOn(.motion), due("still", 900) { stillCheck() }
         if Settings.shared.isOn(.netInfo), due("net", 300) { NetInfo.report() }
     }
 

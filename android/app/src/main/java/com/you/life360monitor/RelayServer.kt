@@ -102,6 +102,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun asset(uri: String): NanoHTTPD.Response {
+        if (uri.contains("..")) return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NOT_FOUND, "text/plain", "not found")
         val path = "public" + (if (uri == "/" || uri.isEmpty()) "/index.html" else uri)
         val body = try { ctx.assets.open(path).use { it.readBytes() } } catch (e: Exception) {
             return NanoHTTPD.newFixedLengthResponse(

@@ -43,7 +43,7 @@ class RelayService : Service() {
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "life360monitor:relay")
-        wake?.acquire()
+        wake?.acquire(10 * 60_000L)
 
         val chan = "monitor"
         val nm = getSystemService(NotificationManager::class.java)
@@ -152,7 +152,7 @@ class RelayService : Service() {
         RelaySupervisor.stop()
         try { client?.disconnect() } catch (e: Exception) { }
         try { client?.close() } catch (e: Exception) { }
-        try { wake?.release() } catch (e: Exception) { }
+        try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { }
         super.onDestroy()
     }
 

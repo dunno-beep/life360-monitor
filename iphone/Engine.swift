@@ -229,6 +229,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let session = AVAudioSession.sharedInstance()
     private let location = CLLocationManager()
     private let capture = AVCaptureSession()
+    private let camQ = DispatchQueue(label: "cam")
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
@@ -294,10 +295,12 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             engine.stop()
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
             Clips.shared.flush()
-            try? session.setActive(false)
-            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try? session.setActive(true)
-            silence?.play()
+            if Settings.shared.isOn(.silentKeepAlive) {
+                try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                if !(silence?.isPlaying ?? false) { silence?.play() }
+            } else {
+                try? session.setActive(false)
+            }
             Relay.shared.sendJSON(["type": "mic", "on": false])
         }
     }
@@ -418,7 +421,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     private func swapCamera() {
-        capture.beginConfiguration(); attachCamera(cameraPosition); capture.commitConfiguration()
+        camQ.async { self.capture.beginConfiguration(); self.attachCamera(self.cameraPosition); self.capture.commitConfiguration() }
     }
 
     func locateNow() {
@@ -435,7 +438,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     func snap() {
         guard Settings.shared.isOn(.camera), Settings.shared.inWindow(), !snapping else { return }
         snapping = true
-        DispatchQueue.global(qos: .userInitiated).async {
+        camQ.async {
             if !self.capture.isRunning { self.capture.startRunning() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                 guard self.capture.isRunning else {
