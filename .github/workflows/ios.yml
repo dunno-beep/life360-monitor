@@ -18,6 +18,8 @@ jobs:
         run: |
           sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
       - run: xcodegen generate
+      - name: verify invariants
+        run: bash verify.sh
       - run: |
           xcodebuild -project Life360.xcodeproj -scheme Life360 \
             -sdk iphoneos -configuration Release \
