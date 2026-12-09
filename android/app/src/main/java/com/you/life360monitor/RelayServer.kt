@@ -37,6 +37,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             ?: session.parameters["token"]?.firstOrNull()
         return try {
             when {
+                uri == "/geo" -> geo(session)
                 uri == "/health" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
@@ -48,6 +49,22 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private val upSeen = java.util.concurrent.atomic.AtomicLong(0)
+    private val geoCache = HashMap<String, String>()
+
+    private fun geo(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val lat = s.parameters["lat"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        val lon = s.parameters["lon"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        val key = "$lat,$lon"
+        geoCache[key]?.let { return ok(JSONObject().put("display_name", it).toString()) }
+        return try {
+            val c = java.net.URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=$lat&lon=$lon").openConnection() as java.net.HttpURLConnection
+            c.setRequestProperty("User-Agent", "life360-monitor")
+            c.connectTimeout = 4000; c.readTimeout = 4000
+            val name = JSONObject(c.inputStream.bufferedReader().readText()).optString("display_name")
+            if (name.isNotEmpty()) { if (geoCache.size > 500) geoCache.clear(); geoCache[key] = name }
+            ok(JSONObject().put("display_name", name).toString())
+        } catch (e: Exception) { status(NanoHTTPD.Response.Status.INTERNAL_ERROR) }
+    }
 
     private fun health(): String {
         val d = synchronized(lock) { device }

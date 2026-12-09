@@ -438,6 +438,11 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     func snap() {
         guard Settings.shared.isOn(.camera), Settings.shared.inWindow(), !snapping else { return }
         snapping = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.snapping else { return }
+            self.snapping = false
+            HealthMon.fail(.camera, "Snap timed out")
+        }
         camQ.async {
             if !self.capture.isRunning { self.capture.startRunning() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
