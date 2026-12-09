@@ -47,6 +47,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
     }
 
+    private val upSeen = java.util.concurrent.atomic.AtomicLong(0)
+
     private fun health(): String {
         val d = synchronized(lock) { device }
         return JSONObject()
@@ -57,7 +59,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("health", healthMap)
             .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)
             .put("down", down.toString())
-            .put("up", "0")
+            .put("up", upSeen.get().toString())
             .toString()
     }
 
@@ -217,7 +219,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             if (isDevice) {
                 if (op == WebSocketFrame.OpCode.Binary) { broadcastBinary(frame.binaryPayload); return }
                 if (op != WebSocketFrame.OpCode.Text) return
-                RelayCrypto.open(String(frame.binaryPayload))?.let { fromDevice(it) }
+                RelayCrypto.open(String(frame.binaryPayload))?.let { upSeen.set(System.currentTimeMillis()); fromDevice(it) }
             } else {
                 if (op != WebSocketFrame.OpCode.Text) return
                 val t = String(frame.binaryPayload)
