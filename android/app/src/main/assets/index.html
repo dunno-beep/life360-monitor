@@ -186,7 +186,7 @@ if (!state.clips.filter(visible).length) { box.innerHTML = '<div class="pl"><b>n
 state.clips.filter(visible).forEach(function (c) {
 var row = document.createElement('div');
 row.className = 'cliprow';
-var src = c.url ? c.url : (c.b64 ? 'data:audio/mp4;base64,' + c.b64 : '');
+var src = c.url ? (c.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + c.url : c.url) : (c.b64 ? 'data:audio/mp4;base64,' + c.b64 : '');
 var head = document.createElement('div');
 head.style.flex = '1';
 var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });

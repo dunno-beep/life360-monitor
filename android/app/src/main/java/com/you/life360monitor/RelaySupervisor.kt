@@ -104,6 +104,7 @@ object RelaySupervisor {
     private fun healthy(): Boolean = try {
         val c = URL("http://127.0.0.1:$PORT/health").openConnection() as HttpURLConnection
         c.connectTimeout = 1500; c.readTimeout = 1500
+        c.setRequestProperty("Authorization", "Bearer " + BuildConfig.VIEWER)
         val ok = c.responseCode == 200
         c.disconnect()
         ok

@@ -52,7 +52,8 @@
       let t = '';
       try { t = localStorage.getItem('l360.tok') || ''; } catch (e) {}
       if (!t && window.Android && window.Android.token) t = window.Android.token();
-      const r = await fetch('/health' + (t ? '?t=' + encodeURIComponent(t) : ''), { cache: 'no-store' });
+      const base = location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '';
+      const r = await fetch(base + '/health' + (t ? '?t=' + encodeURIComponent(t) : ''), { cache: 'no-store' });
       if (!r.ok) throw new Error(r.status);
       const j = await r.json();
       fails = 0; lastOk = Date.now();
