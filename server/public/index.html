@@ -364,7 +364,7 @@ else if (trail.getLatLngs().length > 600) trail.setLatLngs([ll]);
 else trail.addLatLng(ll);
 }
 if (m.addr) setWhere(m.addr, m.dev);
-else geocode(m.lat, m.lng, function (a) { if (a) setWhere(a, m.dev); });
+else geocode(m.lat, lng, function (a) { if (a) setWhere(a, m.dev); });
 fences(m.lat, lng, m.dev);
 return;
 }
