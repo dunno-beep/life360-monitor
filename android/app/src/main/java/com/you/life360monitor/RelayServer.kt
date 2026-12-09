@@ -121,8 +121,11 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             NanoHTTPD.Response.Status.OK, mime, body.inputStream(), body.size.toLong())
     }
 
-    private fun ok(b: String) =
-        NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/json", b)
+    private fun ok(b: String): NanoHTTPD.Response {
+        val r = NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.OK, "application/json", b)
+        r.addHeader("Access-Control-Allow-Origin", "*")
+        return r
+    }
 
     private fun status(s: NanoHTTPD.Response.Status) =
         NanoHTTPD.newFixedLengthResponse(s, "text/plain", "")
