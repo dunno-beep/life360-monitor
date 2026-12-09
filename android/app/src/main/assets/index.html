@@ -40,6 +40,13 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <label><input type="checkbox" id="tgt"> target</label>
 </div>
 <div class="status" id="status">connecting</div>
+<div class="status" id="relay">relay: unknown</div>
+<div class="top" id="relaybar">
+<button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Termux</button>
+<button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Tailscale</button>
+<input id="repo" placeholder="repo path in Termux" style="flex:1">
+<button id="repoSave" style="width:auto;padding:5px 9px;font-size:12px">Set</button>
+</div>
 
 <div class="map" id="map"></div>
 <div id="where">no fix yet</div>
@@ -62,7 +69,9 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="row">
 <span style="flex:1;font-size:13px;align-self:center">Mic mode</span>
 <select id="micMode" style="flex:1;padding:8px;border-radius:8px;background:#131a22;color:#e5e7eb;border:0">
+<option value="onDemand">On demand</option>
 <option value="voiceTrigger">Voice trigger</option>
+<option value="burst">Burst</option>
 <option value="always">Always on</option>
 </select>
 </div>
@@ -106,7 +115,14 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <script>
 window.onerror = function (m, s, l) { var e = document.getElementById("status"); if (e) e.textContent = "JS ERROR: " + m + " line " + l; };
 window.__out = []; var B = window.Android || { send: function (o) { window.__out.push(o); if (window.__out.length > 300) window.__out.shift(); }, save: function (n, t) { window.__out.push({ __native: 'save', name: n, text: t }); }, saveB64: function (n, b) { window.__out.push({ __native: 'saveB64', name: n, b64: b }); }, notify: function (t, b) { window.__out.push({ __native: 'notify', title: t, body: b }); }, version: function () { return 'native'; }, checkUpdate: function () { window.__out.push({ __native: 'update' }); } };
-var ws = { readyState: 1, send: function (o) { if (B && B.send) B.send(o); } };
+var TOK = (function () { try { var u = new URLSearchParams(location.search).get('t'); if (u) { localStorage.setItem('l360.tok', u); return u; } } catch (e) {} return localStorage.getItem('l360.tok') || ''; })();
+var ws;
+if (window.Android && window.Android.send) {
+ws = { readyState: 1, send: function (o) { window.Android.send(o); } };
+} else {
+if (!TOK) { TOK = (prompt('viewer token') || '').trim(); try { localStorage.setItem('l360.tok', TOK); } catch (e) {} }
+ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
+}
 var last = null;
 
 function lsGet(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
@@ -134,8 +150,7 @@ function b64(s) {
 var bin; try { bin = atob(s); } catch (e) { return new Uint8Array(0); }
 var u = new Uint8Array(bin.length);
 for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-if (u.length % 2) u = u.slice(0, u.length - 1);
-return u;
+return u.slice(0, u.length & ~1).buffer;
 }
 function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19); }
 function hhmm(t) { return new Date(t).toTimeString().slice(0, 8); }
@@ -153,6 +168,7 @@ function persist() { lsSet('l360.alerts', state.alerts); lsSet('l360.clips', sta
 function renderAlerts() {
 var box = document.getElementById('alerts');
 box.innerHTML = '';
+if (!state.alerts.filter(visible).length) { box.innerHTML = '<div class="alert" style="border-color:#334155">nothing yet</div>'; return; }
 state.alerts.filter(visible).slice(0, 40).forEach(function (a) {
 var d = document.createElement('div');
 d.className = 'alert';
@@ -166,13 +182,16 @@ document.getElementById('log').textContent = state.log.filter(visible).slice(-25
 function renderClips() {
 var box = document.getElementById('clips');
 box.innerHTML = '';
+if (!state.clips.filter(visible).length) { box.innerHTML = '<div class="pl"><b>no clips yet</b><span>press Listen</span></div>'; return; }
 state.clips.filter(visible).forEach(function (c) {
 var row = document.createElement('div');
 row.className = 'cliprow';
 var src = c.url ? c.url : (c.b64 ? 'data:audio/mp4;base64,' + c.b64 : '');
 var head = document.createElement('div');
 head.style.flex = '1';
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + c.name + (c.d ? ' [' + c.d + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px" src="' + src + '"></audio>' : '');
+var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + safe + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
+if (src) head.querySelector('audio').src = src;
 row.appendChild(head);
 box.appendChild(row);
 });
@@ -251,7 +270,7 @@ fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&address
 .then(function (r) { return r.json(); })
 .then(function (j) {
 var a = j.display_name || '';
-if (a) { addrcache[key] = a; lsSet('l360.addr', addrcache); cb(a); }
+if (a) { var ks = Object.keys(addrcache); if (ks.length > 500) ks.slice(0, ks.length - 500).forEach(function (k) { delete addrcache[k]; }); addrcache[key] = a; lsSet('l360.addr', addrcache); cb(a); }
 })
 .catch(function () {});
 }, wait);
@@ -331,10 +350,13 @@ if (m.type === 'keys') { addLog(m.lines, m.dev); return; }
 if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
-last = { lat: m.lat, lng: m.lng, dev: m.dev || '' };
-var ll = [m.lat, m.lng];
+if (m.lat === undefined) return;
+var lng = m.lng !== undefined ? m.lng : m.lon;
+if (lng === undefined) return;
+last = { lat: m.lat, lng: lng, dev: m.dev || '' };
+var ll = [m.lat, lng];
 if (map) {
-map.setView(ll, 16);
+if (!window.__centred) { map.setView(ll, 16); window.__centred = 1; } else if (map.distance(ll, map.getCenter()) > 400) { map.panTo(ll); }
 if (marker === null) marker = L.circleMarker(ll, { radius: 6, color: '#93c5fd', fillColor: '#93c5fd', fillOpacity: 1, weight: 2 }).addTo(map);
 else marker.setLatLng(ll);
 if (trail === null) trail = L.polyline([ll], { color: '#93c5fd', weight: 3, opacity: .8 }).addTo(map);
@@ -343,7 +365,7 @@ else trail.addLatLng(ll);
 }
 if (m.addr) setWhere(m.addr, m.dev);
 else geocode(m.lat, m.lng, function (a) { if (a) setWhere(a, m.dev); });
-fences(m.lat, m.lng, m.dev);
+fences(m.lat, lng, m.dev);
 return;
 }
 if (m.type === 'session') {
@@ -365,6 +387,11 @@ if (m.type === 'boot') {
 if (m.keys) addLog(m.keys, m.dev);
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
+if (m.type === 'relayStatus') {
+var r = document.getElementById('relay');
+if (r) { r.textContent = 'relay: ' + m.state; r.style.color = m.state === 'up' ? '#4ade80' : (m.state.indexOf('down') === 0 ? '#f59e0b' : '#ef4444'); }
+return;
+}
 if (m.type === 'hist') { (m.rows || []).forEach(function (r) { addLog((r.type || '?') + ' ' + JSON.stringify(r).slice(0, 120), r.dev); }); return; }
 if (m.type === 'call') { addLog('call ' + m.dir + ' ' + (m.state === 'end' ? m.seconds + 's' : 'start'), m.dev); return; }
 if (m.type === 'apps') { addLog('apps: ' + ((m.found || []).join(' ') || 'none'), m.dev); return; }
@@ -500,6 +527,19 @@ setStatus('feed cleared');
 document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
 document.getElementById('histBtn').onclick = function () { act('history', { type: 'cmd', cmd: 'hist' }); };
 window.__upd = function (s) { setStatus(s); };
+window.__relay = function (s) {
+var p = String(s).split('|'), st = p[0], note = p[1] || '';
+var el = document.getElementById('relay');
+if (el) el.textContent = 'relay: ' + st.toLowerCase().replace('_', ' ') + (note ? ' - ' + note : '');
+};
+document.getElementById('relayTermux').onclick = function () { B.openTermux && B.openTermux(); };
+document.getElementById('relayTs').onclick = function () { B.openTailscale && B.openTailscale(); };
+document.getElementById('repoSave').onclick = function () {
+var v = document.getElementById('repo').value.trim();
+if (v && B.setRepo) { B.setRepo(v); setStatus('repo set'); }
+};
+if (B.relayRepo) document.getElementById('repo').value = B.relayRepo();
+if (B.relay) window.__relay(B.relay());
 document.getElementById('update').onclick = function () {
 if (!B || !B.checkUpdate) { setStatus('no updater'); return; }
 setStatus('checking...');
@@ -511,6 +551,7 @@ if (B && B.version) { setStatus('build ' + B.version().slice(0, 7)); } else { se
 send({ type: 'cmd', cmd: 'state' });
 if (map) setTimeout(function () { map.invalidateSize(); }, 200);
 </script>
+<script src="status.js"></script>
 </body>
 </html>
 <script>
@@ -536,7 +577,7 @@ document.getElementById('kw').value = '';
 renderKws(); pushKws(); setStatus('keywords: ' + kwList.length);
 };
 function pushFences() {
-send({ type: 'settings', geofences: places.map(function (p) { return { name: p.name, lat: p.lat, lng: p.lng, radius: p.r }; }) });
+send({ type: 'settings', geofences: places.map(function (p) { return { name: p.name, lat: p.lat, lon: p.lng, lng: p.lng, radius: p.r }; }) });
 }
 var addPlaceOld = document.getElementById('addPlace').onclick;
 document.getElementById('addPlace').onclick = function () { addPlaceOld(); pushFences(); };

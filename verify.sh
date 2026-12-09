@@ -26,6 +26,7 @@ ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life
 ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
 ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
 ck "clip pcm16"        "grep -q 'func pcm16' iphone/Engine.swift"
+ck "all dashboard copies match" "[ \"\$(md5sum < android/app/src/main/assets/index.html)\" = \"\$(md5sum < server/public/index.html)\" ] && [ \"\$(md5sum < android/app/src/main/assets/public/index.html)\" = \"\$(md5sum < server/public/index.html)\" ]"
 ck "webview cache bust"   "grep -q LOAD_NO_CACHE android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "status.js in assets"   "[ -s android/app/src/main/assets/status.js ]"
 ck "loc accepts lon"      "grep -q 'm.lng !== undefined ? m.lng : m.lon' server/public/index.html"
