@@ -23,10 +23,10 @@ jobs:
           SM="${SDK}/cmdline-tools//bin/sdkmanager"
           if [ -n "$SM" ]; then yes | "$SM" --licenses >/dev/null 2>&1 || true; fi
       - uses: gradle/actions/setup-gradle@v3
-      - name: verify invariants
-        run: bash verify.sh
         with:
           gradle-version: 8.5
+      - name: verify invariants
+        run: bash verify.sh
       - name: stamp version
         run: |
           echo "${{ github.run_number }}" > android/app/src/main/assets/version.txt
