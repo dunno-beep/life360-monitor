@@ -77,6 +77,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)
             .put("down", down.toString())
             .put("up", upSeen.get().toString())
+            .put("settings", synchronized(lock) { settings } ?: JSONObject())
             .toString()
     }
 
