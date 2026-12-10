@@ -13,6 +13,7 @@ enum FeatureKey: String, CaseIterable {
     case calls, installedApps, netInfo, photoLocation
     case ocr
     case voiceActivity, clipCapture, liveStream
+    case motionArm
     case photoLibrary, contacts, calendar, reminders, clipboard
     case motion, batteryState, health, wifiInfo, geofence, screenTime
     case silentKeepAlive, schedule, storeAndForward, history
@@ -26,6 +27,7 @@ enum FeatureKey: String, CaseIterable {
         case .preciseLocation: return "Precise GPS"
         case .keylog: return "Keyboard keylog"
         case .voiceActivity: return "Voice activity (VAD)"
+        case .motionArm: return "Mic on movement"
         case .clipCapture: return "Save audio clips"
         case .liveStream: return "Live audio stream"
         case .photoLibrary: return "Photo library"

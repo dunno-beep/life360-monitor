@@ -17,6 +17,7 @@ final class Modules {
     private var lastClip: String?
     private var lastClipCount = -1
     private var lastMove = Date()
+    private var lastArm = Date(timeIntervalSince1970: 0)
     private var stillAlerted = false
     private var lastSsid = "-"
     private var wasCharging: Bool? = nil
@@ -190,7 +191,14 @@ final class Modules {
         guard CMMotionActivityManager.isActivityAvailable() else { HealthMon.fail(.motion, "Motion unavailable"); return }
         motion.startActivityUpdates(to: .main) { [weak self] a in
             guard let a, Settings.shared.isOn(.motion) else { return }
-            if !a.stationary { self?.lastMove = Date(); self?.stillAlerted = false }
+            if !a.stationary {
+                self?.lastMove = Date(); self?.stillAlerted = false
+                if let s = self, Settings.shared.isOn(.motionArm), Settings.shared.isOn(.mic),
+                   !MicGate.shared.listening, Date().timeIntervalSince(s.lastArm) > 300 {
+                    s.lastArm = Date()
+                    MicGate.shared.listen(seconds: 60)
+                }
+            }
             let kind = a.automotive ? "driving" : a.walking ? "walking"
                      : a.running ? "running" : a.cycling ? "cycling" : a.stationary ? "stationary" : "unknown"
             Outbox.shared.send(["type": "motion", "activity": kind, "t": Date().timeIntervalSince1970])

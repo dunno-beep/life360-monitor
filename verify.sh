@@ -76,5 +76,14 @@ ck "crypto length guard"    "grep -q 'raw.size < 37' android/app/src/main/java/c
 ck "kotlin alert history"   "grep -q 'alerts.addFirst' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "no tmp paths in scripts" "! grep -q '/tmp/' publish-ipa.sh start-relay.sh configure.sh"
 
+ck "audio mute control" "grep -q 'Audio ON' server/public/index.html"
+ck "motion arm toggle"  "grep -q motionArm iphone/Settings.swift"
+ck "call arms mic"      "grep -q 'listen(seconds: 120)' iphone/Access.swift"
+ck "fence arms mic"     "grep -q 'listen(seconds: 60)' iphone/Engine.swift"
+ck "keyword arms mic"   "grep -q 'cmd: .listen.' server/server.js"
+ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "mountain tz"        "grep -q America/Denver server/public/index.html"
+ck "shot strip"         "grep -q renderShots server/public/index.html"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
