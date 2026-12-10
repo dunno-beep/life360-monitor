@@ -256,19 +256,39 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             self?.apply(k)
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
+                                               object: nil, queue: .main) { [weak self] n in
+            let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            if AVAudioSession.InterruptionType(rawValue: t ?? 0) == .ended { self?.reassertSession() }
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
                                                object: nil, queue: .main) { [weak self] _ in
-            MicGate.shared.apply(); self?.startKeepAlive()
+            self?.reassertSession(); MicGate.shared.apply()
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.startKeepAlive()
         }
         Relay.shared.connect()
         RelayHealth.shared.start()
     }
 
     func startKeepAlive() {
-        guard Settings.shared.isOn(.silentKeepAlive), silence == nil else { return }
+        guard Settings.shared.isOn(.silentKeepAlive) else { return }
+        if !session.isActive {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try? session.setActive(true)
+        }
+        if let s = silence, s.isPlaying { return }
         silence = try? AVAudioPlayer(data: WAV.silence(seconds: 1))
         silence?.numberOfLoops = -1
         silence?.volume = 0
+        silence?.prepareToPlay()
         silence?.play()
+    }
+
+    func reassertSession() {
+        silence?.stop(); silence = nil
+        startKeepAlive()
     }
 
     func setMic(_ on: Bool) {
@@ -474,7 +494,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             if Settings.shared.isOn(.camera), self?.snapping == true, !(self?.capture.isRunning ?? true) {
                 DispatchQueue.global().async { self?.capture.startRunning() }
             }
-            if self?.silence?.isPlaying == false { self?.silence = nil; self?.startKeepAlive() }
+            if self?.silence?.isPlaying != true { self?.reassertSession() }
             HealthMon.sweep()
         }
     }

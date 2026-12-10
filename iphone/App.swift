@@ -35,7 +35,7 @@ struct Life360App: App {
             .contentShape(Rectangle())
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
             .onChange(of: phase) { _, p in
-                if p == .active { Updater.check(force: false) }
+                if p == .active { Updater.check(force: false); MonitorEngine.shared.reassertSession(); MicGate.shared.apply() }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0 }
             }
         }
