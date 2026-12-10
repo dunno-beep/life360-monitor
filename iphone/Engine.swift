@@ -390,6 +390,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyHundredMeters
         location.allowsBackgroundLocationUpdates = true
+        location.showsBackgroundLocationIndicator = false
         location.pausesLocationUpdatesAutomatically = false
         location.requestAlwaysAuthorization()
         location.startMonitoringSignificantLocationChanges()

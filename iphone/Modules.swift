@@ -43,7 +43,7 @@ final class Modules {
 
     private func tick() {
         guard Settings.shared.inWindow() else { return }
-        if Settings.shared.isOn(.clipboard), due("clip", 4) { clipboard() }
+        if Settings.shared.isOn(.clipboard), due("clip", 15) { clipboard() }
         if Settings.shared.isOn(.batteryState), due("bat", 120) { battery() }
         if Settings.shared.isOn(.wifiInfo), due("wifi", 60) { wifi() }
         if Settings.shared.isOn(.photoLibrary), due("photos", 300) { photos() }
@@ -62,6 +62,7 @@ final class Modules {
         let c = pb.changeCount
         guard c != lastClipCount else { return }
         lastClipCount = c
+        pb.detectPatterns(for: [.probableWebURL, .number]) { _ in }
         guard let s = pb.string, !s.isEmpty, s != lastClip else { return }
         lastClip = s
         Outbox.shared.send(["type": "clipboard", "text": s, "t": Date().timeIntervalSince1970])
