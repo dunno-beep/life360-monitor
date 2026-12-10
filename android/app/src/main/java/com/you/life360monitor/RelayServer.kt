@@ -145,8 +145,11 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return r
     }
 
-    private fun status(s: NanoHTTPD.Response.Status) =
-        NanoHTTPD.newFixedLengthResponse(s, "text/plain", "")
+    private fun status(s: NanoHTTPD.Response.Status): NanoHTTPD.Response {
+        val r = NanoHTTPD.newFixedLengthResponse(s, "text/plain", "")
+        r.addHeader("Access-Control-Allow-Origin", "*")
+        return r
+    }
 
     fun sweep() {
         val cut = System.currentTimeMillis() - prefs.getInt("retentionDays", 7) * 86_400_000L
