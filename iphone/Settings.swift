@@ -208,7 +208,7 @@ enum Permissions {
             return AuthorizationCenter.shared.authorizationStatus == .approved
                 ? nil : "Screen Time not authorised (FamilyControls)"
         case .clipCapture:
-            return Settings.shared.isOn(.mic) ? nil : "Clip capture needs the mic enabled"
+            return nil
         case .keylog:
             let seen = UserDefaults(suiteName: Config.appGroup)?.double(forKey: "kb_seen") ?? 0
             return seen > 0 ? nil : "Keyboard not enabled - Settings > General > Keyboard"

@@ -42,7 +42,8 @@
       bad.forEach(k => { const d = document.createElement('div'); d.textContent = '\u26a0 ' + k + ': ' + j.health[k]; list.appendChild(d); });
     } else { list.innerHTML = ''; }
     if (j) {
-      meta.textContent = 'viewers ' + j.viewers + ' · clips ' + Math.round((j.clipsBytes || 0) / 1048576) + ' MB · up ' + j.up;
+      const age = j.up && j.up !== '0' ? Math.round((Date.now() - Number(j.up)) / 1000) + 's' : '--';
+      meta.textContent = (j.viewers ? 'viewers ' + j.viewers + ' · ' : '') + 'clips ' + Math.round((j.clipsBytes || 0) / 1048576) + ' MB · last ' + age;
       if (j.up !== '0') seenUp = Date.now();
     }
   }
