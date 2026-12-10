@@ -14,9 +14,9 @@ android {
         versionCode = 100
         versionName = "1.0"
         buildConfigField("String", "RELAY", "\"100.94.117.23:8080\"")
-        buildConfigField("String", "TOKEN", "\"f6ab49d305655e5b85d5384e0cfe03dcbc04b64c06c4fb1e\"")
-        buildConfigField("String", "VIEWER", "\"39fafcec3ecf4a61709f705f5b79e407aa620b55abbc2838\"")
-        buildConfigField("String", "CONTROL", "\"068985220a827c67d1f0387d730c3f4b04d8c06024ccbcc9\"")
+        buildConfigField("String", "TOKEN", "\"400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367\"")
+        buildConfigField("String", "VIEWER", "\"675025e1ac34f0e5ef360aaa6c2f7b6d959287e34c005eae\"")
+        buildConfigField("String", "CONTROL", "\"7f8ae455d8ea36a31a4c0ffbda0011aa954b779c1b088a5d\"")
     }
 
     signingConfigs {

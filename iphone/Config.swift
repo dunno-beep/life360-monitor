@@ -4,9 +4,9 @@ import CryptoKit
 enum Config {
     static let appGroup = "group.f0f60c3925d8a7e3.1"
 
-    static let token   = "f6ab49d305655e5b85d5384e0cfe03dcbc04b64c06c4fb1e"
-    static let viewer  = "39fafcec3ecf4a61709f705f5b79e407aa620b55abbc2838"
-    static let control = "068985220a827c67d1f0387d730c3f4b04d8c06024ccbcc9"
+    static let token   = "400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367"
+    static let viewer  = "675025e1ac34f0e5ef360aaa6c2f7b6d959287e34c005eae"
+    static let control = "7f8ae455d8ea36a31a4c0ffbda0011aa954b779c1b088a5d"
 
     static let relayHost = "100.94.117.23"
     static let relayPort = 8080
