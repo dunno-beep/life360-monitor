@@ -50,6 +50,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div id="livebar" style="display:none;align-items:center;gap:10px;background:#131a22;border-radius:10px;padding:10px;margin:10px 0">
 <span id="hb" style="width:10px;height:10px;border-radius:50%;background:#ef4444"></span>
 <div style="flex:1;font-size:13px">Live <span id="timer">0:00</span></div>
+<button id="mute" style="width:auto;padding:4px 10px;font-size:12px">Mute</button>
 <div id="hi" style="font-size:11px;opacity:.6">headphone</div>
 </div>
 <div id="photo"></div>
@@ -274,6 +275,8 @@ playhead += buf.duration;
 }
 var tick = null, t0 = 0;
 function onSession(m) {
+listening = !!m.on;
+paintListen();
 var bar = document.getElementById('livebar');
 bar.style.display = m.on ? 'flex' : 'none';
 document.getElementById('hi').textContent = m.headphone ? 'headphone' : 'speaker';
@@ -309,7 +312,7 @@ document.getElementById('photo').src = 'data:image/jpeg;base64,' + s;
 }
 function handle(m) {
 if (m.dev) addDev(m.dev);
-if (m.type === 'pcm') { if (m.b64) playPcm(new Int16Array(b64(m.b64).buffer)); return; }
+if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64).buffer)); return; }
 if (m.type === 'photo') { setPhoto(m.b64); return; }
 if (m.type === 'snapshot') {
 setPhoto(m.photo);
@@ -437,7 +440,7 @@ setStatus('fence saved: ' + nm);
 };
 var listening = false;
 function paintListen() {
-document.getElementById('unlock').textContent = listening ? 'Stop listening' : 'Tap to Listen/Unlock';
+document.getElementById('unlock').textContent = listening ? 'Audio ON - tap to stop' : 'Audio OFF - tap to start';
 document.getElementById('livebar').style.display = listening ? 'flex' : 'none';
 }
 document.getElementById('unlock').onclick = function () {
@@ -446,6 +449,13 @@ listening = !listening;
 paintListen();
 send({ type: 'cmd', cmd: listening ? 'listen' : 'stopListen', seconds: 300 });
 setStatus(listening ? 'listening' : 'stopped');
+};
+var muted = false;
+document.getElementById('mute').onclick = function () {
+muted = !muted;
+this.textContent = muted ? 'Unmute' : 'Mute';
+if (ac) { if (muted) { ac.suspend(); } else { ac.resume(); } }
+setStatus(muted ? 'playback muted' : 'playback live');
 };
 document.getElementById('listen').onclick = function () {
 listening = true; paintListen();
