@@ -85,5 +85,7 @@ ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com
 ck "mountain tz"        "grep -q America/Denver server/public/index.html"
 ck "shot strip"         "grep -q renderShots server/public/index.html"
 
+ck "relay probe authed" "grep -q Config.viewer iphone/RelayHealth.swift"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
