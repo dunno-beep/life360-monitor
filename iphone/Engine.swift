@@ -274,10 +274,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func startKeepAlive() {
         guard Settings.shared.isOn(.silentKeepAlive) else { return }
-        if !session.isActive {
-            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try? session.setActive(true)
-        }
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
         if let s = silence, s.isPlaying { return }
         silence = try? AVAudioPlayer(data: WAV.silence(seconds: 1))
         silence?.numberOfLoops = -1
