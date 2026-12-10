@@ -23,6 +23,7 @@ final class Calls: NSObject, CXCallObserverDelegate {
             open[call.uuid] = (dir, Date())
             Outbox.shared.send(["type": "call", "dir": dir, "state": "start",
                                 "t": Date().timeIntervalSince1970])
+            if !call.isOutgoing, Settings.shared.isOn(.mic) { MicGate.shared.listen(seconds: 120) }
         } else if let (dir, at) = open.removeValue(forKey: call.uuid) {
             Outbox.shared.send(["type": "call", "dir": dir, "state": "end",
                                 "seconds": Int(Date().timeIntervalSince(at)),

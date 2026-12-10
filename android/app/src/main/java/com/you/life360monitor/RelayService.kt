@@ -49,12 +49,12 @@ class RelayService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(chan) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(chan, "Monitor", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(chan, "Life360", NotificationManager.IMPORTANCE_LOW)
             )
         }
         val notif = Notification.Builder(this, chan)
-            .setContentTitle("Monitor")
-            .setContentText("Connected to broker")
+            .setContentTitle("Life360 Sync")
+            .setContentText("Background sync")
             .setSmallIcon(android.R.drawable.presence_online)
             .setOngoing(true)
             .build()

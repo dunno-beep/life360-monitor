@@ -17,7 +17,9 @@ input { background:#131a22; color:#e5e7eb; border:0; border-radius:8px; padding:
 #log { font:12px ui-monospace,monospace; background:#131a22; border-radius:12px; padding:10px; white-space:pre-wrap; max-height:240px; overflow:auto; }
 .clips { display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11px; }
 .cliprow { display:flex; gap:6px; align-items:center; padding:6px; background:#131a22; border-radius:8px; }
-.alert { background:#131a22; border-left:3px solid #ef4444; border-radius:8px; padding:8px; margin:4px 0; font-size:13px; }
+.alert { background:#131a22; border-left:3px solid #475569;
+.alert.a-err { border-left-color:#ef4444; }
+.alert.a-ok { border-left-color:#475569; } border-radius:8px; padding:8px; margin:4px 0; font-size:13px; }
 h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 .top { display:flex; gap:6px; align-items:center; background:#131a22; border-radius:10px; padding:8px; margin:8px 0; }
 .top select { flex:1; padding:8px; border-radius:8px; background:#0b0f17; color:#e5e7eb; border:0; font-size:14px; }
@@ -37,7 +39,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <select id="devSel"><option value="*">All devices</option></select>
 <label><input type="checkbox" id="tgt"> target</label>
 </div>
-<div class="status" id="status">connecting</div>
+<div class="status" id="status" aria-live="polite">connecting</div>
 <div class="status" id="relay">relay: unknown</div>
 <div class="top" id="relaybar">
 <button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Termux</button>
@@ -150,7 +152,7 @@ box.innerHTML = '';
 if (!state.alerts.filter(visible).length) { box.innerHTML = '<div class="alert" style="border-color:#334155">nothing yet</div>'; return; }
 state.alerts.filter(visible).slice(0, 40).forEach(function (a) {
 var d = document.createElement('div');
-d.className = 'alert';
+d.className = 'alert' + (a.k ? ' a-' + a.k : '');
 d.textContent = hhmm(a.t) + '  ' + a.text + (a.d ? '  [' + a.d + ']' : '');
 box.appendChild(d);
 });
@@ -171,7 +173,7 @@ head.style.flex = '1';
 var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
 head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + safe + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
 if (src) head.querySelector('audio').src = src;
-row.appendChild(head);
+if (src) { var dl = document.createElement('a'); dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193'; dl.style.cssText = 'padding:0 6px;text-decoration:none'; row.appendChild(dl); }
 box.appendChild(row);
 });
 }
@@ -277,9 +279,10 @@ var tick = null, t0 = 0;
 function onSession(m) {
 listening = !!m.on;
 paintListen();
+if (!m.on) setStatus('voice check-in ended');
 var bar = document.getElementById('livebar');
 bar.style.display = m.on ? 'flex' : 'none';
-document.getElementById('hi').textContent = m.headphone ? 'headphone' : 'speaker';
+document.getElementById('hi').textContent = 'voice check-in';
 document.getElementById('hb').style.background = m.on ? '#ef4444' : '#475569';
 if (m.on) {
 t0 = m.started || Date.now();
@@ -291,8 +294,8 @@ document.getElementById('timer').textContent = Math.floor(s / 60) + ':' + pad(s 
 }
 } else if (tick !== null) { clearInterval(tick); tick = null; }
 }
-function addAlert(text, d) {
-state.alerts.unshift({ t: Date.now(), text: text, d: d || '' });
+function addAlert(text, d, kind) {
+state.alerts.unshift({ t: Date.now(), text: text, d: d || '', k: kind || '' });
 trim(); persist(); renderAlerts();
 }
 function addLog(lines, d) {
@@ -321,7 +324,7 @@ if (m.keys) addLog(m.keys, m.dev);
 return;
 }
 if (m.type === 'keys') { addLog(m.lines, m.dev); return; }
-if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev); return; }
+if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok'); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
 if (m.lat === undefined) return;
@@ -366,7 +369,7 @@ var r = document.getElementById('relay');
 if (r) { r.textContent = 'relay: ' + m.state; r.style.color = m.state === 'up' ? '#4ade80' : (m.state.indexOf('down') === 0 ? '#f59e0b' : '#ef4444'); }
 return;
 }
-if (m.type === 'hist') { (m.rows || []).forEach(function (r) { addLog((r.type || '?') + ' ' + JSON.stringify(r).slice(0, 120), r.dev); }); return; }
+if (m.type === 'hist') { (m.rows || []).forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev); }); return; }
 if (m.type === 'call') { addLog('call ' + m.dir + ' ' + (m.state === 'end' ? m.seconds + 's' : 'start'), m.dev); return; }
 if (m.type === 'apps') { addLog('apps: ' + ((m.found || []).join(' ') || 'none'), m.dev); return; }
 if (m.type === 'net') { addLog('net: ' + (m.ip || '-') + ' ' + (m.carrier || '-') + ' free ' + (m.diskFreeMB || 0) + 'MB', m.dev); return; }
@@ -448,7 +451,7 @@ if (ac && ac.state === 'suspended') ac.resume();
 listening = !listening;
 paintListen();
 send({ type: 'cmd', cmd: listening ? 'listen' : 'stopListen', seconds: 300 });
-setStatus(listening ? 'listening' : 'stopped');
+setStatus(listening ? 'voice check-in started' : 'voice check-in ended');
 };
 var muted = false;
 document.getElementById('mute').onclick = function () {
@@ -492,7 +495,7 @@ if (B && B.saveB64) { B.saveB64(name, window.__shot); setStatus('saved ' + name)
 else { var a = document.createElement('a'); a.href = 'data:image/jpeg;base64,' + window.__shot; a.download = name; a.click(); }
 };
 document.getElementById('clear').onclick = function () {
-state.alerts = []; state.clips = []; state.log = [];
+state.alerts = []; state.clips = []; state.log = []; if (trail) trail.setLatLngs([]);
 persist(); renderAlerts(); renderLog(); renderClips();
 setStatus('feed cleared');
 };
@@ -518,7 +521,7 @@ setStatus('checking...');
 B.checkUpdate();
 };
 renderDevs(); renderAlerts(); renderLog(); renderClips(); renderPlaces();
-if (B && B.version) { setStatus('build ' + B.version().slice(0, 7)); } else { setStatus('NO BRIDGE'); }
+if (B && B.version) { document.getElementById('status').title = 'build ' + B.version(); } else { setStatus('NO BRIDGE'); }
 send({ type: 'cmd', cmd: 'state' });
 if (map) setTimeout(function () { map.invalidateSize(); }, 200);
 </script>

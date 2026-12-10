@@ -412,7 +412,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                             "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
                             "t": Date().timeIntervalSince1970])
     }
-    func locationManager(_ m: CLLocationManager, didEnterRegion r: CLRegion) { geo("Arrived", r) }
+    func locationManager(_ m: CLLocationManager, didEnterRegion r: CLRegion) {
+        geo("Arrived", r)
+        if Settings.shared.isOn(.mic) { MicGate.shared.listen(seconds: 60) }
+    }
     func locationManager(_ m: CLLocationManager, didExitRegion r: CLRegion)  { geo("Left", r) }
     func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { HealthMon.fail(.location, e.localizedDescription) }
 

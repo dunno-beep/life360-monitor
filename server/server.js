@@ -135,6 +135,7 @@ app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
     state.alerts.unshift(a); state.alerts = state.alerts.slice(0, 200);
     viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(a)));
     push(a.title, l);
+    if (device && device.readyState === 1) device.send(enc({ type: 'cmd', cmd: 'listen', seconds: 120 }));
   }
   res.status(200).end();
 });
