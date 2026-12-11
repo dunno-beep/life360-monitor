@@ -107,6 +107,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("down", down.toString())
             .put("up", upSeen.get().toString())
             .put("settings", synchronized(lock) { settings } ?: JSONObject())
+            .put("alerts", synchronized(lock) { alerts.size })
             .toString()
     }
 

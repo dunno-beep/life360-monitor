@@ -98,7 +98,7 @@ const online = (v) => { if (state.online !== v) { state.online = v; viewers.forE
 app.get('/health', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
   if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
-  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
+  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
