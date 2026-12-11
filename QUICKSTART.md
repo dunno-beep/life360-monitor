@@ -1,58 +1,42 @@
-# Quick start - 6 steps
+# Quick start
 
-Prereqs on your Android (F-Droid for Termux, Play Store for the rest):
-  Termux, Termux:API, Tailscale, ntfy
-On her iPhone: Tailscale, plus a browser signer (ESign or Feather).
+## Prerequisites
+- Both phones on the same Tailscale tailnet, both connected.
+- iPhone: Tailscale, plus a signer (ESign or Feather).
+- Android: Tailscale. Termux only if you want the Node relay instead of the built-in one.
 
-## 1. In Termux
-    pkg update -y && pkg install git nodejs gh nano unzip termux-api -y
-    termux-setup-storage
-    mkdir -p ~/build && cd ~/build
-    termux-clipboard-get > setup.sh
-    bash setup.sh
-    cd life360-monitor
+## 1. Configure
+    bash configure.sh 100.x.y.z
 
-## 2. Find your Tailscale address
-Tailscale app on this phone -> your device address, looks like 100.64.x.y
+Uses the relay phone's tailnet address. Regenerates the three tokens and rewrites
+`iphone/Config.swift` and `android/app/build.gradle.kts`.
 
-## 3. Configure (one command)
-    bash configure.sh 100.64.x.y my-long-secret
-
-## 4. Build both apps (one command)
+## 2. Build
     bash go.sh
 
-Signs into GitHub, creates the repo, runs both builds, waits, downloads
-Life360.ipa and app-debug.apk into ~/dl
+Runs both workflows and drops the artefacts in `~/dl`.
 
-## 5. Install the monitor
-    termux-open ~/dl/Monitor-apk/app-debug.apk
-Then: Settings > Apps > Monitor > Battery > Unrestricted
-
-## 6. Start the relay
-    bash start-relay.sh
-
-Leave that Termux session open. Swipe left edge -> New session for other work.
-
-## 7. Install on her iPhone
+## 3. Install the agent (iPhone)
     bash publish-ipa.sh
 
-That prints a URL. Paste it into ESign/Feather on her iPhone.
+Prints an `itms-services` URL. Open it in Safari on the iPhone. The profile is
+locked to one UDID — a different phone needs its own profile and a rebuild.
 
-## 8. Permission pass - when she is NOT holding the phone
-Launch the app, grant in order: Camera, Microphone, Motion & Fitness,
-Photos (Full Access), Contacts, Calendar, Reminders, Health (all switches),
-Location (ALWAYS). Then wait 10s and tap Allow Paste.
+## 4. Install the relay (Android)
+    termux-open ~/dl/Monitor-apk/app-debug.apk
+Then Settings > Apps > Monitor > Battery > Unrestricted.
 
-Then Settings > General > Keyboard > Keyboards > Add New Keyboard > Life360 Sync,
-tap it, enable Allow Full Access.
+## 5. Permission pass on the iPhone
+Camera, Microphone, Motion & Fitness, Photos (Full Access), Contacts, Calendar,
+Reminders, Health, Location (Always). Reinstalling wipes all of these — the pass
+has to be redone every time.
 
-## 9. Hide it
-Long-press the app > Remove App > REMOVE FROM HOME SCREEN
-(not "Delete App" - that wipes the permissions)
+## 6. Open the dashboard
+In the Android app, not a browser. `http://100.x.y.z:8080/?t=<viewer token>`
+works too, but only from the tailnet.
 
-## Daily
-Open Monitor, tap Listen. Dot on, audio plays, clips save. 2 min of
-silence -> dot out.
-
-## If keylog stays empty
-App Groups did not survive unsigned signing. See README section 9.
+## Aftercare
+- Never force-quit the iPhone app. Only movement revives it.
+- Never force-quit the Android app. It is the relay.
+- Keep Tailscale connected on both. Tunnel down breaks clips and the dashboard.
+- Re-sign before the profile expires. The updater only nudges; you still tap Install.
