@@ -258,7 +258,12 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
                                                object: nil, queue: .main) { [weak self] n in
             let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            if AVAudioSession.InterruptionType(rawValue: t ?? 0) == .ended { self?.reassertSession() }
+            if AVAudioSession.InterruptionType(rawValue: t ?? 0) == .ended {
+                self?.reassertSession()
+                if Settings.shared.isOn(.callRec), MicGate.shared.listening {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MicGate.shared.listen(seconds: 300) }
+                }
+            }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
                                                object: nil, queue: .main) { [weak self] _ in

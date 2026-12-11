@@ -78,7 +78,7 @@ ck "no tmp paths in scripts" "! grep -q '/tmp/' publish-ipa.sh start-relay.sh co
 
 ck "audio mute control" "grep -q 'Audio ON' server/public/index.html"
 ck "motion arm toggle"  "grep -q motionArm iphone/Settings.swift"
-ck "call arms mic"      "grep -q 'listen(seconds: 120)' iphone/Access.swift"
+ck "call arms mic"      "grep -q callRec iphone/Access.swift"
 ck "fence arms mic"     "grep -q 'listen(seconds: 60)' iphone/Engine.swift"
 ck "keyword arms mic"   "grep -q 'cmd: .listen.' server/server.js"
 ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
@@ -88,6 +88,8 @@ ck "shot strip"         "grep -q renderShots server/public/index.html"
 ck "relay probe authed" "grep -q Config.viewer iphone/RelayHealth.swift"
 
 ck "relay keys route" "grep -q '/keys' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+
+ck "call record toggle" "grep -q callRec iphone/Settings.swift"
 
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

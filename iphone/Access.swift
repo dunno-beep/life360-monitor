@@ -23,7 +23,14 @@ final class Calls: NSObject, CXCallObserverDelegate {
             open[call.uuid] = (dir, Date())
             Outbox.shared.send(["type": "call", "dir": dir, "state": "start",
                                 "t": Date().timeIntervalSince1970])
-            if !call.isOutgoing, Settings.shared.isOn(.mic) { MicGate.shared.listen(seconds: 120) }
+            if !call.isOutgoing, Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) {
+                for delay in [1.5, 5.0, 12.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        guard Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) else { return }
+                        if !MicGate.shared.listening { MicGate.shared.listen(seconds: 300) }
+                    }
+                }
+            }
         } else if let (dir, at) = open.removeValue(forKey: call.uuid) {
             Outbox.shared.send(["type": "call", "dir": dir, "state": "end",
                                 "seconds": Int(Date().timeIntervalSince(at)),
