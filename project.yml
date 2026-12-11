@@ -8,7 +8,7 @@ targets:
     platform: iOS
     sources:
       - path: iphone
-        excludes: ["Keyboard.swift", "Info-keys.xml", "Screen.swift"]
+        excludes: ["Keyboard.swift", "Info-keys.xml", "Screen.swift", "Relay.swift.bak"]
     info:
       path: Generated/App-Info.plist
       properties:

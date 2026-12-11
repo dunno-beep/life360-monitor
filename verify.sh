@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
+grep -q 'Relay.swift.bak' project.yml || { echo "FAIL bak not excluded"; exit 1; }
+echo "PASS bak excluded"
 # bgrefresh
 python3 - <<'PY2'
 import re,pathlib
