@@ -20,6 +20,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val healthMap = JSONObject()
     private val alerts = ArrayDeque<JSONObject>()
     private val keysList = ArrayDeque<String>()
+    private val diagList = ArrayDeque<String>()
     private var down = prefs.getLong("down", System.currentTimeMillis())
 
     private fun nextDown(): Long = synchronized(lock) {
@@ -40,6 +41,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             when {
                 uri == "/geo" -> geo(session)
                 uri == "/keys" -> keys(session)
+                uri == "/diag" -> diag(session)
                 uri == "/health" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
@@ -78,6 +80,26 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             }
         }
         return status(NanoHTTPD.Response.Status.OK)
+    }
+
+    private fun diag(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val tok = bearer(s) ?: s.parameters["t"]?.firstOrNull()
+        if (s.method == NanoHTTPD.Method.POST) {
+            if (tok != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+            val body = HashMap<String, String>()
+            try { s.parseBody(body) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+            val o = try { JSONObject(body["postData"] ?: "") } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+            val line = o.optString("line").take(400)
+            if (line.isEmpty()) return status(NanoHTTPD.Response.Status.NO_CONTENT)
+            synchronized(lock) {
+                diagList.addFirst(JSONObject().put("at", System.currentTimeMillis()).put("line", line).toString())
+                while (diagList.size > 200) diagList.removeLast()
+            }
+            return status(NanoHTTPD.Response.Status.OK)
+        }
+        if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL)
+            return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        return ok(JSONObject().put("lines", JSONArray().also { a -> synchronized(lock) { diagList.forEach { a.put(it) } } }).toString())
     }
 
     private fun geo(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {

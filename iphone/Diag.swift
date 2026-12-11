@@ -1,0 +1,41 @@
+import Foundation
+
+enum Diag {
+    private static let q = DispatchQueue(label: "diag", qos: .utility)
+    private static let lock = NSLock()
+    private static var pending = [String]()
+    private static var draining = false
+
+    static func log(_ s: String) {
+        NSLog("diag: %@", s)
+        lock.lock()
+        if pending.count >= 50 { pending.removeFirst() }
+        pending.append("\(Int(Date().timeIntervalSince1970)) \(s)")
+        lock.unlock()
+        drain()
+    }
+
+    private static func drain() {
+        lock.lock()
+        if draining || pending.isEmpty { lock.unlock(); return }
+        draining = true
+        let batch = pending; pending.removeAll()
+        lock.unlock()
+        q.async {
+            for line in batch { post(line) }
+            lock.lock(); draining = false; let more = !pending.isEmpty; lock.unlock()
+            if more { drain() }
+        }
+    }
+
+    private static func post(_ line: String) {
+        guard let u = URL(string: "http://\(Config.relayHost):\(Config.relayPort)/diag?token=\(Config.token)") else { return }
+        var r = URLRequest(url: u)
+        r.httpMethod = "POST"
+        r.timeoutInterval = 3
+        r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["line": line])
+        URLSession.shared.dataTask(with: r).resume()
+    }
+}

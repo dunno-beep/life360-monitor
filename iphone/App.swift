@@ -17,21 +17,25 @@ struct Life360App: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
         let ok = BGTaskScheduler.shared.register(forTaskWithIdentifier: Life360App.refreshID, using: nil) { t in
+            Diag.log("task fired")
             var done = false
             let finish: (Bool) -> Void = { good in
                 if done { return }
                 done = true
                 t.expirationHandler = nil
                 t.setTaskCompleted(success: good)
+                Diag.log("complete \(good)")
             }
-            t.expirationHandler = { finish(false) }
+            t.expirationHandler = { Diag.log("task expired"); finish(false) }
             Sock.shared.start()
             Mqtt.shared.start()
             MonitorEngine.shared.startKeepAlive()
             Self.scheduleRefresh()
             DispatchQueue.global().asyncAfter(deadline: .now() + 20) { finish(true) }
         }
+        Diag.log("register ok=\(ok)")
         if !ok { NSLog("BGTask register FAILED for %@", Life360App.refreshID) }
         Settings.shared.load()
         Onboarding.shared.boot()
@@ -45,8 +49,8 @@ struct Life360App: App {
     static func scheduleRefresh() {
         let r = BGAppRefreshTaskRequest(identifier: "com.cassava.l360.refresh")
         r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-                do { try BGTaskScheduler.shared.submit(r) }
-        catch { NSLog("BGTask submit failed: %@", error.localizedDescription) }
+                do { try BGTaskScheduler.shared.submit(r); Diag.log("submit ok") }
+        catch { Diag.log("submit threw: \(error.localizedDescription)"); NSLog("BGTask submit failed: %@", error.localizedDescription) }
     }
 
     var body: some Scene {
