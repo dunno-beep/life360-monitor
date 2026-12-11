@@ -97,6 +97,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 </div>
 <div id="alerts"></div>
 <details style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Toggles</summary><div id="toggles"></div></details>
+<details id="diagBox" style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Diagnostics</summary><div class="row"><button id="diagLoad" style="width:auto;padding:5px 9px;font-size:12px">Refresh</button><span id="diagInfo" class="status" style="flex:1"></span></div><div id="diag"></div></details>
 <h3>Clips</h3>
 <div id="clips"></div>
 <h3>Keylog</h3>
@@ -583,6 +584,30 @@ send({ type: 'settings', geofences: places.map(function (p) { return { name: p.n
 var addPlaceOld = document.getElementById('addPlace').onclick;
 document.getElementById('addPlace').onclick = function () { addPlaceOld(); pushFences(); };
 renderKws(); if (kwList.length) pushKws(); pushFences();
+</script>
+<script>
+var diagTimer = null;
+function renderDiag(lines) {
+var box = document.getElementById('diag'); box.innerHTML = '';
+if (!lines.length) { box.innerHTML = '<div class="pl"><b>no lines yet</b><span>waiting for a launch</span></div>'; return; }
+lines.forEach(function (o) {
+var d = document.createElement('div'); d.className = 'alert';
+d.textContent = (o.at ? hhmm(o.at) : '--') + ' MT  ' + String(o.line || '');
+box.appendChild(d);
+});
+}
+function loadDiag() {
+document.getElementById('diagInfo').textContent = 'loading';
+fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/diag?t=' + encodeURIComponent(TOK))
+.then(function (r) { return r.json(); })
+.then(function (j) { var l = j.lines || []; renderDiag(l); document.getElementById('diagInfo').textContent = l.length + ' lines'; })
+.catch(function (e) { document.getElementById('diagInfo').textContent = 'fetch failed: ' + e.message; });
+}
+document.getElementById('diagLoad').onclick = loadDiag;
+document.getElementById('diagBox').ontoggle = function () {
+if (this.open) { loadDiag(); diagTimer = setInterval(loadDiag, 5000); }
+else if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
+};
 </script>
 </body>
 </html>
