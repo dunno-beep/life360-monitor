@@ -484,7 +484,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func photoOutput(_ o: AVCapturePhotoOutput, didFinishProcessingPhoto p: AVCapturePhoto, error: Error?) {
         snapping = false
-        DispatchQueue.global().async { if self.capture.isRunning { self.capture.stopRunning() } }
+        camQ.async { if self.capture.isRunning { self.capture.stopRunning() } }
         if let e = error { HealthMon.fail(.camera, e.localizedDescription); return }
         guard let d = p.fileDataRepresentation() else { HealthMon.fail(.camera, "No JPEG data"); return }
         Outbox.shared.send(["type": "photo", "b64": d.base64EncodedString(), "t": Date().timeIntervalSince1970])
