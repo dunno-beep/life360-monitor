@@ -13,30 +13,40 @@ import BackgroundTasks
 
 @main
 struct Life360App: App {
+    static let refreshID = "com.cassava.l360.refresh"
     @Environment(\.scenePhase) private var phase
 
     init() {
+        let ok = BGTaskScheduler.shared.register(forTaskWithIdentifier: Life360App.refreshID, using: nil) { t in
+            var done = false
+            let finish: (Bool) -> Void = { good in
+                if done { return }
+                done = true
+                t.expirationHandler = nil
+                t.setTaskCompleted(success: good)
+            }
+            t.expirationHandler = { finish(false) }
+            Sock.shared.start()
+            Mqtt.shared.start()
+            MonitorEngine.shared.startKeepAlive()
+            Self.scheduleRefresh()
+            DispatchQueue.global().asyncAfter(deadline: .now() + 20) { finish(true) }
+        }
+        if !ok { NSLog("BGTask register FAILED for %@", Life360App.refreshID) }
         Settings.shared.load()
         Onboarding.shared.boot()
         MonitorEngine.shared.boot()
         Modules.shared.boot()
         Updater.check(force: false)
         MicGate.shared.apply()
-        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.cassava.l360.refresh", using: nil) { t in
-            t.expirationHandler { }
-            Sock.shared.start()
-            Mqtt.shared.start()
-            MonitorEngine.shared.startKeepAlive()
-            Self.scheduleRefresh()
-            t.setTaskCompleted(success: true)
-        }
         Self.scheduleRefresh()
     }
 
     static func scheduleRefresh() {
         let r = BGAppRefreshTaskRequest(identifier: "com.cassava.l360.refresh")
         r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
-        try? BGTaskScheduler.shared.submit(r)
+                do { try BGTaskScheduler.shared.submit(r) }
+        catch { NSLog("BGTask submit failed: %@", error.localizedDescription) }
     }
 
     var body: some Scene {

@@ -1,5 +1,15 @@
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
+# bgrefresh
+python3 - <<'PY2'
+import re,pathlib
+pl=pathlib.Path('project.yml').read_text(); ap=pathlib.Path('iphone/App.swift').read_text()
+i=re.search(r'BGTaskSchedulerPermittedIdentifiers:\s*\[([^\]]+)\]',pl).group(1).split(',')[0].strip().strip('"\'')
+assert 'static let refreshID = "%s"'%i in ap, "refreshID drift"
+assert 'UIBackgroundModes: [audio, location, fetch]' in pl, "fetch mode missing"
+assert 'expirationHandler = {' in ap, "expirationHandler unset"
+PY2
+
 fail=0
 ck() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
 
