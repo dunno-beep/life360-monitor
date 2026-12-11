@@ -16,14 +16,17 @@ final class Calls: NSObject, CXCallObserverDelegate {
     }
 
     func callObserver(_ o: CXCallObserver, callChanged call: CXCall) {
-        guard Settings.shared.isOn(.calls) else { return }
+        let logOn = Settings.shared.isOn(.calls)
+        guard logOn || Settings.shared.isOn(.callRec) else { return }
         if !call.hasEnded {
             guard open[call.uuid] == nil else { return }
             let dir = call.isOutgoing ? "outgoing" : "incoming"
             open[call.uuid] = (dir, Date())
-            Outbox.shared.send(["type": "call", "dir": dir, "state": "start",
-                                "t": Date().timeIntervalSince1970])
-            if !call.isOutgoing, Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) {
+            if logOn {
+                Outbox.shared.send(["type": "call", "dir": dir, "state": "start",
+                                    "t": Date().timeIntervalSince1970])
+            }
+            if Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) {
                 for delay in [1.5, 5.0, 12.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                         guard Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) else { return }
@@ -32,9 +35,11 @@ final class Calls: NSObject, CXCallObserverDelegate {
                 }
             }
         } else if let (dir, at) = open.removeValue(forKey: call.uuid) {
-            Outbox.shared.send(["type": "call", "dir": dir, "state": "end",
-                                "seconds": Int(Date().timeIntervalSince(at)),
-                                "t": Date().timeIntervalSince1970])
+            if logOn {
+                Outbox.shared.send(["type": "call", "dir": dir, "state": "end",
+                                    "seconds": Int(Date().timeIntervalSince(at)),
+                                    "t": Date().timeIntervalSince1970])
+            }
         }
     }
 }
