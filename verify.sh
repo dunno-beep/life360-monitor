@@ -87,5 +87,7 @@ ck "shot strip"         "grep -q renderShots server/public/index.html"
 
 ck "relay probe authed" "grep -q Config.viewer iphone/RelayHealth.swift"
 
+ck "relay keys route" "grep -q '/keys' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

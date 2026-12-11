@@ -19,6 +19,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private var settings: JSONObject? = null
     private val healthMap = JSONObject()
     private val alerts = ArrayDeque<JSONObject>()
+    private val keysList = ArrayDeque<String>()
     private var down = prefs.getLong("down", System.currentTimeMillis())
 
     private fun nextDown(): Long = synchronized(lock) {
@@ -38,6 +39,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return try {
             when {
                 uri == "/geo" -> geo(session)
+                uri == "/keys" -> keys(session)
                 uri == "/health" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
@@ -50,6 +52,32 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     private val upSeen = java.util.concurrent.atomic.AtomicLong(0)
     private val geoCache = HashMap<String, String>()
+
+    private fun keys(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        if (bearer(s) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        val body = HashMap<String, String>()
+        try { s.parseBody(body) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+        val o = try { JSONObject(body["postData"] ?: "") } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+        val arr = o.optJSONArray("lines") ?: return status(NanoHTTPD.Response.Status.NO_CONTENT)
+        val lines = (0 until minOf(arr.length(), 50)).map { arr.optString(it) }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return status(NanoHTTPD.Response.Status.NO_CONTENT)
+        val m = JSONObject().put("type", "keys").put("lines", org.json.JSONArray(lines)).put("at", System.currentTimeMillis())
+        synchronized(lock) { lines.asReversed().forEach { keysList.addFirst(it) }; while (keysList.size > 2000) keysList.removeLast() }
+        broadcast(m.toString())
+        settings?.optJSONArray("keywords")?.let { kws ->
+            for (l in lines) for (i in 0 until kws.length()) {
+                val k = kws.optString(i)
+                if (k.isNotEmpty() && l.contains(k, ignoreCase = true)) {
+                    val a = JSONObject().put("type", "alert").put("title", "Keyword: " + k).put("reason", l)
+                        .put("feature", "keywordTriggers").put("ok", true).put("at", System.currentTimeMillis())
+                    synchronized(lock) { alerts.addFirst(a); while (alerts.size > 200) alerts.removeLast() }
+                    broadcast(a.toString())
+                    synchronized(lock) { device }?.let { d -> d.sendText(RelayCrypto.seal(JSONObject().put("type", "cmd").put("cmd", "listen").put("seconds", 120).toString(), 1, System.currentTimeMillis()) ?: "") }
+                }
+            }
+        }
+        return status(NanoHTTPD.Response.Status.OK)
+    }
 
     private fun geo(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val lat = s.parameters["lat"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
@@ -172,6 +200,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("clips", a)
             .put("alerts", JSONArray().also { a -> synchronized(lock) { alerts.forEach { a.put(it) } } })
             .put("settings", settings ?: JSONObject())
+            .put("keys", org.json.JSONArray().also { a -> synchronized(lock) { keysList.take(200).forEach { a.put(it) } } })
             .toString()
     }
 
