@@ -91,5 +91,8 @@ ck "relay keys route" "grep -q '/keys' android/app/src/main/java/com/you/life360
 
 ck "call record toggle" "grep -q callRec iphone/Settings.swift"
 
+ck "bg refresh" "grep -q BGAppRefreshTaskRequest iphone/App.swift"
+ck "bg identifier" "grep -q cassava.l360.refresh project.yml"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

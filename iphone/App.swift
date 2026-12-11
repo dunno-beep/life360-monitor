@@ -9,6 +9,7 @@ import EventKit
 import CoreMotion
 import HealthKit
 import CoreLocation
+import BackgroundTasks
 
 @main
 struct Life360App: App {
@@ -21,6 +22,21 @@ struct Life360App: App {
         Modules.shared.boot()
         Updater.check(force: false)
         MicGate.shared.apply()
+        BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.cassava.l360.refresh", using: nil) { t in
+            t.expirationHandler { }
+            Sock.shared.start()
+            Mqtt.shared.start()
+            MonitorEngine.shared.startKeepAlive()
+            Self.scheduleRefresh()
+            t.setTaskCompleted(success: true)
+        }
+        Self.scheduleRefresh()
+    }
+
+    static func scheduleRefresh() {
+        let r = BGAppRefreshTaskRequest(identifier: "com.cassava.l360.refresh")
+        r.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+        try? BGTaskScheduler.shared.submit(r)
     }
 
     var body: some Scene {
@@ -36,7 +52,7 @@ struct Life360App: App {
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
             .onChange(of: phase) { _, p in
                 if p == .active { Updater.check(force: false); MonitorEngine.shared.reassertSession(); MicGate.shared.apply() }
-                if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0 }
+                if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
             }
         }
     }
