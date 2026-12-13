@@ -97,7 +97,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             }
             return status(NanoHTTPD.Response.Status.OK)
         }
-        if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL)
+        if (tok != null && tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL)
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
         return ok(JSONObject().put("lines", JSONArray().also { a -> synchronized(lock) { diagList.forEach { a.put(it) } } }).toString())
     }

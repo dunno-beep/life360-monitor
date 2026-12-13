@@ -599,8 +599,13 @@ box.appendChild(d);
 function loadDiag() {
 document.getElementById('diagInfo').textContent = 'loading';
 fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/diag?t=' + encodeURIComponent(TOK))
-.then(function (r) { return r.json(); })
-.then(function (j) { var l = j.lines || []; renderDiag(l); document.getElementById('diagInfo').textContent = l.length + ' lines'; })
+.then(function (r) { return r.text().then(function (t) { return { s: r.status, t: t }; }); })
+.then(function (x) {
+var j = null; try { j = JSON.parse(x.t); } catch (e) {}
+var info = document.getElementById('diagInfo');
+if (!j) { info.textContent = 'HTTP ' + x.s + ' ' + (x.t || 'empty'); return; }
+var l = j.lines || []; renderDiag(l); info.textContent = l.length + ' lines';
+})
 .catch(function (e) { document.getElementById('diagInfo').textContent = 'fetch failed: ' + e.message; });
 }
 document.getElementById('diagLoad').onclick = loadDiag;

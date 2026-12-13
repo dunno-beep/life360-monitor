@@ -36,7 +36,9 @@ final class RelayHealth {
             }
             self.fails += 1
             self.state = "down \(self.fails)"
-            HealthMon.fail(.relayWatchdog, "Relay not answering (\(self.fails))")
+            if self.fails == 1 || self.fails % 10 == 0 {
+                HealthMon.fail(.relayWatchdog, "Relay not answering (\(self.fails))")
+            }
             guard self.fails >= 2, Date().timeIntervalSince(self.asked) > 60 else { return }
             self.asked = Date()
             Relay.shared.sendJSON(["type": "cmd", "cmd": "relayUp",
@@ -46,13 +48,14 @@ final class RelayHealth {
     }
 
     private func probe(_ done: @escaping (Bool) -> Void) {
-        guard let u = URL(string: "http://127.0.0.1:\(Config.relayPort)/health") else { done(false); return }
+        guard let u = URL(string: "http://\(Config.relayHost):\(Config.relayPort)/health") else { done(false); return }
         var r = URLRequest(url: u)
         r.timeoutInterval = 3
         r.setValue("Bearer \(Config.viewer)", forHTTPHeaderField: "Authorization")
         r.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: r) { _, resp, err in
             let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
+            Diag.log("probe " + Config.relayHost + " -> " + (ok ? "ok" : "fail"))
             DispatchQueue.main.async { done(ok) }
         }.resume()
     }
