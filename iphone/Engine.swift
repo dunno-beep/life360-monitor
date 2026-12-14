@@ -511,6 +511,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         case .mic, .voiceActivity, .clipCapture: MicGate.shared.apply()
         case .camera: if Settings.shared.isOn(.camera) { configureCamera() }
         case .location, .preciseLocation, .geofence: Geofences.rearm()
+        case .motion:
+            if Settings.shared.isOn(.motion) { Modules.shared.startMotion() }
+            else { Modules.shared.stopMotion() }
         case .silentKeepAlive:
             if Settings.shared.isOn(.silentKeepAlive) { startKeepAlive() }
             else { silence?.stop(); silence = nil }

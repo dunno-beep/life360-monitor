@@ -107,6 +107,9 @@ final class Settings {
         vadHangover    = store.object(forKey: "vadHang") as? Double ?? 1.5
         vadAlert       = store.object(forKey: "vadAlert") as? Bool ?? true
         micAutoDisarm  = store.object(forKey: "micDisarm") as? Double ?? 300
+        clipMaxSeconds = store.object(forKey: "clipMax") as? Double ?? 60
+        clipMinSeconds = store.object(forKey: "clipMin") as? Double ?? 1.5
+        clipPreRoll    = store.object(forKey: "clipPre") as? Double ?? 1.0
     }
 
     func isOn(_ k: FeatureKey) -> Bool { v[k.rawValue] ?? false }
@@ -133,6 +136,9 @@ final class Settings {
         if let x = d["vadHangover"]    as? Double { vadHangover    = x; store.set(x, forKey: "vadHang") }
         if let x = d["vadAlert"]       as? Bool   { vadAlert       = x; store.set(x, forKey: "vadAlert") }
         if let x = d["clipMaxSeconds"] as? Double { clipMaxSeconds = min(max(x, 5), 300); store.set(clipMaxSeconds, forKey: "clipMax") }
+        if let x = d["clipMinSeconds"] as? Double { clipMinSeconds = min(max(x, 0.5), 30); store.set(clipMinSeconds, forKey: "clipMin") }
+        if let x = d["clipPreRoll"]     as? Double { clipPreRoll     = min(max(x, 0), 5);    store.set(clipPreRoll,    forKey: "clipPre") }
+        if let x = d["micAutoDisarm"]   as? Double { micAutoDisarm   = min(max(x, 30), 3600); store.set(micAutoDisarm, forKey: "micDisarm") }
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }

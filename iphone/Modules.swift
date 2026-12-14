@@ -190,7 +190,9 @@ final class Modules {
         }
     }
 
-    private func startMotion() {
+    func stopMotion() { motion.stopActivityUpdates() }
+
+    func startMotion() {
         guard CMMotionActivityManager.isActivityAvailable() else { HealthMon.fail(.motion, "Motion unavailable"); return }
         motion.startActivityUpdates(to: .main) { [weak self] a in
             guard let a, Settings.shared.isOn(.motion) else { return }
