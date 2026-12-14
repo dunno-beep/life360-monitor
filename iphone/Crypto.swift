@@ -16,8 +16,10 @@ enum Crypto {
 
     static func seal(_ s: String, dir: UInt8 = 0) -> String? {
         lock.lock(); defer { lock.unlock() }
-        let n = max((last[dir] ?? 0) + 1, UInt64(Date().timeIntervalSince1970 * 1000))
+        let floor = UInt64((UserDefaults(suiteName: Config.appGroup)?.double(forKey: "ctr") ?? 0))
+        let n = max(max((last[dir] ?? 0) + 1, floor + 1), UInt64(Date().timeIntervalSince1970 * 1000))
         last[dir] = n
+        UserDefaults(suiteName: Config.appGroup)?.set(Double(n), forKey: "ctr")
         guard let d = s.data(using: .utf8),
               let b = try? AES.GCM.seal(d, using: derive(dir, n)),
               let c = b.combined else { return nil }

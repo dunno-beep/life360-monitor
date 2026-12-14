@@ -148,5 +148,9 @@ ck "updater active gate" "grep -q 'applicationState == .active' iphone/Updater.s
 ck "server liveness check" "grep -q 'srv?.isAlive == true' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "noext keeps verify" "grep -q 'name: verify invariants' no-ext.sh"
 
+ck "token change resets" "grep -q 'toktag' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "sender counter durable" "grep -q 'forKey: .ctr.' iphone/Crypto.swift"
+ck "configure clears state" "grep -q 'relay-state.json' configure.sh"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

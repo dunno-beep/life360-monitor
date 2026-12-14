@@ -30,6 +30,7 @@ if m: g = g.replace(m.group(0), f'versionCode = {int(m.group(1)) + 1}')
 gd.write_text(g)
 print("versionCode ->", re.search(r'versionCode = (\d+)', g).group(1))
 PY
+rm -f server/.relay-state.json
 printf '%s\n' "$TOKEN" > .token
 printf '%s\n' "$VIEW" > .viewer
 printf '%s\n' "$CTL" > .control

@@ -40,7 +40,11 @@ class RelayService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
-        RelayCrypto.loadSeen(getSharedPreferences("l360relay", 0))
+        val prefs = getSharedPreferences("l360relay", 0)
+        val tag = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(BuildConfig.TOKEN.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
+        if (prefs.getString("toktag", "") != tag) prefs.edit().clear().putString("toktag", tag).apply()
+        RelayCrypto.loadSeen(prefs)
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "life360monitor:relay")
