@@ -97,22 +97,28 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             }
             return status(NanoHTTPD.Response.Status.OK)
         }
-        if (tok != null && tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL)
+        if (tok == null || (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL))
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
         return ok(JSONObject().put("lines", JSONArray().also { a -> synchronized(lock) { diagList.forEach { a.put(it) } } }).toString())
     }
 
     private fun geo(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
+        val tok = bearer(s) ?: s.parameters["t"]?.firstOrNull()
+        if (tok == null || (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL))
+            return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val lat = s.parameters["lat"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         val lon = s.parameters["lon"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         val key = "$lat,$lon"
-        geoCache[key]?.let { return ok(JSONObject().put("display_name", it).toString()) }
+        synchronized(lock) { geoCache[key] }?.let { return ok(JSONObject().put("display_name", it).toString()) }
         return try {
             val c = java.net.URL("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=$lat&lon=$lon").openConnection() as java.net.HttpURLConnection
             c.setRequestProperty("User-Agent", "life360-monitor")
             c.connectTimeout = 4000; c.readTimeout = 4000
             val name = JSONObject(c.inputStream.bufferedReader().readText()).optString("display_name")
-            if (name.isNotEmpty()) { if (geoCache.size > 500) geoCache.clear(); geoCache[key] = name }
+            if (name.isNotEmpty()) synchronized(lock) {
+                if (geoCache.size > 500) geoCache.clear()
+                geoCache[key] = name
+            }
             ok(JSONObject().put("display_name", name).toString())
         } catch (e: Exception) { status(NanoHTTPD.Response.Status.INTERNAL_ERROR) }
     }
@@ -257,13 +263,16 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
         val tok = handshake.parameters["token"]?.firstOrNull() ?: bearer(handshake)
         val isDevice = tok == BuildConfig.TOKEN
-        return Client(handshake, isDevice, isDevice || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL)
+        return Client(handshake, isDevice,
+            isDevice || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL,
+            isDevice || tok == BuildConfig.CONTROL)
     }
 
     inner class Client(
         hs: NanoHTTPD.IHTTPSession,
         private val isDevice: Boolean,
-        private val okTok: Boolean
+        private val okTok: Boolean,
+        private val canControl: Boolean
     ) : WebSocket(hs) {
 
         fun sendText(s: String) {
@@ -299,6 +308,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 RelayCrypto.open(String(frame.binaryPayload))?.let { upSeen.set(System.currentTimeMillis()); fromDevice(it) }
             } else {
                 if (op != WebSocketFrame.OpCode.Text) return
+                if (!canControl) return
                 val t = String(frame.binaryPayload)
                 if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false}")
                 broadcast(t)
