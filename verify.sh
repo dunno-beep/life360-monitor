@@ -33,7 +33,7 @@ ck "versionCode >= 7"          "[ \"\$(grep -oE 'versionCode = [0-9]+' android/a
 ck "ext bundle id"             "grep -q 'ivory1607.screen' iphone/App.swift"
 ck "storage perm"              "grep -q WRITE_EXTERNAL_STORAGE android/app/src/main/AndroidManifest.xml"
 ck "battery perm"              "grep -q REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android/app/src/main/AndroidManifest.xml"
-ck "plaintext fallback"        "grep -q 'Crypto.open(String(p)) ?: String(p)' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "no plaintext fallback"     "! grep -q 'Crypto.open(String(p)) ?: String(p)' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "battery prompt"            "grep -q ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "ios signs from secrets"    "grep -q SIGN_P12_B64 .github/workflows/ios.yml"
 ck "pages step present"        "grep -q 'publish pages' .github/workflows/ios.yml"

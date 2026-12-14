@@ -87,7 +87,7 @@ class RelayService : Service() {
                         pushBin(p)
                         return
                     }
-                    val plain = Crypto.open(String(p)) ?: String(p)
+                    val plain = Crypto.open(String(p)) ?: return
                     if (handleNative(plain)) return
                     pushText(plain)
                 }
