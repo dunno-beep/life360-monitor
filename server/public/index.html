@@ -312,7 +312,7 @@ trim(); persist(); renderAlerts();
 function addLog(lines, d) {
 if (!lines) return;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
-for (var i = 0; i < arr.length; i++) state.log.push({ text: arr[i], d: d || '' });
+for (var i = 0; i < arr.length; i++) state.log.push({ t: Date.now(), text: arr[i], d: d || '' });
 trim(); persist(); renderLog();
 }
 function addClip(m) {
@@ -403,7 +403,7 @@ var r = document.getElementById('relay');
 if (r) { r.textContent = 'relay: ' + m.state; r.style.color = m.state === 'up' ? '#4ade80' : (m.state.indexOf('down') === 0 ? '#f59e0b' : '#ef4444'); }
 return;
 }
-if (m.type === 'hist') { (m.rows || []).forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev); }); return; }
+if (m.type === 'hist') { histRows = histRows.concat(m.rows || []); (m.rows || []).forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev); }); return; }
 if (m.type === 'call') { addLog('call ' + m.dir + ' ' + (m.state === 'end' ? m.seconds + 's' : 'start'), m.dev); return; }
 if (m.type === 'apps') { addLog('apps: ' + ((m.found || []).join(' ') || 'none'), m.dev); return; }
 if (m.type === 'net') { addLog('net: ' + (m.ip || '-') + ' ' + (m.carrier || '-') + ' free ' + (m.diskFreeMB || 0) + 'MB', m.dev); return; }
@@ -528,11 +528,26 @@ state.sel = e.target.value;
 lsSet('l360.sel', state.sel);
 renderAlerts(); renderLog(); renderClips();
 };
-document.getElementById('export').onclick = function () {
+var histRows = [];
+function writeExport() {
 var name = 'life360-history-' + stamp() + '.json';
-var text = JSON.stringify({ exported: new Date().toISOString(), devices: state.devs, places: places, alerts: state.alerts, clips: state.clips.map(function (c) { return { t: c.t, name: c.name, d: c.d, url: c.url }; }), log: state.log }, null, 1);
-if (B && B.save) { B.save(name, text); setStatus('saved ' + name); }
+var text = JSON.stringify({
+exported: new Date().toISOString(),
+device: state.devs,
+places: places,
+alerts: state.alerts.map(function (a) { return { t: new Date(a.t).toISOString(), d: a.d, kind: a.k, text: a.text }; }),
+clips: state.clips.map(function (c) { return { t: new Date(c.t).toISOString(), name: c.name, d: c.d, seconds: c.seconds, session: c.session, bytes: c.bytes }; }),
+log: state.log.map(function (l) { return { t: l.t ? new Date(l.t).toISOString() : null, d: l.d, text: l.text }; }),
+deviceHistory: histRows
+}, null, 1);
+if (B && B.save) { B.save(name, text); setStatus('saved ' + name + ' (' + state.log.length + ' log, ' + histRows.length + ' hist)'); }
 else { var a = document.createElement('a'); a.href = 'data:application/json;base64,' + btoa(text); a.download = name; a.click(); }
+}
+document.getElementById('export').onclick = function () {
+histRows = [];
+setStatus('collecting device history...');
+send({ type: 'cmd', cmd: 'hist' });
+setTimeout(writeExport, 2500);
 };
 document.getElementById('saveSnap').onclick = function () {
 if (!window.__shot) { setStatus('no snapshot yet'); return; }
