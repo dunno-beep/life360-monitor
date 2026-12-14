@@ -71,7 +71,7 @@ const dec = (s) => {
     const d = crypto.createDecipheriv('aes-256-gcm', derive(dir, Number(n)), iv);
     d.setAuthTag(tag);
     const json = JSON.parse(Buffer.concat([d.update(ct), d.final()]).toString());
-    last[dir] = n;
+    last[dir] = n > last[dir] ? n : last[dir];
     bumpSave();
     return { dir, json };
   } catch { return null; }

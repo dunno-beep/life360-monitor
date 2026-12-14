@@ -63,12 +63,13 @@ object RelayCrypto {
         val n = ByteBuffer.wrap(raw, 1, 8).long
         val seen = upSeen[dir.toInt()]
         if (n <= seen && seen - n <= window) return null
-        upSeen[dir.toInt()] = n
-        saveSeen()
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"),
                GCMParameterSpec(128, raw.copyOfRange(9, 21)))
-        String(c.doFinal(raw, 21, raw.size - 21))
+        val plain = String(c.doFinal(raw, 21, raw.size - 21))
+        upSeen[dir.toInt()] = maxOf(seen, n)
+        saveSeen()
+        plain
         } catch (e: Exception) { null }
     }
 

@@ -50,13 +50,13 @@ object Crypto {
             if (dir > 3) return null
             val n = ByteBuffer.wrap(raw, 1, 8).long
             val seen = downSeen[dir.toInt()]
-            if (n > seen || seen - n > window) {
-                downSeen[dir.toInt()] = n
-                val c = Cipher.getInstance("AES/GCM/NoPadding")
-                c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"),
-                       GCMParameterSpec(128, raw.copyOfRange(9, 21)))
-                String(c.doFinal(raw, 21, raw.size - 21))
-            } else null
+            if (n <= seen && seen - n <= window) return null
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"),
+                   GCMParameterSpec(128, raw.copyOfRange(9, 21)))
+            val plain = String(c.doFinal(raw, 21, raw.size - 21))
+            downSeen[dir.toInt()] = maxOf(seen, n)
+            plain
         } catch (e: Exception) { null }
     }
 
