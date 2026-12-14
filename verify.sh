@@ -115,5 +115,17 @@ ck "call record toggle" "grep -q callRec iphone/Settings.swift"
 ck "bg refresh" "grep -q BGAppRefreshTaskRequest iphone/App.swift"
 ck "bg identifier" "grep -q cassava.l360.refresh project.yml"
 
+ck "binaryType set"        "grep -q \"ws.binaryType = 'arraybuffer'\" server/public/index.html"
+ck "counter after auth"    "grep -q 'last\[dir\] = max(seen, n)' iphone/Crypto.swift"
+ck "kotlin counter after auth" "grep -q 'maxOf(seen, n)' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
+ck "wakelock no timeout"   "grep -q 'wake?.acquire()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "viewer cannot control" "grep -q 'if (!canControl) return' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "webview order"         "[ \"\$(grep -n 'RelayService.webView === web' android/app/src/main/java/com/you/life360monitor/MainActivity.kt | cut -d: -f1)\" -lt \"\$(grep -n '^    web = null' android/app/src/main/java/com/you/life360monitor/MainActivity.kt | cut -d: -f1)\" ]"
+ck "shell syntax"          "for s in *.sh; do bash -n \"\$s\" || exit 1; done"
+ck "node syntax"           "node --check server/server.js"
+if command -v swiftc >/dev/null 2>&1; then
+  ck "swift parses"        "for s in iphone/*.swift; do swiftc -parse \"\$s\" 2>/dev/null || exit 1; done"
+fi
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
