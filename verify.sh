@@ -158,5 +158,7 @@ ck "apk hash published" "grep -q 'apk.sha256' .github/workflows/android.yml"
 ck "relay host overridable" "grep -q 'static var host' iphone/Config.swift"
 ck "host change reconnects" "grep -q 'Sock.shared.restart()' iphone/Settings.swift"
 
+ck "clip tag in doFinal" "grep -q 'doFinal(b, 12, b.size - 12)' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

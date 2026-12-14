@@ -77,6 +77,6 @@ object RelayCrypto {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(clipKey(name), "AES"),
                GCMParameterSpec(128, b.copyOfRange(0, 12)))
-        c.doFinal(b, 12, b.size - 28)
+        c.doFinal(b, 12, b.size - 12)
     } catch (e: Exception) { null }
 }
