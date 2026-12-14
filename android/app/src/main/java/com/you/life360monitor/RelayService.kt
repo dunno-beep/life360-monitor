@@ -26,6 +26,7 @@ class RelayService : Service() {
     private var wake: PowerManager.WakeLock? = null
     private var client: MqttAsyncClient? = null
     private var srv: RelayServer? = null
+    private var portTries = 0
     private val h = android.os.Handler(android.os.Looper.getMainLooper())
     private val sweeper = object : Runnable {
         override fun run() {
@@ -148,8 +149,16 @@ class RelayService : Service() {
 
     private fun startServer() {
         if (srv != null) return
-        try { srv = RelayServer(this).also { it.start(30000, false) } }
-        catch (e: Exception) { pushRelay("FATAL|port 8080 busy: " + e.message) }
+        try {
+            srv = RelayServer(this).also { it.start(30000, false) }
+            if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }
+        } catch (e: Exception) {
+            srv = null
+            portTries++
+            pushRelay("DOWN|bind failed $portTries: " + e.message)
+            if (portTries <= 12) h.postDelayed({ startServer() }, minOf(5_000L * portTries, 60_000L))
+            else pushRelay("FATAL|port 8080 unavailable")
+        }
     }
 
     override fun onDestroy() {

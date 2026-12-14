@@ -77,6 +77,10 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 </select>
 </div>
 <div class="row">
+<span style="flex:1;font-size:13px;align-self:center">Clip retention (days)</span>
+<input id="retDays" type="number" min="1" max="90" value="7" style="width:72px">
+</div>
+<div class="row">
 <button id="saveSnap">Save snapshot</button>
 <button id="locBtn">Locate</button>
 <button id="recentre">Centre</button>
@@ -543,6 +547,12 @@ liveCam = !liveCam;
 this.textContent = liveCam ? 'Live ON' : 'Live';
 send({ type: 'cmd', cmd: liveCam ? 'liveOn' : 'liveOff' });
 setStatus(liveCam ? 'live camera on' : 'live camera off');
+};
+document.getElementById('retDays').onchange = function () {
+var n = Math.min(Math.max(parseInt(this.value, 10) || 7, 1), 90);
+this.value = n;
+send({ type: 'settings', clipRetentionDays: n });
+setStatus('retention ' + n + 'd');
 };
 document.getElementById('micMode').onchange = function (e) {
 send({ type: 'settings', micMode: e.target.value });

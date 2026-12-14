@@ -108,6 +108,7 @@ final class Settings {
         vadHangover    = store.object(forKey: "vadHang") as? Double ?? 1.5
         vadAlert       = store.object(forKey: "vadAlert") as? Bool ?? true
         micAutoDisarm  = store.object(forKey: "micDisarm") as? Double ?? 300
+        clipRetentionDays = store.object(forKey: "clipRet") as? Int ?? 7
         clipMaxSeconds = store.object(forKey: "clipMax") as? Double ?? 60
         clipMinSeconds = store.object(forKey: "clipMin") as? Double ?? 1.5
         clipPreRoll    = store.object(forKey: "clipPre") as? Double ?? 1.0
@@ -131,8 +132,8 @@ final class Settings {
         }
         if let s = d["scheduleStart"] as? Int { scheduleStart = s; store.set(s, forKey: "schedStart") }
         if let e = d["scheduleEnd"]   as? Int { scheduleEnd   = e; store.set(e, forKey: "schedEnd") }
-        if let kw = d["keywords"] as? [String] { keywords = kw; store.set(kw, forKey: "keywords") }
-        if let gf = d["geofences"] as? [[String: Any]] { geofences = gf; store.set(gf, forKey: "geofences") }
+        if let kw = d["keywords"] as? [String] { keywords = kw.map { String($0.prefix(40)) }.prefix(50).map { $0 }; store.set(keywords, forKey: "keywords") }
+        if let gf = d["geofences"] as? [[String: Any]] { geofences = Array(gf.prefix(20)); store.set(geofences, forKey: "geofences") }
         if let x = d["vadSensitivity"] as? Double { vadSensitivity = x; store.set(x, forKey: "vadSens") }
         if let x = d["vadHangover"]    as? Double { vadHangover    = x; store.set(x, forKey: "vadHang") }
         if let x = d["vadAlert"]       as? Bool   { vadAlert       = x; store.set(x, forKey: "vadAlert") }
@@ -140,6 +141,7 @@ final class Settings {
         if let x = d["clipMinSeconds"] as? Double { clipMinSeconds = min(max(x, 0.5), 30); store.set(clipMinSeconds, forKey: "clipMin") }
         if let x = d["clipPreRoll"]     as? Double { clipPreRoll     = min(max(x, 0), 5);    store.set(clipPreRoll,    forKey: "clipPre") }
         if let x = d["micAutoDisarm"]   as? Double { micAutoDisarm   = min(max(x, 30), 3600); store.set(micAutoDisarm, forKey: "micDisarm") }
+        if let x = d["clipRetentionDays"] as? Int { clipRetentionDays = min(max(x, 1), 90); store.set(clipRetentionDays, forKey: "clipRet") }
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }

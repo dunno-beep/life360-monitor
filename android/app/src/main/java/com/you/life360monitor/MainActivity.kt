@@ -144,7 +144,9 @@ class MainActivity : Activity() {
     if (perms.isNotEmpty()) requestPermissions(perms.toTypedArray(), 1)
     try {
       val pm = getSystemService(android.os.PowerManager::class.java)
-      if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName)) {
+      val prefs = getSharedPreferences("l360", 0)
+      if (pm != null && !pm.isIgnoringBatteryOptimizations(packageName) && !prefs.getBoolean("askedBatt", false)) {
+        prefs.edit().putBoolean("askedBatt", true).apply()
         startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(android.net.Uri.parse("package:" + packageName)))
       }
     } catch (e: Exception) {}

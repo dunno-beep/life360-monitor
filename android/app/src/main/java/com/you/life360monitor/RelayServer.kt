@@ -142,17 +142,20 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private fun upload(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         if (bearer(session) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val name = (session.parameters["name"]?.firstOrNull() ?: "clip.wav").substringAfterLast('/')
-        val len = session.headers["content-length"]?.toIntOrNull() ?: 0
-        if (len < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
-        if (len > 8 * 1024 * 1024) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
-        val buf = ByteArray(len)
-        var off = 0
-        while (off < len) {
-            val r = session.inputStream.read(buf, off, len - off)
-            if (r <= 0) break
-            off += r
+        val max = 8 * 1024 * 1024
+        if ((session.headers["content-length"]?.toIntOrNull() ?: 0) > max)
+            return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val r = session.inputStream.read(buf)
+            if (r < 0) break
+            out.write(buf, 0, r)
+            if (out.size() > max) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
         }
-        val plain = RelayCrypto.openClip(name, buf) ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        val body = out.toByteArray()
+        if (body.size < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        val plain = RelayCrypto.openClip(name, body) ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         File(clipsDir, name).writeBytes(plain)
         val item = JSONObject()
             .put("type", "clip")
@@ -210,11 +213,12 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     fun sweep() {
-        val cut = System.currentTimeMillis() - prefs.getInt("retentionDays", 7) * 86_400_000L
+        val days = (settings?.optInt("clipRetentionDays", 7) ?: 7).coerceIn(1, 90)
+        val cut = System.currentTimeMillis() - days * 86_400_000L
         clipsDir.listFiles()?.forEach { if (it.lastModified() < cut) it.delete() }
         val files = clipsDir.listFiles()?.sortedBy { it.lastModified() } ?: return
         var total = files.sumOf { it.length() }
-        val cap = 500L * 1024 * 1024
+        val cap = (settings?.optInt("clipCapMB", 500) ?: 500).coerceIn(50, 4000).toLong() * 1024 * 1024
         for (f in files) {
             if (total <= cap) break
             total -= f.length(); f.delete()
@@ -310,6 +314,13 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 if (op != WebSocketFrame.OpCode.Text) return
                 if (!canControl) return
                 val t = String(frame.binaryPayload)
+                runCatching { JSONObject(t) }.getOrNull()?.let { m ->
+                    if (m.optString("type") == "settings") synchronized(lock) {
+                        val s = settings ?: JSONObject().also { settings = it }
+                        m.optJSONObject("values")?.let { v -> v.keys().forEach { k -> s.put(k, v.get(k)) } }
+                        m.keys().forEach { k -> if (k != "type" && k != "values") s.put(k, m.get(k)) }
+                    }
+                }
                 if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false}")
                 broadcast(t)
             }

@@ -130,5 +130,8 @@ fi
 ck "binary frame tag" "grep -q 'Data(\[0x01\])' iphone/Relay.swift"
 ck "android tag dispatch" "grep -q '0x01.toByte()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 
+ck "port retry" "grep -q 'portTries' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "upload no cl" "grep -q 'ByteArrayOutputStream' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
