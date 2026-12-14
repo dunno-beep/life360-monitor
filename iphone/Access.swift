@@ -30,7 +30,7 @@ final class Calls: NSObject, CXCallObserverDelegate {
                 for delay in [1.5, 5.0, 12.0] {
                     DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                         guard Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) else { return }
-                        if !MicGate.shared.listening { MicGate.shared.listen(seconds: 300) }
+                        MicGate.shared.callStart()
                     }
                 }
             }
@@ -40,6 +40,7 @@ final class Calls: NSObject, CXCallObserverDelegate {
                                     "seconds": Int(Date().timeIntervalSince(at)),
                                     "t": Date().timeIntervalSince1970])
             }
+            MicGate.shared.callEnd()
         }
     }
 }

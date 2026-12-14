@@ -11,6 +11,7 @@ final class MicGate {
     private var burstOn = false
     private(set) var listening = false
     private(set) var manualStop = false
+    private(set) var callHold = false
 
     private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
 
@@ -75,6 +76,18 @@ final class MicGate {
     }
 
     func stopListening() { manualStop = true; disarm?.invalidate(); disarmNow() }
+
+    func callStart() {
+        callHold = true
+        guard !listening else { return }
+        listen(seconds: -1)
+    }
+
+    func callEnd() {
+        callHold = false
+        guard manualStop == false, listening else { return }
+        stopListening()
+    }
 
     private func disarmNow() {
         listening = false
@@ -341,6 +354,11 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                  || Settings.shared.isOn(.clipCapture)
                  || MicGate.shared.mode == .voiceTrigger
         let live = MicGate.shared.listening && Settings.shared.isOn(.liveStream)
+        if MicGate.shared.callHold {
+            if live { Relay.shared.sendPCM(buf) }
+            Clips.shared.feed(buf, speech: true)
+            return
+        }
 
         guard vadOn else {
             if live { Relay.shared.sendPCM(buf) }
