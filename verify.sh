@@ -168,7 +168,7 @@ ck "photo viewer" "grep -q 'id=\"full\"' server/public/index.html"
 
 ck "folder bridge" "grep -q 'fun openDownloads' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 
-ck "device frames reach webview" "grep -q 'broadcast(plain)\n        pushText' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "device frames reach webview" "grep -q 'pushText(plain)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
