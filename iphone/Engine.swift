@@ -282,6 +282,14 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                                                object: nil, queue: .main) { [weak self] _ in
             self?.reassertSession(); MicGate.shared.apply()
         }
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted,
+                                               object: capture, queue: .main) { [weak self] _ in
+            self?.snapping = false
+        }
+        NotificationCenter.default.addObserver(forName: .AVCaptureSessionInterruptionEnded,
+                                               object: capture, queue: .main) { [weak self] _ in
+            self?.snapping = false
+        }
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             self?.startKeepAlive()
@@ -466,7 +474,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     private func swapCamera() {
-        camQ.async { self.capture.beginConfiguration(); self.attachCamera(self.cameraPosition); self.capture.commitConfiguration() }
+        camQ.async {
+            guard !self.snapping else { return }
+            self.capture.beginConfiguration(); self.attachCamera(self.cameraPosition); self.capture.commitConfiguration()
+        }
     }
 
     func locateNow() {
@@ -486,11 +497,12 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.snapping else { return }
             self.snapping = false
+            self.camQ.async { if self.capture.isRunning { self.capture.stopRunning() } }
             HealthMon.fail(.camera, "Snap timed out")
         }
         camQ.async {
             if !self.capture.isRunning { self.capture.startRunning() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+            self.camQ.asyncAfter(deadline: .now() + 0.25) {
                 guard self.capture.isRunning else {
                     self.snapping = false
                     HealthMon.fail(.camera, "Capture session not running"); return
