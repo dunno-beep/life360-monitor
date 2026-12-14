@@ -164,5 +164,7 @@ ck "photo is img" "grep -q '<img id=\"photo\"' server/public/index.html"
 
 ck "clips saved to downloads" "grep -q 'Saver.save(ctx, name, plain' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
+ck "photo viewer" "grep -q 'id=\"full\"' server/public/index.html"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
