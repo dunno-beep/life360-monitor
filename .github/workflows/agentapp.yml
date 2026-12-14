@@ -1,6 +1,7 @@
 name: Build Agent APK
 on:
-  push: { paths: ['agentapp/**'] }
+  push:
+    paths: ['agentapp/**', '.github/workflows/agentapp.yml']
   workflow_dispatch:
 permissions: { contents: write }
 jobs:
