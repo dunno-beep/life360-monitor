@@ -4,6 +4,7 @@ enum Hist {
     private static let q = DispatchQueue(label: "hist")
     private static let maxBytes = 2_000_000
     private static let keepShots = 40
+    private static var handle: FileHandle?
 
     private static var dir: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -24,16 +25,23 @@ enum Hist {
             guard let d = try? JSONSerialization.data(withJSONObject: rec),
                   var line = String(data: d, encoding: .utf8) else { return }
             line += "\n"
-            if let h = try? FileHandle(forWritingTo: Self.file) {
-                h.seekToEndOfFile()
-                h.write(Data(line.utf8))
-                if #available(iOS 18.0, *) { try? h.close() } else { h.closeFile() }
-            } else {
+            if !Self.write(Data(line.utf8)) {
                 try? line.write(to: Self.file, atomically: true, encoding: .utf8)
             }
             Self.trim()
             Self.trimShots()
         }
+    }
+
+    private static func write(_ d: Data) -> Bool {
+        if handle == nil {
+            guard let h = try? FileHandle(forWritingTo: file) else { return false }
+            h.seekToEndOfFile()
+            handle = h
+        }
+        guard let h = handle else { return false }
+        do { try h.write(contentsOf: d); return true }
+        catch { handle = nil; return false }
     }
 
     static func tail(_ n: Int) -> [[String: Any]] {
@@ -52,6 +60,7 @@ enum Hist {
 
     static func wipe() {
         q.async {
+            Self.handle = nil
             try? FileManager.default.removeItem(at: Self.file)
             try? FileManager.default.removeItem(at: Self.shots)
         }
@@ -72,5 +81,6 @@ enum Hist {
         let lines = txt.split(separator: "\n")
         try? (lines.suffix(lines.count / 2).joined(separator: "\n") + "\n")
             .write(to: file, atomically: true, encoding: .utf8)
+        handle = nil
     }
 }

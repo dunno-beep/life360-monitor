@@ -101,6 +101,42 @@ app.get('/health', (req, res) => {
   res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
+const diag = [];
+const geoCache = new Map();
+
+app.post('/diag', express.json({ limit: '8kb' }), (req, res) => {
+  if (bearer(req) !== DEVICE) return res.status(403).end();
+  const line = String(req.body?.line || '').slice(0, 400);
+  if (!line) return res.status(204).end();
+  diag.unshift({ at: Math.floor(Date.now() / 1000), line });
+  if (diag.length > 200) diag.pop();
+  res.status(200).end();
+});
+
+app.get('/diag', (req, res) => {
+  const t = bearer(req) || String(req.query.t || '');
+  if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
+  res.json({ lines: diag });
+});
+
+app.get('/geo', async (req, res) => {
+  const t = bearer(req) || String(req.query.t || '');
+  if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
+  const lat = String(req.query.lat || ''), lon = String(req.query.lon || '');
+  if (!lat || !lon) return res.status(400).end();
+  const key = lat + ',' + lon;
+  if (geoCache.has(key)) return res.json({ display_name: geoCache.get(key) });
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat='
+      + encodeURIComponent(lat) + '&lon=' + encodeURIComponent(lon),
+      { headers: { 'User-Agent': 'life360-monitor' }, signal: AbortSignal.timeout(4000) });
+    const j = await r.json();
+    const name = String(j.display_name || '');
+    if (name) { if (geoCache.size > 500) geoCache.clear(); geoCache.set(key, name); }
+    res.json({ display_name: name });
+  } catch { res.status(500).end(); }
+});
+
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
   if (bearer(req) !== DEVICE) return res.status(403).end();
   const name = path.basename(String(req.query.name || `clip-${Date.now()}.wav`));

@@ -133,5 +133,9 @@ ck "android tag dispatch" "grep -q '0x01.toByte()' android/app/src/main/java/com
 ck "port retry" "grep -q 'portTries' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "upload no cl" "grep -q 'ByteArrayOutputStream' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
+ck "server diag route" "grep -q \"app.get('/diag'\" server/server.js"
+ck "server geo route" "grep -q \"app.get('/geo'\" server/server.js"
+ck "hist keeps handle" "grep -q 'private static var handle' iphone/Hist.swift"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
