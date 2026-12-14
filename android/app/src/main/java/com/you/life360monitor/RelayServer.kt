@@ -282,6 +282,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             if (f.isNotEmpty()) healthMap.put(f, if (o.optBoolean("ok")) "" else o.optString("reason"))
         }
         broadcast(plain)
+        pushText(plain)
     }
 
     override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
@@ -327,7 +328,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         override fun onMessage(frame: WebSocketFrame) {
             val op = frame.opCode
             if (isDevice) {
-                if (op == WebSocketFrame.OpCode.Binary) { broadcastBinary(frame.binaryPayload); return }
+                if (op == WebSocketFrame.OpCode.Binary) { broadcastBinary(frame.binaryPayload); pushBin(frame.binaryPayload); return }
                 if (op != WebSocketFrame.OpCode.Text) return
                 RelayCrypto.open(String(frame.binaryPayload))?.let { upSeen.set(System.currentTimeMillis()); fromDevice(it) }
             } else {
