@@ -22,6 +22,7 @@ enum Updater {
             guard remote > build else { return }
             DispatchQueue.main.async {
                 HealthMon.fail(.pushAlerts, "Update \(remote) available - tap the app")
+                guard UIApplication.shared.applicationState == .active else { return }
                 if let i = URL(string: "itms-services://?action=download-manifest&url="
                                + pages + "manifest.plist") {
                     UIApplication.shared.open(i)

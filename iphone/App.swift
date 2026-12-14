@@ -125,7 +125,7 @@ final class Outbox {
                 guard Reachability.online, Mqtt.shared.isReady || Sock.shared.isUp else { break }
                 if let d = l.data(using: .utf8),
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                    Relay.shared.sendJSON(o)
+                    Relay.shared.sendJSON(o, log: false)
                 }
                 sent += 1
             }

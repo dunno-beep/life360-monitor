@@ -267,4 +267,18 @@ const shutdown = () => { saveDown(); process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
-server.listen(PORT, HOST, () => console.log(`relay on ${HOST}:${PORT}  device=${DEVICE.slice(0, 8)}…  viewer=${VIEWER.slice(0, 8)}…`));
+const listen = (attempt = 0) => {
+  server.once('error', (e) => {
+    if (e.code === 'EADDRINUSE' && attempt < 12) {
+      const wait = Math.min(5000 * (attempt + 1), 60000);
+      console.log(`port ${PORT} busy, retry ${attempt + 1} in ${wait}ms`);
+      setTimeout(() => listen(attempt + 1), wait);
+      return;
+    }
+    console.error('listen failed:', e.message);
+    process.exit(1);
+  });
+  server.listen(PORT, HOST, () =>
+    console.log(`relay on ${HOST}:${PORT}  device=${DEVICE.slice(0, 8)}…  viewer=${VIEWER.slice(0, 8)}…`));
+};
+listen();

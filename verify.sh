@@ -141,5 +141,9 @@ ck "outbox keeps handle" "grep -q 'private var handle' iphone/App.swift"
 ck "asset normalizes" "grep -q 'ArrayDeque<String>' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "clips cached flag" "grep -q 'guard enabled, let copy' iphone/Engine.swift"
 
+ck "node bind retry" "grep -q 'EADDRINUSE' server/server.js"
+ck "outbox no hist dup" "grep -q 'sendJSON(o, log: false)' iphone/App.swift"
+ck "updater active gate" "grep -q 'applicationState == .active' iphone/Updater.swift"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
