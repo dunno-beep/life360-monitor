@@ -69,7 +69,7 @@ object RelaySupervisor {
         when {
             !installed(ctx, TS_PKG)     -> { set(State.FATAL, "Tailscale not installed"); schedule(60_000); return }
             !tailnetUp()                -> { set(State.WAIT_TAILNET, "waiting for tailnet"); schedule(5_000); return }
-            healthy()                   -> { fails = 0; set(State.UP, ""); schedule(POLL_MS); return }
+            healthy()                   -> { fails = 0; attempts = 0; set(State.UP, ""); schedule(POLL_MS); return }
             state == State.OFF          -> { set(State.STARTING, "starting"); fire(ctx); schedule(6_000); return }
         }
 

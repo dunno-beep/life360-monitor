@@ -155,7 +155,12 @@ class MainActivity : Activity() {
     if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
   }
 
-  override fun onDestroy() { h.removeCallbacks(drain); web = null; if (RelayService.webView === web) RelayService.webView = null; super.onDestroy() }
+  override fun onDestroy() {
+    h.removeCallbacks(drain)
+    if (RelayService.webView === web) RelayService.webView = null
+    web = null
+    super.onDestroy()
+  }
 
   private val h = android.os.Handler(android.os.Looper.getMainLooper())
 

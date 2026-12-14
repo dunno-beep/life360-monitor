@@ -43,7 +43,7 @@ class RelayService : Service() {
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "life360monitor:relay")
-        wake?.acquire(10 * 60_000L)
+        wake?.acquire()
 
         val chan = "monitor"
         val nm = getSystemService(NotificationManager::class.java)
@@ -134,6 +134,7 @@ class RelayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (wake?.isHeld != true) wake?.acquire()
         startServer()
         return START_STICKY
     }
