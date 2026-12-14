@@ -9,8 +9,8 @@ grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite
 echo "PASS diag callsites"
 grep -q '"/diag" -> diag' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag route"; exit 1; }
 echo "PASS diag route"
-grep -q 'Relay.swift.bak' project.yml || { echo "FAIL bak not excluded"; exit 1; }
-echo "PASS bak excluded"
+[ ! -e iphone/Relay.swift.bak ] || { echo "FAIL stale bak file"; exit 1; }
+echo "PASS no stale bak"
 # bgrefresh
 python3 - <<'PY2'
 import re,pathlib
