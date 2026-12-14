@@ -31,6 +31,9 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 .pl b { flex:1; font-weight:500; }
 .pl span { opacity:.6; }
 .pl button { width:auto; padding:4px 9px; font-size:12px; }
+#detail { position:fixed; inset:0; background:#0b0f17; padding:14px; display:none; overflow:auto; z-index:50; }
+#detail.on { display:block; }
+.alert { cursor:pointer; }
 </style>
 </head>
 <body>
@@ -159,6 +162,7 @@ state.alerts.filter(visible).slice(0, 40).forEach(function (a) {
 var d = document.createElement('div');
 d.className = 'alert' + (a.k ? ' a-' + a.k : '');
 d.textContent = hhmm(a.t) + ' MT  ' + a.text + (a.d ? '  [' + a.d + ']' : '');
+d.onclick = function () { showDetail(a); };
 box.appendChild(d);
 });
 }
@@ -474,6 +478,7 @@ var listening = false;
 function paintListen() {
 document.getElementById('unlock').textContent = listening ? 'Audio ON - tap to stop' : 'Audio OFF - tap to start';
 document.getElementById('livebar').style.display = listening ? 'flex' : 'none';
+var lb = document.getElementById('listen'); if (lb) lb.textContent = listening ? 'Stop' : 'Listen';
 }
 document.getElementById('unlock').onclick = function () {
 if (ac === null) {
@@ -494,8 +499,14 @@ if (ac) { if (muted) { ac.suspend(); } else { ac.resume(); } }
 setStatus(muted ? 'playback muted' : 'playback live');
 };
 document.getElementById('listen').onclick = function () {
-listening = true; paintListen();
-act('listen', { type: 'cmd', cmd: 'listen', seconds: 300 });
+if (ac === null) {
+try { ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE }); }
+catch (e) { ac = new (window.AudioContext || window.webkitAudioContext)(); }
+}
+if (ac && ac.state === 'suspended') ac.resume();
+listening = !listening; paintListen();
+send({ type: 'cmd', cmd: listening ? 'listen' : 'stopListen', seconds: 300 });
+setStatus(listening ? 'listening' : 'stopped');
 };
 var holding = false;
 document.getElementById('hold').onclick = function () {
@@ -616,6 +627,19 @@ document.getElementById('diagLoad').onclick = loadDiag;
 document.getElementById('diagBox').ontoggle = function () {
 if (this.open) { loadDiag(); diagTimer = setInterval(loadDiag, 5000); }
 else if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
+};
+</script>
+<div id="detail"><div class="row"><button id="detailX" style="width:auto;padding:6px 12px">Close</button><button id="detailCopy" style="width:auto;padding:6px 12px">Copy</button></div><div id="detailBody" style="white-space:pre-wrap;font-size:14px;margin-top:10px"></div></div>
+<script>
+var detailText = '';
+function showDetail(a) {
+detailText = hhmm(a.t) + ' MT' + (a.d ? '  [' + a.d + ']' : '') + '\n\n' + a.text;
+document.getElementById('detailBody').textContent = detailText;
+document.getElementById('detail').classList.add('on');
+}
+document.getElementById('detailX').onclick = function () { document.getElementById('detail').classList.remove('on'); };
+document.getElementById('detailCopy').onclick = function () {
+try { navigator.clipboard.writeText(detailText); setStatus('copied'); } catch (e) { setStatus('copy failed'); }
 };
 </script>
 </body>
