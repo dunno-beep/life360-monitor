@@ -162,5 +162,7 @@ ck "clip tag in doFinal" "grep -q 'doFinal(b, 12, b.size - 12)' android/app/src/
 
 ck "photo is img" "grep -q '<img id=\"photo\"' server/public/index.html"
 
+ck "clips saved to downloads" "grep -q 'Saver.save(ctx, name, plain' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

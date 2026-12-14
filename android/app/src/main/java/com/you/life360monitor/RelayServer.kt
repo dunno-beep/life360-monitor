@@ -167,6 +167,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (body.size < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         val plain = RelayCrypto.openClip(name, body) ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         File(clipsDir, name).writeBytes(plain)
+        Saver.save(ctx, name, plain, "audio/wav")
         val item = JSONObject()
             .put("type", "clip")
             .put("name", name)

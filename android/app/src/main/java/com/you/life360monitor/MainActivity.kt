@@ -74,7 +74,9 @@ class MainActivity : Activity() {
     web?.post { web?.evaluateJavascript("window.__upd(" + JSONObject.quote(m) + ")", null) }
   }
 
-  private fun write(name: String, bytes: ByteArray, mime: String): Uri? {
+  private fun write(name: String, bytes: ByteArray, mime: String): Uri? = Saver.save(this, name, bytes, mime)
+
+  private fun writeOld(name: String, bytes: ByteArray, mime: String): Uri? {
     try {
       if (Build.VERSION.SDK_INT >= 29) {
         val cv = ContentValues()

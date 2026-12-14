@@ -29,5 +29,5 @@ else:
               {"type":"settings","values":{"camera":True}}]:
         ws.send(seal(m)); time.sleep(0.3)
     ws.send_binary(b"\x00"+b"\x00\x01"*800)
-    ws.send_binary(b"\x01"+b"\xff\xd8\xff\xd9")
+    ws.send_binary(b"\x01"+__import__("base64").b64decode("/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q=="))
     time.sleep(1); ws.close(); print("sent")
