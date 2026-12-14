@@ -83,7 +83,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun diag(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        val tok = bearer(s) ?: s.parameters["t"]?.firstOrNull()
+        val tok = (bearer(s) ?: s.parameters["t"]?.firstOrNull())?.takeIf { it.isNotEmpty() }
         if (s.method == NanoHTTPD.Method.POST) {
             if (tok != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
             val body = HashMap<String, String>()

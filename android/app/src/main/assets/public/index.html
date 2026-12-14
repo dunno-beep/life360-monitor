@@ -476,6 +476,10 @@ document.getElementById('unlock').textContent = listening ? 'Audio ON - tap to s
 document.getElementById('livebar').style.display = listening ? 'flex' : 'none';
 }
 document.getElementById('unlock').onclick = function () {
+if (ac === null) {
+try { ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE }); }
+catch (e) { ac = new (window.AudioContext || window.webkitAudioContext)(); }
+}
 if (ac && ac.state === 'suspended') ac.resume();
 listening = !listening;
 paintListen();
@@ -598,7 +602,7 @@ box.appendChild(d);
 }
 function loadDiag() {
 document.getElementById('diagInfo').textContent = 'loading';
-fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/diag?t=' + encodeURIComponent(TOK))
+fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/diag' + (TOK ? '?t=' + encodeURIComponent(TOK) : ''))
 .then(function (r) { return r.text().then(function (t) { return { s: r.status, t: t }; }); })
 .then(function (x) {
 var j = null; try { j = JSON.parse(x.t); } catch (e) {}
