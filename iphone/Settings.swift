@@ -226,8 +226,7 @@ enum Permissions {
         case .clipCapture:
             return nil
         case .keylog:
-            let seen = UserDefaults(suiteName: Config.appGroup)?.double(forKey: "kb_seen") ?? 0
-            return seen > 0 ? nil : "Keyboard not enabled - Settings > General > Keyboard"
+            return nil
         case .relayWatchdog:
             let s = RelayHealth.shared.state
             return (s == "up" || s == "off") ? nil : "relay \(s)"

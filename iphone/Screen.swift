@@ -13,8 +13,7 @@ final class Screen: RPBroadcastSampleHandler {
     private var recent: [String] = []
     private let ctx = CIContext()
 
-    private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
-    private var dev: String { store.string(forKey: "l360.devid") ?? "dev" }
+    private var dev: String { UserDefaults.standard.string(forKey: "l360.devid") ?? "dev" }
 
     override func broadcastStarted(withSetupInfo info: [String: NSObject]?) {
         connect()
@@ -57,7 +56,7 @@ final class Screen: RPBroadcastSampleHandler {
     }
 
     override func processSampleBuffer(_ sb: CMSampleBuffer, with type: RPSampleBufferType) {
-        guard type == .video, ready, (store.object(forKey: "f_ocr") as? Bool) ?? false else { return }
+        guard type == .video, ready, (UserDefaults.standard.object(forKey: "f_ocr") as? Bool) ?? true else { return }
         guard Date().timeIntervalSince(last) > 2.5 else { return }
         last = Date()
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }

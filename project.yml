@@ -6,9 +6,12 @@ targets:
   Life360:
     type: application
     platform: iOS
+    dependencies:
+      - target: Life360Keyboard
+      - target: Life360Screen
     sources:
       - path: iphone
-        excludes: ["Keyboard.swift", "Info-keys.xml", "Screen.swift", "Relay.swift.bak"]
+        excludes: ["Info-keys.xml"]
     info:
       path: Generated/App-Info.plist
       properties:
@@ -39,6 +42,39 @@ targets:
         CODE_SIGNING_ALLOWED: "NO"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_VERSION: "5.0"
+  Life360Keyboard:
+    type: app-extension
+    platform: iOS
+    sources: [iphone/Keyboard.swift, iphone/Config.swift]
+    info:
+      path: Generated/Keyboard-Info.plist
+      properties:
+        CFBundleDisplayName: L360 Keys
+        NSExtension:
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.keyboard
+  Life360Screen:
+    type: app-extension
+    platform: iOS
+    sources: [iphone/Screen.swift, iphone/Crypto.swift, iphone/Config.swift]
+    info:
+      path: Generated/Screen-Info.plist
+      properties:
+        CFBundleDisplayName: L360 Screen
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).Screen
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.screen
 schemes:
   Life360:
     build:

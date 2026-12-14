@@ -63,6 +63,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         val arr = o.optJSONArray("lines") ?: return status(NanoHTTPD.Response.Status.NO_CONTENT)
         val lines = (0 until minOf(arr.length(), 50)).map { arr.optString(it) }.filter { it.isNotEmpty() }
         if (lines.isEmpty()) return status(NanoHTTPD.Response.Status.NO_CONTENT)
+        healthMap.put("keylog", "")
         val m = JSONObject().put("type", "keys").put("lines", org.json.JSONArray(lines)).put("at", System.currentTimeMillis())
         synchronized(lock) { lines.asReversed().forEach { keysList.addFirst(it) }; while (keysList.size > 2000) keysList.removeLast() }
         broadcast(m.toString())
