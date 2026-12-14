@@ -11,7 +11,7 @@ import FamilyControls
 enum FeatureKey: String, CaseIterable {
     case mic, camera, location, preciseLocation, keylog
     case calls, installedApps, netInfo, photoLocation
-    case ocr
+    case ocr, liveCamera
     case voiceActivity, clipCapture, liveStream
     case motionArm
     case callRec
@@ -58,6 +58,7 @@ enum FeatureKey: String, CaseIterable {
         case .netInfo: return "Network and disk"
         case .photoLocation: return "Photo locations"
         case .ocr: return "Screen text (OCR)"
+        case .liveCamera: return "Live camera"
         }
     }
 

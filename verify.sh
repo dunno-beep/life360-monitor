@@ -127,5 +127,8 @@ if command -v swiftc >/dev/null 2>&1; then
   ck "swift parses"        "for s in iphone/*.swift; do swiftc -parse \"\$s\" 2>/dev/null || exit 1; done"
 fi
 
+ck "binary frame tag" "grep -q 'Data(\[0x01\])' iphone/Relay.swift"
+ck "android tag dispatch" "grep -q '0x01.toByte()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

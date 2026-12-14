@@ -129,7 +129,14 @@ class RelayService : Service() {
 
     private fun pushBin(d: ByteArray) {
         val w = webView ?: return
-        val b64 = Base64.encodeToString(d, Base64.NO_WRAP)
+        if (d.isEmpty()) return
+        if (d[0] == 0x01.toByte()) {
+            val b64 = Base64.encodeToString(d.copyOfRange(1, d.size), Base64.NO_WRAP)
+            w.post { w.evaluateJavascript("__frame('" + b64 + "')", null) }
+            return
+        }
+        val body = if (d[0] == 0x00.toByte()) d.copyOfRange(1, d.size) else d
+        val b64 = Base64.encodeToString(body, Base64.NO_WRAP)
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
     }
 

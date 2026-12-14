@@ -35,6 +35,8 @@ final class Relay {
         case "front":      MonitorEngine.shared.cameraPosition = .front
         case "back":       MonitorEngine.shared.cameraPosition = .back
         case "recheck":    HealthMon.sweep()
+        case "liveOn":     Settings.shared.set(.liveCamera, true, remote: true); MonitorEngine.shared.startLive()
+        case "liveOff":    Settings.shared.set(.liveCamera, false, remote: true); MonitorEngine.shared.stopLive()
         case "locate":     MonitorEngine.shared.locateNow()
         case "hist":       Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
         case "relayStatus":
@@ -85,13 +87,20 @@ final class Relay {
             let n = Int(small.frameLength)
             var pcm = [Int16](repeating: 0, count: n)
             for i in 0..<n { pcm[i] = Int16(max(-1, min(1, ch[i])) * 32767) }
-            let data = pcm.withUnsafeBufferPointer { Data(buffer: $0) }
+            var data = Data([0x00])
+            data.append(pcm.withUnsafeBufferPointer { Data(buffer: $0) })
             Mqtt.shared.publishData(data)
-            self.sendSockOnly(["type": "pcm", "b64": data.base64EncodedString()])
+            self.sendSockOnly(["type": "pcm", "b64": data.dropFirst().base64EncodedString()])
         }
     }
 
     func sendPhoto(_ d: Data) { sendJSON(["type": "photo", "b64": d.base64EncodedString()]) }
+
+    func sendFrame(_ jpeg: Data) {
+        var framed = Data([0x01]); framed.append(jpeg)
+        Mqtt.shared.publishData(framed)
+        sendSockOnly(["type": "jpeg", "b64": jpeg.base64EncodedString()])
+    }
 }
 
 final class Downsampler {

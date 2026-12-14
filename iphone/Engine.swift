@@ -248,6 +248,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private var configured = false
     private var tapInstalled = false
     private var snapping = false
+    private let videoOut = AVCaptureVideoDataOutput()
+    private var videoOn = false
+    private var lastFrame = Date(timeIntervalSince1970: 0)
 
     private var noiseFloor: Float = 0.010
     private var calibCount = 0
@@ -491,6 +494,32 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
+    func startLive() {
+        guard Settings.shared.isOn(.camera), Settings.shared.isOn(.liveCamera), !videoOn else { return }
+        videoOn = true
+        camQ.async {
+            self.capture.beginConfiguration()
+            self.videoOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+            self.videoOut.alwaysDiscardsLateVideoFrames = true
+            self.videoOut.setSampleBufferDelegate(self, queue: self.camQ)
+            if self.capture.canAddOutput(self.videoOut) { self.capture.addOutput(self.videoOut) }
+            self.capture.commitConfiguration()
+            if !self.capture.isRunning { self.capture.startRunning() }
+        }
+    }
+
+    func stopLive() {
+        guard videoOn else { return }
+        videoOn = false
+        camQ.async {
+            guard self.capture.outputs.contains(self.videoOut) else { return }
+            self.capture.beginConfiguration()
+            self.capture.removeOutput(self.videoOut)
+            self.capture.commitConfiguration()
+            if !self.snapping { self.capture.stopRunning() }
+        }
+    }
+
     func snap() {
         guard Settings.shared.isOn(.camera), Settings.shared.inWindow(), !snapping else { return }
         snapping = true
@@ -544,12 +573,26 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         case .motion:
             if Settings.shared.isOn(.motion) { Modules.shared.startMotion() }
             else { Modules.shared.stopMotion() }
+        case .liveCamera:
+            if Settings.shared.isOn(.liveCamera) { startLive() } else { stopLive() }
         case .silentKeepAlive:
             if Settings.shared.isOn(.silentKeepAlive) { startKeepAlive() }
             else { silence?.stop(); silence = nil }
         default: break
         }
         HealthMon.sweep()
+    }
+}
+
+extension MonitorEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(_ o: AVCaptureOutput, didOutput sb: CMSampleBuffer, from c: AVCaptureConnection) {
+        guard videoOn, Date().timeIntervalSince(lastFrame) >= 0.5 else { return }
+        lastFrame = Date()
+        guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+        let ci = CIImage(cvPixelBuffer: pb)
+        guard let cg = CIContext().createCGImage(ci, from: ci.extent),
+              let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.5) else { return }
+        Relay.shared.sendFrame(d)
     }
 }
 
