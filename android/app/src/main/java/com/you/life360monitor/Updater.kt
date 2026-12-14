@@ -37,6 +37,11 @@ object Updater {
         say(ctx, "downloading build $remote…")
         val bytes = fetch(REL + "life360-monitor.apk", APK_CAP)
         if (bytes.size < 1024 * 1024) throw IllegalStateException("suspicious size ${bytes.size}")
+        val want = String(fetch(REL + "life360-monitor.apk.sha256", 1024), Charsets.UTF_8)
+            .trim().split(Regex("\\s+")).first().lowercase()
+        val got = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
+            .joinToString("") { "%02x".format(it) }
+        if (want != got) throw IllegalStateException("hash mismatch")
         install(ctx, bytes)
         say(ctx, "got ${bytes.size / 1024}k - confirm install")
     }

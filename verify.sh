@@ -152,5 +152,8 @@ ck "token change resets" "grep -q 'toktag' android/app/src/main/java/com/you/lif
 ck "sender counter durable" "grep -q 'forKey: .ctr.' iphone/Crypto.swift"
 ck "configure clears state" "grep -q 'relay-state.json' configure.sh"
 
+ck "apk hash pinned" "grep -q 'hash mismatch' android/app/src/main/java/com/you/life360monitor/Updater.kt"
+ck "apk hash published" "grep -q 'apk.sha256' .github/workflows/android.yml"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
