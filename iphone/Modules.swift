@@ -7,6 +7,7 @@ import CoreMotion
 import HealthKit
 import UIKit
 import SystemConfiguration
+import CoreTelephony
 import FamilyControls
 
 final class Modules {
@@ -23,10 +24,22 @@ final class Modules {
     private var lastSsid = "-"
     private var wasCharging: Bool? = nil
     private var lastLowBat = Date(timeIntervalSince1970: 0)
+    private var lowPower = false
+    private var airplane = false
     private var photoCursor: Double = UserDefaults(suiteName: Config.appGroup)?.double(forKey: "photoCursor") ?? 0
 
     func boot() {
         UIDevice.current.isBatteryMonitoringEnabled = true
+        let up = ProcessInfo.processInfo.systemUptime
+        Outbox.shared.send(["type": "boot", "uptime": Int(up), "rebooted": up < 180,
+                            "t": Date().timeIntervalSince1970])
+        if up < 180, Settings.shared.isOn(.pushAlerts) {
+            Relay.shared.sendJSON(["type": "alert", "title": "Device rebooted",
+                                   "reason": "uptime \(Int(up))s", "feature": "batteryState",
+                                   "ok": true, "at": Date().timeIntervalSince1970])
+        }
+        NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange,
+                                               object: nil, queue: .main) { [weak self] _ in self?.power() }
         Calls.shared.boot()
         NotificationCenter.default.addObserver(forName: UIDevice.batteryStateDidChangeNotification,
                                                object: nil, queue: .main) { [weak self] _ in self?.battery() }
@@ -47,6 +60,8 @@ final class Modules {
         let lpm = ProcessInfo.processInfo.isLowPowerModeEnabled
         if Settings.shared.isOn(.clipboard), due("clip", 15) { clipboard() }
         if Settings.shared.isOn(.batteryState), due("bat", 120) { battery() }
+        if Settings.shared.isOn(.batteryState), due("pwr", 120) { power() }
+        if Settings.shared.isOn(.netInfo), due("air", 120) { airplaneCheck() }
         if Settings.shared.isOn(.wifiInfo), due("wifi", 60) { wifi() }
         if Settings.shared.isOn(.photoLibrary), !lpm, due("photos", 300) { photos() }
         if Settings.shared.isOn(.contacts), !lpm, due("contacts", 86_400) { contacts() }
@@ -89,6 +104,48 @@ final class Modules {
         Outbox.shared.send(["type": "battery",
                             "level": Int(UIDevice.current.batteryLevel * 100),
                             "charging": UIDevice.current.batteryState != .unplugged,
+                            "t": Date().timeIntervalSince1970])
+    }
+
+    private func power() {
+        let lp = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let th = ProcessInfo.processInfo.thermalState
+        let level = Int(UIDevice.current.batteryLevel * 100)
+        let charging = UIDevice.current.batteryState != .unplugged
+        let thName = th == .nominal ? "nominal" : th == .fair ? "fair" : th == .serious ? "serious" : "critical"
+        if lp != lowPower {
+            lowPower = lp
+            if Settings.shared.isOn(.pushAlerts) {
+                Relay.shared.sendJSON(["type": "alert", "title": lp ? "Low power ON" : "Low power off",
+                                       "reason": "\(level)% \(thName)", "feature": "batteryState",
+                                       "ok": true, "at": Date().timeIntervalSince1970])
+            }
+        }
+        Outbox.shared.send(["type": "power", "lowPower": lp, "thermal": thName,
+                            "level": level, "charging": charging, "t": Date().timeIntervalSince1970])
+    }
+
+    private func airplaneCheck() {
+        var ssid = "-", carrier = "-"
+        if let ifs = CNCopySupportedInterfaces() as? [String] {
+            for i in ifs {
+                if let info = CNCopyCurrentNetworkInfo(i as CFString) as? [String: Any],
+                   let s = info[kCNNetworkInfoKeySSID as String] as? String { ssid = s }
+            }
+        }
+        if let p = CTTelephonyNetworkInfo().serviceSubscriberCellularProviders?.values {
+            for c in p where c.carrierName != nil { carrier = c.carrierName!; break }
+        }
+        let air = ssid == "-" && carrier == "-" && !Reachability.online
+        if air != airplane {
+            airplane = air
+            if Settings.shared.isOn(.pushAlerts) {
+                Relay.shared.sendJSON(["type": "alert", "title": air ? "Airplane mode (likely)" : "Network back",
+                                       "reason": air ? "no wifi, no carrier, no route" : ssid,
+                                       "feature": "netInfo", "ok": true, "at": Date().timeIntervalSince1970])
+            }
+        }
+        Outbox.shared.send(["type": "airplane", "likely": air, "ssid": ssid, "carrier": carrier,
                             "t": Date().timeIntervalSince1970])
     }
 

@@ -412,6 +412,9 @@ if (m.type === 'apps') { addLog('apps: ' + ((m.found || []).join(' ') || 'none')
 if (m.type === 'net') { addLog('net: ' + (m.ip || '-') + ' ' + (m.carrier || '-') + ' free ' + (m.diskFreeMB || 0) + 'MB', m.dev); return; }
 if (m.type === 'photoLoc') { addLog('photo at ' + (+m.lat).toFixed(4) + ',' + (+m.lon).toFixed(4), m.dev); return; }
 if (m.type === 'battery') { addLog('battery ' + m.level + '%' + (m.charging ? ' charging' : ''), m.dev); return; }
+if (m.type === 'power') { addLog('power low=' + (m.lowPower ? 'ON' : 'off') + ' thermal=' + m.thermal + ' ' + m.level + '%' + (m.charging ? ' charging' : ''), m.dev); return; }
+if (m.type === 'airplane') { addLog('net airplane=' + (m.likely ? 'LIKELY' : 'no') + ' ssid=' + m.ssid + ' carrier=' + m.carrier, m.dev); return; }
+if (m.type === 'boot') { addLog('boot uptime=' + m.uptime + 's' + (m.rebooted ? '  REBOOTED' : ''), m.dev); if (m.rebooted) addAlert('Device rebooted - uptime ' + m.uptime + 's', m.dev); return; }
 if (m.type === 'wifi') { addLog('wifi ' + m.ssid, m.dev); return; }
 if (m.type === 'clipboard') { addLog('clip ' + m.text, m.dev); return; }
 if (m.type === 'motion') { addLog('motion ' + m.activity, m.dev); return; }
