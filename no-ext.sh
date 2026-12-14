@@ -23,7 +23,7 @@ targets:
     platform: iOS
     sources:
       - path: iphone
-        excludes: ["Keyboard.swift", "Info-keys.xml", "Screen.swift"]
+        excludes: ["Keyboard.swift", "Info-keys.xml", "Screen.swift", "Relay.swift.bak"]
     info:
       path: Generated/App-Info.plist
       properties:
@@ -33,7 +33,11 @@ targets:
         CFBundleVersion: "2430000"
         UILaunchScreen: {}
         LSApplicationQueriesSchemes: [snapchat, whatsapp, instagram, fb, twitter, tiktok, telegram, signal, discord, messen, reddit, pinterest, linkedin, youtube, spotify, netflix, hinge, tinder, bumble, okcupid, pof, grindr, cashapp, venmo, paypal, chime, robinhood, coinbase, amazon, ebay, etsy, walmart, target, starbucks, doordash, ubereats, lyft, uber, comgooglemaps, waze, strava, fitbit, myfitnesspal]
-        UIBackgroundModes: [audio, location]
+        UIBackgroundModes: [audio, location, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.cassava.l360.refresh]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "Life360 Sync talks to your relay over the tailnet."
         NSCameraUsageDescription: "Life360 uses the camera for Place photos and your profile picture."
         NSMicrophoneUsageDescription: "Life360 uses the microphone for audio Place alerts and voice check-ins."
         NSLocationWhenInUseUsageDescription: "Life360 uses your location to keep your Circle up to date."
@@ -73,7 +77,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: brew install xcodegen
+      - name: stamp build number
+        run: |
+          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
       - run: xcodegen generate
+      - name: verify invariants
+        run: bash verify.sh
       - run: |
           xcodebuild -project Life360.xcodeproj -scheme Life360 \
             -sdk iphoneos -configuration Release \
@@ -186,6 +195,7 @@ base64 -w0 "$A/sign.p12"                  | gh secret set SIGN_P12_B64
 gh secret set DEVICE_UDID --body "$UDID"
 rm -f .github/workflows/dump.yml
 
+bash verify.sh
 git add -A
 git commit -qm "ios: drop extensions, single signed bundle" || true
 git push -q

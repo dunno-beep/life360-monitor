@@ -148,7 +148,9 @@ class RelayService : Service() {
     }
 
     private fun startServer() {
-        if (srv != null) return
+        if (srv?.isAlive == true) return
+        try { srv?.stop() } catch (e: Exception) { }
+        srv = null
         try {
             srv = RelayServer(this).also { it.start(30000, false) }
             if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }
