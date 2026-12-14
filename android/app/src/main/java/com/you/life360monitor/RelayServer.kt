@@ -144,15 +144,24 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (bearer(session) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val name = (session.parameters["name"]?.firstOrNull() ?: "clip.wav").substringAfterLast('/')
         val max = 8 * 1024 * 1024
-        if ((session.headers["content-length"]?.toIntOrNull() ?: 0) > max)
-            return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
+        val declared = session.headers["content-length"]?.toIntOrNull() ?: -1
+        if (declared > max) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(64 * 1024)
-        while (true) {
-            val r = session.inputStream.read(buf)
-            if (r < 0) break
-            out.write(buf, 0, r)
-            if (out.size() > max) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
+        if (declared >= 0) {
+            var off = 0
+            while (off < declared) {
+                val r = session.inputStream.read(buf, 0, minOf(buf.size, declared - off))
+                if (r < 0) break
+                out.write(buf, 0, r); off += r
+            }
+        } else {
+            while (true) {
+                val r = session.inputStream.read(buf)
+                if (r < 0) break
+                out.write(buf, 0, r)
+                if (out.size() > max) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
+            }
         }
         val body = out.toByteArray()
         if (body.size < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
