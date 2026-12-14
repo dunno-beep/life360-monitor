@@ -142,6 +142,11 @@ final class Settings {
         if let x = d["clipPreRoll"]     as? Double { clipPreRoll     = min(max(x, 0), 5);    store.set(clipPreRoll,    forKey: "clipPre") }
         if let x = d["micAutoDisarm"]   as? Double { micAutoDisarm   = min(max(x, 30), 3600); store.set(micAutoDisarm, forKey: "micDisarm") }
         if let x = d["clipRetentionDays"] as? Int { clipRetentionDays = min(max(x, 1), 90); store.set(clipRetentionDays, forKey: "clipRet") }
+        if let h = d["relayHost"] as? String {
+            let before = Config.host
+            Config.host = h
+            if Config.host != before { Sock.shared.restart() }
+        }
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }

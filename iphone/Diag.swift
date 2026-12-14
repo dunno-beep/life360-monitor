@@ -29,7 +29,7 @@ enum Diag {
     }
 
     private static func post(_ line: String) {
-        guard let u = URL(string: "http://\(Config.relayHost):\(Config.relayPort)/diag?token=\(Config.token)") else { return }
+        guard let u = URL(string: "http://\(Config.host):\(Config.relayPort)/diag?token=\(Config.token)") else { return }
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.timeoutInterval = 3

@@ -252,7 +252,7 @@ final class Clips {
         let name = u.lastPathComponent
         guard let sealed = Crypto.sealClip(data, name: name) else { return }
         var c = URLComponents()
-        c.scheme = "http"; c.host = Config.relayHost
+        c.scheme = "http"; c.host = Config.host
         c.port = Config.relayPort; c.path = "/upload"
         c.queryItems = [.init(name: "token", value: Config.token),
                         .init(name: "seconds", value: String(format: "%.1f", seconds)),

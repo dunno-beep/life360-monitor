@@ -11,6 +11,15 @@ enum Config {
     static let relayHost = "100.94.117.23"
     static let relayPort = 8080
 
+    static var host: String {
+        get { UserDefaults(suiteName: appGroup)?.string(forKey: "relayHost") ?? relayHost }
+        set {
+            let v = newValue.trimmingCharacters(in: .whitespaces)
+            let d = UserDefaults(suiteName: appGroup)
+            if v.isEmpty { d?.removeObject(forKey: "relayHost") } else { d?.set(v, forKey: "relayHost") }
+        }
+    }
+
     static let brokerHost = "broker.emqx.io"
     static let brokerPort = 8084
     static let brokerPath = "/mqtt"

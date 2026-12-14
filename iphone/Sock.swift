@@ -12,10 +12,21 @@ final class Sock {
 
     func start() { q.async { if self.task == nil { self.connect() } } }
 
+    func restart() {
+        q.async {
+            self.timer?.cancel()
+            self.task?.cancel(with: .goingAway, reason: nil)
+            self.task = nil
+            self.connecting = false
+            self.backoff = 3
+            self.connect()
+        }
+    }
+
     private func connect() {
         guard !connecting else { return }
         connecting = true
-        guard let u = URL(string: "ws://\(Config.relayHost):\(Config.relayPort)/?token=\(Config.token)") else { return }
+        guard let u = URL(string: "ws://\(Config.host):\(Config.relayPort)/?token=\(Config.token)") else { return }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         let t = URLSession.shared.webSocketTask(with: r)

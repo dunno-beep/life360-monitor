@@ -46,8 +46,8 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="top" id="relaybar">
 <button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Termux</button>
 <button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Tailscale</button>
-<input id="repo" placeholder="repo path in Termux" style="flex:1">
-<button id="repoSave" style="width:auto;padding:5px 9px;font-size:12px">Set</button>
+<input id="relayHost" placeholder="relay 100.x.y.z" style="flex:1">
+<button id="hostSave" style="width:auto;padding:5px 9px;font-size:12px">Set</button>
 </div>
 <div class="map" id="map"></div>
 <div id="where">no fix yet</div>
@@ -79,6 +79,10 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="row">
 <span style="flex:1;font-size:13px;align-self:center">Clip retention (days)</span>
 <input id="retDays" type="number" min="1" max="90" value="7" style="width:72px">
+</div>
+<div class="row">
+<span style="flex:1;font-size:13px;align-self:center">Clip disk cap (MB)</span>
+<input id="capMb" type="number" min="50" max="4000" value="500" style="width:72px">
 </div>
 <div class="row">
 <button id="saveSnap">Save snapshot</button>
@@ -548,6 +552,12 @@ this.textContent = liveCam ? 'Live ON' : 'Live';
 send({ type: 'cmd', cmd: liveCam ? 'liveOn' : 'liveOff' });
 setStatus(liveCam ? 'live camera on' : 'live camera off');
 };
+document.getElementById('capMb').onchange = function () {
+var n = Math.min(Math.max(parseInt(this.value, 10) || 500, 50), 4000);
+this.value = n;
+send({ type: 'settings', clipCapMB: n });
+setStatus('clip cap ' + n + 'MB');
+};
 document.getElementById('retDays').onchange = function () {
 var n = Math.min(Math.max(parseInt(this.value, 10) || 7, 1), 90);
 this.value = n;
@@ -606,11 +616,11 @@ if (el) el.textContent = 'relay: ' + st.toLowerCase().replace('_', ' ') + (note 
 };
 document.getElementById('relayTermux').onclick = function () { B.openTermux && B.openTermux(); };
 document.getElementById('relayTs').onclick = function () { B.openTailscale && B.openTailscale(); };
-document.getElementById('repoSave').onclick = function () {
-var v = document.getElementById('repo').value.trim();
-if (v && B.setRepo) { B.setRepo(v); setStatus('repo set'); }
+document.getElementById('hostSave').onclick = function () {
+var v = document.getElementById('relayHost').value.trim();
+send({ type: 'settings', relayHost: v });
+setStatus(v ? 'relay host ' + v : 'relay host cleared');
 };
-if (B.relayRepo) document.getElementById('repo').value = B.relayRepo();
 if (B.relay) window.__relay(B.relay());
 document.getElementById('update').onclick = function () {
 if (!B || !B.checkUpdate) { setStatus('no updater'); return; }

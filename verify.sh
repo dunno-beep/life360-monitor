@@ -2,7 +2,7 @@
 cd "$(dirname "$0")"
 grep -q 'tok == null || (tok != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
-grep -q 'Config.relayHost):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
+grep -q 'Config.host):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
 echo "PASS watchdog host"
 test -f iphone/Diag.swift || { echo "FAIL diag.swift"; exit 1; }
 grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite"; exit 1; }
@@ -154,6 +154,9 @@ ck "configure clears state" "grep -q 'relay-state.json' configure.sh"
 
 ck "apk hash pinned" "grep -q 'hash mismatch' android/app/src/main/java/com/you/life360monitor/Updater.kt"
 ck "apk hash published" "grep -q 'apk.sha256' .github/workflows/android.yml"
+
+ck "relay host overridable" "grep -q 'static var host' iphone/Config.swift"
+ck "host change reconnects" "grep -q 'Sock.shared.restart()' iphone/Settings.swift"
 
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
