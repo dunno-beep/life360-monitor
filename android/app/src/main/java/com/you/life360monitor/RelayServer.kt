@@ -183,8 +183,15 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun asset(uri: String): NanoHTTPD.Response {
-        if (uri.contains("..")) return NanoHTTPD.newFixedLengthResponse(NanoHTTPD.Response.Status.NOT_FOUND, "text/plain", "not found")
-        val path = "public" + (if (uri == "/" || uri.isEmpty()) "/index.html" else uri)
+        val segs = java.util.ArrayDeque<String>()
+        for (seg in uri.substringBefore('?').substringBefore('#').split('/')) {
+            when (seg) {
+                "", "." -> {}
+                ".." -> segs.pollLast()
+                else -> segs.addLast(seg)
+            }
+        }
+        val path = "public/" + segs.joinToString("/").ifEmpty { "index.html" }
         val body = try { ctx.assets.open(path).use { it.readBytes() } } catch (e: Exception) {
             return NanoHTTPD.newFixedLengthResponse(
                 NanoHTTPD.Response.Status.NOT_FOUND, "text/plain", "not found")

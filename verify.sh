@@ -137,5 +137,9 @@ ck "server diag route" "grep -q \"app.get('/diag'\" server/server.js"
 ck "server geo route" "grep -q \"app.get('/geo'\" server/server.js"
 ck "hist keeps handle" "grep -q 'private static var handle' iphone/Hist.swift"
 
+ck "outbox keeps handle" "grep -q 'private var handle' iphone/App.swift"
+ck "asset normalizes" "grep -q 'ArrayDeque<String>' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "clips cached flag" "grep -q 'guard enabled, let copy' iphone/Engine.swift"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

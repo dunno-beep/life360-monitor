@@ -112,6 +112,7 @@ final class Clips {
     var session = "-"
     private var sessionClips = 0
     private var sessionSeconds = 0.0
+    private var enabled = true
 
     private var pendingDir: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -122,9 +123,10 @@ final class Clips {
         q.async { self.down.prepare(src); self.preroll.removeAll() }
     }
 
+    func setEnabled(_ on: Bool) { enabled = on }
+
     func feed(_ buf: AVAudioPCMBuffer, speech: Bool) {
-        guard Settings.shared.isOn(.clipCapture),
-              let copy = buf.copy() as? AVAudioPCMBuffer else { return }
+        guard enabled, let copy = buf.copy() as? AVAudioPCMBuffer else { return }
         q.async {
             guard let small = self.down.process(copy),
                   let work = small.copy() as? AVAudioPCMBuffer else { return }
@@ -343,6 +345,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
         Relay.shared.connect()
         RelayHealth.shared.start()
+        Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 
@@ -612,7 +615,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     private func apply(_ k: FeatureKey) {
         switch k {
-        case .mic, .voiceActivity, .clipCapture: MicGate.shared.apply()
+        case .mic, .voiceActivity: MicGate.shared.apply()
+        case .clipCapture: Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
         case .camera: if Settings.shared.isOn(.camera) { configureCamera() }
         case .location, .preciseLocation, .geofence: Geofences.rearm()
         case .motion:

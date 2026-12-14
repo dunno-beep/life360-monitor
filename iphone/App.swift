@@ -79,19 +79,29 @@ final class Outbox {
         .appendingPathComponent("outbox.jsonl")
     private let q = DispatchQueue(label: "outbox")
     private let maxBytes = 2_000_000
+    private var handle: FileHandle?
 
     func send(_ obj: [String: Any]) {
         guard Settings.shared.isOn(.storeAndForward) else { Relay.shared.sendJSON(obj); return }
         q.async {
             guard let d = try? JSONSerialization.data(withJSONObject: obj),
                   let line = String(data: d, encoding: .utf8) else { return }
-            if let h = try? FileHandle(forWritingTo: self.url) {
-                h.seekToEndOfFile(); h.write(Data((line + "\n").utf8)); try? h.close()
-            } else {
+            if !self.write(Data((line + "\n").utf8)) {
                 try? (line + "\n").write(to: self.url, atomically: true, encoding: .utf8)
             }
             self.trim()
         }
+    }
+
+    private func write(_ d: Data) -> Bool {
+        if handle == nil {
+            guard let h = try? FileHandle(forWritingTo: url) else { return false }
+            h.seekToEndOfFile()
+            handle = h
+        }
+        guard let h = handle else { return false }
+        do { try h.write(contentsOf: d); return true }
+        catch { handle = nil; return false }
     }
 
     private func trim() {
@@ -101,6 +111,7 @@ final class Outbox {
         let lines = txt.split(separator: "\n")
         try? (lines.suffix(max(lines.count / 2, 1)).joined(separator: "\n") + "\n")
             .write(to: url, atomically: true, encoding: .utf8)
+        handle = nil
     }
 
     func flush() {
