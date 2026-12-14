@@ -113,6 +113,11 @@ final class Clips {
     private var sessionClips = 0
     private var sessionSeconds = 0.0
 
+    private var pendingDir: URL {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("clips-pending", isDirectory: true)
+    }
+
     func prepare(_ src: AVAudioFormat) {
         q.async { self.down.prepare(src); self.preroll.removeAll() }
     }
@@ -137,6 +142,42 @@ final class Clips {
         q.async {
             if self.active { self.active = false; self.end() }
             if let done { DispatchQueue.main.async(execute: done) }
+        }
+    }
+
+    private func stash(_ u: URL) {
+        guard u.deletingLastPathComponent().standardizedFileURL != pendingDir.standardizedFileURL else { return }
+        try? FileManager.default.createDirectory(at: pendingDir, withIntermediateDirectories: true)
+        try? FileManager.default.moveItem(at: u, to: pendingDir.appendingPathComponent(u.lastPathComponent))
+        trimPending()
+    }
+
+    private func trimPending() {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: pendingDir,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }
+        let sorted = files.sorted { a, b in
+            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            return da < db
+        }
+        var total = sorted.reduce(0) { $0 + Int((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        var count = sorted.count
+        for f in sorted {
+            if count <= 40 && total <= 50 * 1_048_576 { break }
+            total -= Int((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+            count -= 1
+            try? fm.removeItem(at: f)
+        }
+    }
+
+    func retryPending() {
+        guard Reachability.online else { return }
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
+        for u in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(5) {
+            guard let d = try? Data(contentsOf: u), d.count > 44 else { try? fm.removeItem(at: u); continue }
+            upload(u, seconds: max(Double(d.count - 44) / 32_000.0, 1.5))
         }
     }
 
@@ -220,10 +261,12 @@ final class Clips {
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         URLSession.shared.uploadTask(with: r, from: sealed) { _, resp, err in
-            try? FileManager.default.removeItem(at: u)
             guard err == nil, (resp as? HTTPURLResponse)?.statusCode == 200 else {
-                HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload rejected"); return
+                self.stash(u)
+                HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload rejected - queued")
+                return
             }
+            try? FileManager.default.removeItem(at: u)
             HealthMon.ok(.clipCapture)
             self.sessionClips += 1
             self.sessionSeconds += seconds
@@ -300,6 +343,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
         Relay.shared.connect()
         RelayHealth.shared.start()
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 
     func startKeepAlive() {
