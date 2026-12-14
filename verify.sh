@@ -160,5 +160,7 @@ ck "host change reconnects" "grep -q 'Sock.shared.restart()' iphone/Settings.swi
 
 ck "clip tag in doFinal" "grep -q 'doFinal(b, 12, b.size - 12)' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
 
+ck "photo is img" "grep -q '<img id=\"photo\"' server/public/index.html"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
