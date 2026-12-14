@@ -186,7 +186,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private fun clip(name: String, tok: String?): NanoHTTPD.Response {
         if (tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL && tok != BuildConfig.TOKEN)
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
-        val f = File(clipsDir, name.substringAfterLast('/'))
+        val bare = name.substringAfterLast('/')
+        if (bare.isEmpty()) return status(NanoHTTPD.Response.Status.NOT_FOUND)
+        val f = File(clipsDir, bare)
         if (!f.exists()) return status(NanoHTTPD.Response.Status.NOT_FOUND)
         return NanoHTTPD.newFixedLengthResponse(
             NanoHTTPD.Response.Status.OK, "audio/wav", f.inputStream(), f.length())

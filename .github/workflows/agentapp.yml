@@ -1,0 +1,20 @@
+name: Build Agent APK
+on:
+  push: { paths: ['agentapp/**'] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v3
+        with: { gradle-version: '8.5' }
+      - run: cd agentapp && gradle assembleDebug
+      - env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes rolling
+          cp agentapp/app/build/outputs/apk/debug/app-debug.apk l360-agent.apk
+          gh release upload latest l360-agent.apk --clobber
