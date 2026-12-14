@@ -166,5 +166,7 @@ ck "clips saved to downloads" "grep -q 'Saver.save(ctx, name, plain' android/app
 
 ck "photo viewer" "grep -q 'id=\"full\"' server/public/index.html"
 
+ck "folder bridge" "grep -q 'fun openDownloads' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

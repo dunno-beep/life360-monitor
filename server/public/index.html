@@ -96,6 +96,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <button id="export">Export history</button>
 <button id="clear">Clear feed</button>
 <button id="update">Update</button>
+<button id="folder">Folder</button>
 </div>
 <h3>Places (geofence)</h3>
 <div id="places"></div>
@@ -364,7 +365,7 @@ box.appendChild(row);
 function handle(m) {
 if (m.dev) addDev(m.dev);
 if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64).buffer)); return; }
-if (m.type === 'photo') { setPhoto(m.b64, m.dev); return; }
+if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.saveB64('snap-' + stamp() + '.jpg', m.b64); } catch (e) {} } return; }
 if (m.type === 'jpeg') { __frame(m.b64); return; }
 if (m.type === 'snapshot') {
 setPhoto(m.photo, m.dev);
@@ -633,6 +634,9 @@ send({ type: 'settings', relayHost: v });
 setStatus(v ? 'relay host ' + v : 'relay host cleared');
 };
 if (B.relay) window.__relay(B.relay());
+document.getElementById('folder').onclick = function () {
+if (B && B.openDownloads) B.openDownloads(); else setStatus('no bridge');
+};
 document.getElementById('update').onclick = function () {
 if (!B || !B.checkUpdate) { setStatus('no updater'); return; }
 setStatus('checking...');

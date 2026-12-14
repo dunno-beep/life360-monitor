@@ -44,6 +44,16 @@ class MainActivity : Activity() {
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
     @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }
+    @JavascriptInterface fun openDownloads() {
+      for (u in listOf(
+        "content://com.android.externalstorage.documents/document/primary%3ADownload%2Flife360",
+        "content://com.android.externalstorage.documents/root/primary")) {
+        try {
+          startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse(u), "resource/folder"))
+          return
+        } catch (e: Exception) { }
+      }
+    }
   }
 
   private fun buildStamp(): String {
@@ -74,7 +84,7 @@ class MainActivity : Activity() {
     web?.post { web?.evaluateJavascript("window.__upd(" + JSONObject.quote(m) + ")", null) }
   }
 
-  private fun write(name: String, bytes: ByteArray, mime: String): Uri? = Saver.save(this, name, bytes, mime)
+  private fun write(name: String, bytes: ByteArray, mime: String, sub: String = "pics"): Uri? = Saver.save(this, name, bytes, mime, sub)
 
   private fun writeOld(name: String, bytes: ByteArray, mime: String): Uri? {
     try {
