@@ -131,7 +131,7 @@ app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
   const kws = (Array.isArray(state.settings.keywords) && state.settings.keywords.length) ? state.settings.keywords : ['password', 'bank', 'code', 'otp'];
   for (const l of lines) for (const k of kws) {
     if (!String(l).toLowerCase().includes(String(k).toLowerCase())) continue;
-    const a = { type: 'alert', title: 'Keyword: ' + k, reason: l, feature: 'keywordTriggers', ok: true, at: Date.now() };
+    const a = { type: 'alert', title: 'Keyword: ' + k, reason: l, feature: 'keywordTriggers', ok: true, at: Math.floor(Date.now() / 1000) };
     state.alerts.unshift(a); state.alerts = state.alerts.slice(0, 200);
     viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(a)));
     push(a.title, l);

@@ -17,9 +17,9 @@ input { background:#131a22; color:#e5e7eb; border:0; border-radius:8px; padding:
 #log { font:12px ui-monospace,monospace; background:#131a22; border-radius:12px; padding:10px; white-space:pre-wrap; max-height:240px; overflow:auto; }
 .clips { display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:11px; }
 .cliprow { display:flex; gap:6px; align-items:center; padding:6px; background:#131a22; border-radius:8px; }
-.alert { background:#131a22; border-left:3px solid #475569;
+.alert { background:#131a22; border-left:3px solid #475569; border-radius:8px; padding:8px; margin:4px 0; font-size:13px; cursor:pointer; }
 .alert.a-err { border-left-color:#ef4444; }
-.alert.a-ok { border-left-color:#475569; } border-radius:8px; padding:8px; margin:4px 0; font-size:13px; }
+.alert.a-ok { border-left-color:#475569; }
 h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 .top { display:flex; gap:6px; align-items:center; background:#131a22; border-radius:10px; padding:8px; margin:8px 0; }
 .top select { flex:1; padding:8px; border-radius:8px; background:#0b0f17; color:#e5e7eb; border:0; font-size:14px; }
@@ -33,7 +33,6 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 .pl button { width:auto; padding:4px 9px; font-size:12px; }
 #detail { position:fixed; inset:0; background:#0b0f17; padding:14px; display:none; overflow:auto; z-index:50; }
 #detail.on { display:block; }
-.alert { cursor:pointer; }
 </style>
 </head>
 <body>
@@ -117,6 +116,7 @@ ws = { readyState: 1, send: function (o) { window.Android.send(o); } };
 } else {
 if (!TOK) { TOK = (prompt('viewer token') || '').trim(); try { localStorage.setItem('l360.tok', TOK); } catch (e) {} }
 ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
+ws.binaryType = 'arraybuffer';
 }
 var last = null;
 function lsGet(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
@@ -154,7 +154,7 @@ if (state.alerts.length > CAP.alerts) state.alerts.length = CAP.alerts;
 if (state.clips.length > CAP.clips) state.clips.length = CAP.clips;
 if (state.log.length > CAP.log) state.log.splice(0, state.log.length - CAP.log);
 }
-function persist() { lsSet('l360.shots', state.shots); lsSet('l360.alerts', state.alerts); lsSet('l360.clips', state.clips); lsSet('l360.log', state.log); }
+function persist() { lsSet('l360.shots', state.shots.slice(0, 3)); lsSet('l360.alerts', state.alerts); lsSet('l360.clips', state.clips); lsSet('l360.log', state.log); }
 function renderAlerts() {
 var box = document.getElementById('alerts');
 box.innerHTML = '';
@@ -181,7 +181,7 @@ var src = c.url ? (c.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'h
 var head = document.createElement('div');
 head.style.flex = '1';
 var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + safe + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
 if (src) head.querySelector('audio').src = src;
 if (src) { var dl = document.createElement('a'); dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193'; dl.style.cssText = 'padding:0 6px;text-decoration:none'; row.appendChild(dl); }
 box.appendChild(row);
@@ -421,7 +421,8 @@ try { m = JSON.parse(e.data); } catch (err) { return; }
 handle(m);
 }
 ws.onmessage = onmessage;
-ws.onclose = function () { setTimeout(function () { location.reload(); }, 2000); };
+var closes = 0;
+ws.onclose = function () { closes++; setTimeout(function () { location.reload(); }, Math.min(2000 * closes, 30000)); };
 function onmsg(m) {
 if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return; } }
 if (!m || typeof m !== 'object') return;
@@ -545,7 +546,7 @@ persist(); renderAlerts(); renderLog(); renderClips();
 setStatus('feed cleared');
 };
 document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
-document.getElementById('recentre').onclick = function () { if (!last) { setStatus('no fix yet'); return; } window.__centred = 1; map.setView([last.lat, last.lng], 16); };
+document.getElementById('recentre').onclick = function () { if (!last || !map) { setStatus('no fix yet'); return; } window.__centred = 1; map.setView([last.lat, last.lng], 16); };
 document.getElementById('histBtn').onclick = function () { act('history', { type: 'cmd', cmd: 'hist' }); };
 window.__upd = function (s) { setStatus(s); };
 window.__relay = function (s) {
@@ -608,7 +609,7 @@ var box = document.getElementById('diag'); box.innerHTML = '';
 if (!lines.length) { box.innerHTML = '<div class="pl"><b>no lines yet</b><span>waiting for a launch</span></div>'; return; }
 lines.forEach(function (o) {
 var d = document.createElement('div'); d.className = 'alert';
-d.textContent = (o.at ? hhmm(o.at) : '--') + ' MT  ' + String(o.line || '');
+d.textContent = (o.at ? hhmm(o.at * 1000) : '--') + ' MT  ' + String(o.line || '');
 box.appendChild(d);
 });
 }

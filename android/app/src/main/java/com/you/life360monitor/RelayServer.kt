@@ -72,7 +72,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 val k = kws.optString(i)
                 if (k.isNotEmpty() && l.contains(k, ignoreCase = true)) {
                     val a = JSONObject().put("type", "alert").put("title", "Keyword: " + k).put("reason", l)
-                        .put("feature", "keywordTriggers").put("ok", true).put("at", System.currentTimeMillis())
+                        .put("feature", "keywordTriggers").put("ok", true).put("at", System.currentTimeMillis() / 1000)
                     synchronized(lock) { alerts.addFirst(a); while (alerts.size > 200) alerts.removeLast() }
                     broadcast(a.toString())
                     synchronized(lock) { device }?.let { d -> d.sendText(RelayCrypto.seal(JSONObject().put("type", "cmd").put("cmd", "listen").put("seconds", 120).toString(), 1, System.currentTimeMillis()) ?: "") }
@@ -92,7 +92,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             val line = o.optString("line").take(400)
             if (line.isEmpty()) return status(NanoHTTPD.Response.Status.NO_CONTENT)
             synchronized(lock) {
-                diagList.addFirst(JSONObject().put("at", System.currentTimeMillis()).put("line", line).toString())
+                diagList.addFirst(JSONObject().put("at", System.currentTimeMillis() / 1000).put("line", line).toString())
                 while (diagList.size > 200) diagList.removeLast()
             }
             return status(NanoHTTPD.Response.Status.OK)
