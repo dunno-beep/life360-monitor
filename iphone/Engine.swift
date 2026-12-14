@@ -251,6 +251,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let videoOut = AVCaptureVideoDataOutput()
     private var videoOn = false
     private var lastFrame = Date(timeIntervalSince1970: 0)
+    private let ciCtx = CIContext()
 
     private var noiseFloor: Float = 0.010
     private var calibCount = 0
@@ -543,7 +544,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func photoOutput(_ o: AVCapturePhotoOutput, didFinishProcessingPhoto p: AVCapturePhoto, error: Error?) {
         snapping = false
-        camQ.async { if self.capture.isRunning { self.capture.stopRunning() } }
+        camQ.async { if self.capture.isRunning, !self.videoOn { self.capture.stopRunning() } }
         if let e = error { HealthMon.fail(.camera, e.localizedDescription); return }
         guard let d = p.fileDataRepresentation() else { HealthMon.fail(.camera, "No JPEG data"); return }
         Outbox.shared.send(["type": "photo", "b64": d.base64EncodedString(), "t": Date().timeIntervalSince1970])
@@ -590,7 +591,7 @@ extension MonitorEngine: AVCaptureVideoDataOutputSampleBufferDelegate {
         lastFrame = Date()
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
         let ci = CIImage(cvPixelBuffer: pb)
-        guard let cg = CIContext().createCGImage(ci, from: ci.extent),
+        guard let cg = ciCtx.createCGImage(ci, from: ci.extent),
               let d = UIImage(cgImage: cg).jpegData(compressionQuality: 0.5) else { return }
         Relay.shared.sendFrame(d)
     }
