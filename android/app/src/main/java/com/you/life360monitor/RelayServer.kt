@@ -285,6 +285,24 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         pushText(plain)
     }
 
+    private fun pushText(json: String) {
+        val w = RelayService.webView ?: return
+        w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }
+    }
+
+    private fun pushBin(d: ByteArray) {
+        val w = RelayService.webView ?: return
+        if (d.isEmpty()) return
+        if (d[0] == 0x01.toByte()) {
+            val b64 = android.util.Base64.encodeToString(d.copyOfRange(1, d.size), android.util.Base64.NO_WRAP)
+            w.post { w.evaluateJavascript("__frame('" + b64 + "')", null) }
+            return
+        }
+        val body = if (d[0] == 0x00.toByte()) d.copyOfRange(1, d.size) else d
+        val b64 = android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)
+        w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
+    }
+
     private fun constEq(a: String?, b: String): Boolean {
         if (a == null || a.length != b.length) return false
         var r = 0
@@ -294,9 +312,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
         val tok = handshake.parameters["token"]?.firstOrNull() ?: bearer(handshake)
-        if (tok == null) return Client(handshake, false, false)
+        if (tok == null) return Client(handshake, false, false, false)
         val isDevice = constEq(tok, BuildConfig.TOKEN)
-        return Client(handshake, isDevice, isDevice || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL))
+        return Client(handshake, isDevice, isDevice || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL), isDevice || constEq(tok, BuildConfig.CONTROL))
     }
 
     inner class Client(
