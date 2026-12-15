@@ -285,12 +285,18 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         pushText(plain)
     }
 
+    private fun constEq(a: String?, b: String): Boolean {
+        if (a == null || a.length != b.length) return false
+        var r = 0
+        for (i in a.indices) r = r or (a[i].code xor b[i].code)
+        return r == 0
+    }
+
     override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
         val tok = handshake.parameters["token"]?.firstOrNull() ?: bearer(handshake)
-        val isDevice = tok == BuildConfig.TOKEN
-        return Client(handshake, isDevice,
-            isDevice || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL,
-            isDevice || tok == BuildConfig.CONTROL)
+        if (tok == null) return Client(handshake, false, false)
+        val isDevice = constEq(tok, BuildConfig.TOKEN)
+        return Client(handshake, isDevice, isDevice || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL))
     }
 
     inner class Client(
@@ -316,6 +322,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 }
                 settings?.let { sendToDevice(JSONObject().put("type", "settings").put("values", it).toString()) }
             } else {
+                if (synchronized(lock) { viewers.size } >= 32) {
+                    close(WebSocketFrame.CloseCode.PolicyViolation, "too many viewers", false)
+                    return
+                }
                 synchronized(lock) { viewers.add(this) }
                 sendText(snapshot())
             }
