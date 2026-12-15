@@ -1,0 +1,23 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "venice/zai-org-glm-5-2",
+  "provider": {
+    "venice": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Venice",
+      "options": {
+        "baseURL": "https://api.venice.ai/api/v1",
+        "apiKey": "{env:VENICE_API_KEY}"
+      },
+      "models": {
+        "zai-org-glm-5-2": {
+          "name": "GLM 5.2"
+        }
+      }
+    }
+  },
+  "permission": {
+    "edit": "allow",
+    "bash": "allow"
+  }
+}
