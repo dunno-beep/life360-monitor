@@ -18,6 +18,7 @@ struct Life360App: App {
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
+        Crypto.ensureTokenState()
         let ok = BGTaskScheduler.shared.register(forTaskWithIdentifier: Life360App.refreshID, using: nil) { t in
             Diag.log("task fired")
             var done = false
@@ -75,161 +76,97 @@ struct Life360App: App {
 
 final class Outbox {
     static let shared = Outbox()
-    private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("outbox.jsonl")
+    private static let maxBytes = 2_000_000
     private let q = DispatchQueue(label: "outbox")
-    private let maxBytes = 2_000_000
-    private var handle: FileHandle?
-    private var pending: [String]?
-    private var flushing = false
-    private var inFlight: String?
+    private let core: OutboxCore
     private var ackTimer: DispatchWorkItem?
+    private var retryTimer: DispatchWorkItem?
 
-    func send(_ obj: [String: Any]) {
-        guard Settings.shared.isOn(.storeAndForward) else { Relay.shared.sendJSON(obj); return }
+    init() {
+        let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("outbox.jsonl")
+        core = OutboxCore(fileURL: u, maxBytes: Self.maxBytes)
+    }
+
+    private func currentTransport() -> String? {
+        if Sock.shared.isUp { return "sock" }
+        if Mqtt.shared.isReady { return "mqtt" }
+        return nil
+    }
+
+    func send(_ obj: [String: Any], log: Bool = true) {
+        guard Settings.shared.isOn(.storeAndForward) else { Relay.shared.sendDirect(obj, log: log); return }
         var rec = obj
         if rec["id"] == nil { rec["id"] = UUID().uuidString }
         q.async {
-            guard let d = try? JSONSerialization.data(withJSONObject: rec),
-                  let line = String(data: d, encoding: .utf8) else { return }
-            self.load()
-            self.pending?.append(line)
-            let payload = Data((line + "\n").utf8)
-            if !self.write(payload) {
-                self.handle = nil
-                let fm = FileManager.default
-                if !fm.fileExists(atPath: self.url.path) {
-                    try? (line + "\n").write(to: self.url, atomically: true, encoding: .utf8)
-                } else if let h = try? FileHandle(forWritingTo: self.url) {
-                    h.seekToEndOfFile()
-                    try? h.write(contentsOf: payload)
-                    try? h.close()
-                }
-            }
-            self.trim()
-            self.flush()
+            if self.core.enqueue(rec) != nil, log { Hist.append(rec) }
+            self.flushLocked()
         }
-    }
-
-    private func load() {
-        guard pending == nil else { return }
-        if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
-            pending = text.split(separator: "\n").map(String.init)
-        } else {
-            pending = []
-        }
-    }
-
-    private func write(_ d: Data) -> Bool {
-        if handle == nil {
-            guard let h = try? FileHandle(forWritingTo: url) else { return false }
-            h.seekToEndOfFile()
-            handle = h
-        }
-        guard let h = handle else { return false }
-        do { try h.write(contentsOf: d); return true }
-        catch { handle = nil; return false }
-    }
-
-    private func persist() {
-        handle = nil
-        let lines = pending ?? []
-        let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
-        try? text.write(to: url, atomically: true, encoding: .utf8)
-    }
-
-    private func trim() {
-        load()
-        guard var lines = pending else { return }
-        var bytes = lines.reduce(0) { $0 + $1.utf8.count + 1 }
-        guard bytes > maxBytes else { return }
-        while lines.count > 1 && bytes > maxBytes / 2 {
-            bytes -= lines[0].utf8.count + 1
-            lines.removeFirst()
-        }
-        pending = lines
-        persist()
     }
 
     func flush() {
         guard Settings.shared.isOn(.storeAndForward) else { return }
+        q.async { self.flushLocked() }
+    }
+
+    func transportDead(_ transport: String) {
         q.async {
-            guard Sock.shared.isUp || Mqtt.shared.isReady else { return }
-            guard !self.flushing else { return }
-            self.load()
-            guard self.pending?.isEmpty == false else { return }
-            self.flushing = true
-            self.sendNext()
+            guard self.core.transportDead(transport) else { return }
+            self.ackTimer?.cancel(); self.ackTimer = nil
+            self.retryTimer?.cancel(); self.retryTimer = nil
+            self.flushLocked()
         }
     }
 
-    private func sendNext() {
-        load()
-        guard flushing else { return }
-        guard let line = pending?.first else {
-            flushing = false; inFlight = nil; ackTimer?.cancel(); ackTimer = nil
-            return
+    private func flushLocked() {
+        guard let tr = currentTransport() else { return }
+        if core.inFlightID != nil {
+            guard core.cancelActiveIfTransportChanged(tr) else { return }
+            ackTimer?.cancel(); ackTimer = nil
         }
-        guard let d = line.data(using: .utf8),
-              var o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-            pending?.removeFirst(); persist(); sendNext(); return
-        }
-        var id = o["id"] as? String ?? ""
-        if id.isEmpty {
-            id = UUID().uuidString
-            o["id"] = id
-            if let nd = try? JSONSerialization.data(withJSONObject: o),
-               let nl = String(data: nd, encoding: .utf8) {
-                pending?[0] = nl
-                persist()
-            }
-        }
-        inFlight = id
+        retryTimer?.cancel(); retryTimer = nil
+        sendNextLocked(transport: tr)
+    }
+
+    private func sendNextLocked(transport: String) {
+        guard let attempt = core.beginAttempt(transport: transport) else { return }
         let done: (Bool) -> Void = { [weak self] ok in
             guard let self else { return }
-            self.q.async {
-                guard self.flushing, self.inFlight == id else { return }
-                guard ok else {
-                    self.inFlight = nil
-                    self.ackTimer?.cancel(); self.ackTimer = nil
-                    self.flushing = false
-                    return
-                }
-                self.ackTimer?.cancel()
-                let w = DispatchWorkItem { [weak self] in
-                    guard let self, self.inFlight == id else { return }
-                    self.inFlight = nil
-                    self.ackTimer = nil
-                    self.sendNext()
-                }
-                self.ackTimer = w
-                self.q.asyncAfter(deadline: .now() + 10, execute: w)
-            }
+            self.q.async { self.completion(attempt: attempt, ok: ok) }
         }
-        Relay.shared.sendTracked(o, completion: done)
+        Relay.shared.sendTracked(attempt.object, completion: done)
+    }
+
+    private func completion(attempt: OutboxCore.Attempt, ok: Bool) {
+        guard core.complete(token: attempt.token, ok: ok) else { return }
+        if ok {
+            ackTimer?.cancel()
+            let w = DispatchWorkItem { [weak self] in
+                guard let self, self.core.timeout(token: attempt.token) else { return }
+                self.ackTimer = nil
+                self.flushLocked()
+            }
+            ackTimer = w
+            q.asyncAfter(deadline: .now() + 10, execute: w)
+        } else {
+            retryTimer?.cancel()
+            let w = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.retryTimer = nil
+                self.flushLocked()
+            }
+            retryTimer = w
+            q.asyncAfter(deadline: .now() + 3, execute: w)
+        }
     }
 
     func ack(_ id: String) {
         q.async {
-            self.load()
-            guard var lines = self.pending else { return }
-            if let i = lines.firstIndex(where: { Self.id(of: $0) == id }) {
-                lines.remove(at: i)
-                self.pending = lines
-                self.persist()
-            }
-            if self.inFlight == id {
-                self.inFlight = nil
-                self.ackTimer?.cancel(); self.ackTimer = nil
-                if self.flushing { self.sendNext() }
-            }
+            guard self.core.ack(id) else { return }
+            self.ackTimer?.cancel(); self.ackTimer = nil
+            self.retryTimer?.cancel(); self.retryTimer = nil
+            if self.core.inFlightID == nil { self.flushLocked() }
         }
-    }
-
-    private static func id(of line: String) -> String? {
-        guard let d = line.data(using: .utf8),
-              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-        return o["id"] as? String
     }
 }
 

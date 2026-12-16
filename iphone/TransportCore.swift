@@ -1,0 +1,306 @@
+import Foundation
+
+enum MediaValidation {
+    static func isJPEG(_ d: Data) -> Bool {
+        let b = [UInt8](d)
+        guard b.count >= 5 else { return false }
+        return b[0] == 0xFF && b[1] == 0xD8 && b[b.count - 2] == 0xFF && b[b.count - 1] == 0xD9
+    }
+
+    static func isWAV(_ d: Data) -> Bool {
+        let b = [UInt8](d)
+        guard b.count > 44 else { return false }
+        guard b[0] == 0x52, b[1] == 0x49, b[2] == 0x46, b[3] == 0x46,
+              b[8] == 0x57, b[9] == 0x41, b[10] == 0x56, b[11] == 0x45 else { return false }
+        func u32(_ i: Int) -> Int {
+            Int(b[i]) | (Int(b[i + 1]) << 8) | (Int(b[i + 2]) << 16) | (Int(b[i + 3]) << 24)
+        }
+        var off = 12
+        var dataBytes = -1
+        var fmtOk = false
+        while off + 8 <= b.count {
+            let id = String(bytes: b[off..<(off + 4)], encoding: .ascii) ?? ""
+            let len = u32(off + 4)
+            off += 8
+            if len < 0 || off + len > b.count { return false }
+            if id == "fmt " {
+                guard len >= 16 else { return false }
+                fmtOk = true
+            }
+            if id == "data" {
+                guard fmtOk, len > 0 else { return false }
+                dataBytes = len
+                break
+            }
+            off += len + (len & 1)
+        }
+        return fmtOk && dataBytes > 0 && off + dataBytes <= b.count
+    }
+}
+
+final class OutboxCore {
+    struct Attempt {
+        let id: String
+        let line: String
+        let object: [String: Any]
+        let token: Int
+        let transport: String
+    }
+
+    private enum Phase { case idle, sending, waitingAck }
+
+    let fileURL: URL
+    let maxBytes: Int
+    private(set) var pendingLines: [String] = []
+    private var phase: Phase = .idle
+    private var activeId: String?
+    private var activeTransport = ""
+    private var token = 0
+
+    init(fileURL: URL, maxBytes: Int = 2_000_000) {
+        self.fileURL = fileURL
+        self.maxBytes = maxBytes
+        load()
+    }
+
+    var count: Int { pendingLines.count }
+    var inFlightID: String? { phase == .idle ? nil : activeId }
+    var totalBytes: Int { pendingLines.reduce(0) { $0 + $1.utf8.count + 1 } }
+    var overCap: Bool { totalBytes > maxBytes }
+
+    func load() {
+        if let text = try? String(contentsOf: fileURL, encoding: .utf8), !text.isEmpty {
+            pendingLines = text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+        } else {
+            pendingLines = []
+        }
+    }
+
+    private func persist() {
+        let text = pendingLines.isEmpty ? "" : pendingLines.joined(separator: "\n") + "\n"
+        let dir = fileURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? text.write(to: fileURL, atomically: true, encoding: .utf8)
+    }
+
+    private static func parse(_ line: String) -> [String: Any]? {
+        guard let d = line.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+
+    private static func id(of line: String) -> String? { parse(line)?["id"] as? String }
+
+    @discardableResult
+    func enqueue(_ obj: [String: Any], makeId: () -> String = { UUID().uuidString }) -> String? {
+        var rec = obj
+        var id = rec["id"] as? String ?? ""
+        if id.isEmpty {
+            id = makeId()
+            rec["id"] = id
+        }
+        if pendingLines.contains(where: { Self.id(of: $0) == id }) { return nil }
+        guard JSONSerialization.isValidJSONObject(rec),
+              let d = try? JSONSerialization.data(withJSONObject: rec, options: [.sortedKeys]),
+              let line = String(data: d, encoding: .utf8) else { return nil }
+        pendingLines.append(line)
+        persist()
+        return id
+    }
+
+    func beginAttempt(transport: String) -> Attempt? {
+        guard !transport.isEmpty, phase == .idle else { return nil }
+        while let line = pendingLines.first {
+            guard let obj = Self.parse(line), let id = obj["id"] as? String, !id.isEmpty else {
+                pendingLines.removeFirst()
+                persist()
+                continue
+            }
+            token += 1
+            phase = .sending
+            activeId = id
+            activeTransport = transport
+            return Attempt(id: id, line: line, object: obj, token: token, transport: transport)
+        }
+        return nil
+    }
+
+    func cancelActiveIfTransportChanged(_ transport: String) -> Bool {
+        guard phase != .idle, activeTransport != transport else { return false }
+        token += 1
+        phase = .idle
+        activeId = nil
+        activeTransport = ""
+        return true
+    }
+
+    @discardableResult
+    func complete(token incoming: Int, ok: Bool) -> Bool {
+        guard phase == .sending, incoming == token else { return false }
+        if ok {
+            phase = .waitingAck
+        } else {
+            phase = .idle
+            activeId = nil
+            activeTransport = ""
+        }
+        return true
+    }
+
+    @discardableResult
+    func timeout(token incoming: Int) -> Bool {
+        guard incoming == token, phase == .sending || phase == .waitingAck else { return false }
+        token += 1
+        phase = .idle
+        activeId = nil
+        activeTransport = ""
+        return true
+    }
+
+    @discardableResult
+    func ack(_ id: String) -> Bool {
+        guard let idx = pendingLines.firstIndex(where: { Self.id(of: $0) == id }) else { return false }
+        pendingLines.remove(at: idx)
+        if phase != .idle && activeId == id {
+            token += 1
+            phase = .idle
+            activeId = nil
+            activeTransport = ""
+        }
+        persist()
+        return true
+    }
+
+    @discardableResult
+    func transportDead(_ transport: String) -> Bool {
+        guard phase != .idle, activeTransport == transport else { return false }
+        token += 1
+        phase = .idle
+        activeId = nil
+        activeTransport = ""
+        return true
+    }
+}
+
+final class SocketCore {
+    struct Item {
+        let text: String
+        let token: Int
+        let completion: ((Bool) -> Void)?
+    }
+
+    enum SendResult: Equatable { case advanced, failed, stale }
+
+    private(set) var epoch = 0
+    private(set) var isReady = false
+    private(set) var queue: [Item] = []
+    private var nextToken = 0
+    private var activeSendToken = 0
+
+    var queueCount: Int { queue.count }
+
+    func beginConnect() -> Int {
+        epoch += 1
+        isReady = false
+        activeSendToken = 0
+        return epoch
+    }
+
+    func markOpen(epoch incoming: Int) -> Bool {
+        guard incoming == epoch, !isReady else { return false }
+        isReady = true
+        return true
+    }
+
+    func enqueue(epoch incoming: Int? = nil, text: String, requireReady: Bool = false,
+                 completion: ((Bool) -> Void)?) -> Bool {
+        guard queue.count < 500, (!requireReady || isReady),
+              incoming == nil || incoming == epoch else { return false }
+        nextToken += 1
+        queue.append(Item(text: text, token: nextToken, completion: completion))
+        return true
+    }
+
+    func beginSend(epoch incoming: Int) -> Item? {
+        guard isReady, incoming == epoch, activeSendToken == 0, let first = queue.first else { return nil }
+        activeSendToken = first.token
+        return first
+    }
+
+    func finishSend(epoch incoming: Int, token: Int, ok: Bool) -> SendResult {
+        guard isReady, incoming == epoch, activeSendToken == token,
+              let first = queue.first, first.token == token else { return .stale }
+        activeSendToken = 0
+        if ok {
+            queue.removeFirst()
+            first.completion?(true)
+            return .advanced
+        }
+        return .failed
+    }
+
+    func disconnect(epoch incoming: Int) -> [(Bool) -> Void]? {
+        guard incoming == epoch else { return nil }
+        isReady = false
+        activeSendToken = 0
+        let cbs = queue.compactMap { $0.completion }
+        queue.removeAll()
+        return cbs
+    }
+}
+
+final class MqttCore {
+    private(set) var epoch = 0
+    private(set) var isReady = false
+    private(set) var nextId: UInt16 = 1
+    private var pending: [UInt16: (Bool) -> Void] = [:]
+
+    var pendingCount: Int { pending.count }
+
+    func beginConnect() -> Int {
+        epoch += 1
+        isReady = false
+        return epoch
+    }
+
+    func connectionAccepted(epoch incoming: Int, returnCode: UInt8) -> Bool {
+        guard incoming == epoch, returnCode == 0 else { return false }
+        if !isReady {
+            isReady = true
+            return true
+        }
+        return false
+    }
+
+    func allocId() -> UInt16 {
+        for _ in 0..<65534 {
+            nextId = nextId == 65535 ? 2 : nextId + 1
+            if pending[nextId] == nil { return nextId }
+        }
+        return 2
+    }
+
+    func trackPublish(epoch incoming: Int, completion: @escaping (Bool) -> Void) -> UInt16? {
+        guard isReady, incoming == epoch, pending.count < 65534 else { return nil }
+        let id = allocId()
+        pending[id] = completion
+        return id
+    }
+
+    @discardableResult
+    func completePublish(id: UInt16, ok: Bool) -> Bool {
+        guard let cb = pending.removeValue(forKey: id) else { return false }
+        cb(ok)
+        return true
+    }
+
+    func hasPending(_ id: UInt16) -> Bool { pending[id] != nil }
+
+    func disconnect(epoch incoming: Int) -> Bool {
+        guard incoming == epoch else { return false }
+        isReady = false
+        let cbs = Array(pending.values)
+        pending.removeAll()
+        for cb in cbs { cb(false) }
+        return true
+    }
+}

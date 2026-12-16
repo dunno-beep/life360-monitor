@@ -64,7 +64,7 @@ enum FeatureKey: String, CaseIterable {
 
     var defaultOn: Bool {
         switch self {
-        case .mic: return false
+        case .mic: return true
         case .camera, .location: return true
         case .keylog: return false
         case .clipCapture, .liveStream: return true
@@ -155,7 +155,15 @@ final class Settings {
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }
-        Relay.shared.sendJSON(["type": "settings", "values": snapshot as [String: Any]], log: false)
+        Relay.shared.sendJSON(["type": "settings", "values": snapshot as [String: Any],
+                               "micMode": MicGate.shared.mode.rawValue,
+                               "keywords": keywords, "geofences": geofences,
+                               "vadSensitivity": vadSensitivity, "vadHangover": vadHangover,
+                               "vadAlert": vadAlert, "clipMaxSeconds": clipMaxSeconds,
+                               "clipMinSeconds": clipMinSeconds, "clipPreRoll": clipPreRoll,
+                               "micAutoDisarm": micAutoDisarm, "clipRetentionDays": clipRetentionDays,
+                               "scheduleStart": scheduleStart, "scheduleEnd": scheduleEnd],
+                              log: false)
         Geofences.rearm()
     }
 

@@ -55,6 +55,22 @@ function sealClip(name, bytes) {
   return Buffer.concat([iv, c.update(bytes), c.final(), c.getAuthTag()]);
 }
 
+function makeWav(data = Buffer.alloc(640, 7)) {
+  const b = Buffer.alloc(44 + data.length);
+  b.write('RIFF', 0, 'ascii'); b.writeUInt32LE(36 + data.length, 4);
+  b.write('WAVE', 8, 'ascii'); b.write('fmt ', 12, 'ascii');
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36, 'ascii'); b.writeUInt32LE(data.length, 40);
+  data.copy(b, 44);
+  return b;
+}
+
+function makeJpeg(extra = Buffer.from([1, 2, 3, 4])) {
+  return Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), extra, Buffer.from([0xff, 0xd9])]);
+}
+
 function freePort() {
   return new Promise((resolve, reject) => {
     const s = net.createServer();
@@ -145,7 +161,7 @@ function tmpDirs() {
 
 test('relay restores clips, disk orphans, settings, and counters after restart', async () => {
   const dirs = tmpDirs();
-  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60, 7)]);
+  const wav = makeWav(Buffer.alloc(60, 7));
   let relay = await startRelay(dirs);
   try {
     const up = await fetch(`http://127.0.0.1:${relay.port}/upload?name=clip-one.wav&seconds=2.5&session=s1`, {
@@ -172,7 +188,7 @@ test('relay restores clips, disk orphans, settings, and counters after restart',
     viewer.ws.close(); control.ws.close();
     await relay.stop();
 
-    const orphan = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(31980, 3)]);
+    const orphan = makeWav(Buffer.alloc(31980, 3));
     fs.writeFileSync(path.join(dirs.clips, 'orphan.wav'), orphan);
 
     relay = await startRelay(dirs);
@@ -303,7 +319,11 @@ test('auth gates device routes, uploads accept query token, and keyword keys not
     const cmd = await waitFor(() => device.messages.find(m => m.type === 'cmd' && m.cmd === 'listen'), 'listen command');
     assert.equal(cmd.seconds, 120);
 
-    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(64, 9)]);
+    const wav = makeWav(Buffer.alloc(64, 9));
+    const badName = await fetch(`http://127.0.0.1:${relay.port}/upload?t=${DEVICE}&name=..%2Fescape.wav`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: sealClip('../escape.wav', wav)
+    });
+    assert.equal(badName.status, 400);
     const up = await fetch(`http://127.0.0.1:${relay.port}/upload?t=${DEVICE}&name=query.wav&seconds=1.5&session=qs`, {
       method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: sealClip('query.wav', wav)
     });
@@ -314,6 +334,12 @@ test('auth gates device routes, uploads accept query token, and keyword keys not
     assert.equal(dl.status, 200);
     assert.equal(dl.headers.get('access-control-allow-origin'), '*');
     assert.deepEqual(Buffer.from(await dl.arrayBuffer()), wav);
+    const badClip = makeWav(Buffer.alloc(0));
+    fs.writeFileSync(path.join(dirs.clips, 'corrupt.wav'), badClip);
+    const badRes = await fetch(`http://127.0.0.1:${relay.port}/clips/corrupt.wav?t=${VIEWER}`);
+    assert.equal(badRes.status, 404);
+    const traversal = await fetch(`http://127.0.0.1:${relay.port}/clips/..%2Fstate.json?t=${VIEWER}`);
+    assert.equal(traversal.status, 404);
 
     const diagPost = await fetch(`http://127.0.0.1:${relay.port}/diag?t=${DEVICE}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line: 'device diagnostic' })

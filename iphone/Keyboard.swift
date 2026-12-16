@@ -1,5 +1,6 @@
 import UIKit
 
+@objc(KeyboardViewController)
 final class KeyboardViewController: UIInputViewController {
     private let store = UserDefaults.standard
     private let pendingKey = "kb_pending"

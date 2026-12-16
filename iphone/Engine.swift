@@ -12,11 +12,12 @@ final class MicGate {
     private(set) var listening = false
     private(set) var manualStop = false
     private(set) var callHold = false
+    var burstActive: Bool { burstOn }
 
     private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
 
     var mode: MicMode {
-        get { MicMode(rawValue: store.string(forKey: "micMode") ?? "") ?? .onDemand }
+        get { MicMode(rawValue: store.string(forKey: "micMode") ?? "") ?? .voiceTrigger }
         set { store.set(newValue.rawValue, forKey: "micMode"); apply() }
     }
     private var burstOnSeconds: TimeInterval  { Double(store.object(forKey: "burstOn")  as? Int ?? 12) }
@@ -120,14 +121,27 @@ final class Clips {
     private var active = false
     private var preroll: [AVAudioPCMBuffer] = []
     var session = "-"
+    private let statsLock = NSLock()
     private var sessionClips = 0
     private var sessionSeconds = 0.0
     private var enabled = true
+    private var framesWritten = 0
+    private let uploadLock = NSLock()
+    private var uploading = Set<String>()
 
     @discardableResult
     func newSession() -> String {
         session = String(UUID().uuidString.prefix(6)).lowercased()
+        statsLock.lock()
+        sessionClips = 0; sessionSeconds = 0
+        statsLock.unlock()
         return session
+    }
+
+    private func recordSession(_ seconds: Double) {
+        statsLock.lock()
+        sessionClips += 1; sessionSeconds += seconds
+        statsLock.unlock()
     }
 
     private var pendingDir: URL {
@@ -192,15 +206,21 @@ final class Clips {
     func retryPending() {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
+        if session == "-" { newSession() }
         for u in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(5) {
-            guard let d = try? Data(contentsOf: u), d.count > 44 else { try? fm.removeItem(at: u); continue }
+            guard let d = try? Data(contentsOf: u), MediaValidation.isWAV(d) else {
+                try? fm.removeItem(at: u); continue
+            }
             upload(u, seconds: max(Double(d.count - 44) / 32_000.0, 1.5))
         }
     }
 
     func sessionSummary() -> String {
-        defer { sessionClips = 0; sessionSeconds = 0 }
-        return sessionClips == 0 ? "no clips" : "\(sessionClips) clips / \(Int(sessionSeconds))s"
+        statsLock.lock()
+        let clips = sessionClips, seconds = sessionSeconds
+        sessionClips = 0; sessionSeconds = 0
+        statsLock.unlock()
+        return clips == 0 ? "no clips" : "\(clips) clips / \(Int(seconds))s"
     }
 
     private func remember(_ b: AVAudioPCMBuffer) {
@@ -238,13 +258,22 @@ final class Clips {
         guard let f = try? AVAudioFile(forWriting: u, settings: settings) else {
             HealthMon.fail(.clipCapture, "Could not open clip file"); return
         }
-        file = f; url = u; started = Date()
-        if preRoll { preroll.forEach { if let p = pcm16($0) { try? f.write(from: p) } } }
+        file = f; url = u; started = Date(); framesWritten = 0
+        if preRoll {
+            preroll.forEach { b in
+                if let p = pcm16(b) {
+                    do { try f.write(from: p); framesWritten += Int(p.frameLength) } catch {}
+                }
+            }
+        }
     }
 
     private func append(_ b: AVAudioPCMBuffer) {
         if file == nil { begin(preRoll: false) }
-        if let p = pcm16(b) { try? file?.write(from: p) }
+        if let p = pcm16(b), let f = file {
+            do { try f.write(from: p); framesWritten += Int(p.frameLength) }
+            catch { HealthMon.fail(.clipCapture, "Clip write failed"); end(); return }
+        }
         if let s = started, Date().timeIntervalSince(s) >= Settings.shared.clipMaxSeconds {
             end(); begin(preRoll: false)
         }
@@ -253,20 +282,47 @@ final class Clips {
     private func end() {
         guard let u = url, let s = started else { return }
         let dur = Date().timeIntervalSince(s)
+        let count = framesWritten
         if #available(iOS 18.0, *) { try? file?.close() }
         file = nil
-        url = nil; started = nil
-        guard dur >= Settings.shared.clipMinSeconds else {
-            try? FileManager.default.removeItem(at: u); return
+        url = nil; started = nil; framesWritten = 0
+        guard dur >= Settings.shared.clipMinSeconds, count > 0,
+              let data = try? Data(contentsOf: u), MediaValidation.isWAV(data) else {
+            try? FileManager.default.removeItem(at: u)
+            if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
+            return
         }
+        recordSession(dur)
         upload(u, seconds: dur)
     }
 
+    private func beginUpload(_ name: String) -> Bool {
+        uploadLock.lock(); defer { uploadLock.unlock() }
+        if uploading.contains(name) { return false }
+        uploading.insert(name)
+        return true
+    }
+
+    private func endUpload(_ name: String) {
+        uploadLock.lock(); uploading.remove(name); uploadLock.unlock()
+    }
+
     private func upload(_ u: URL, seconds: Double) {
-        guard let data = try? Data(contentsOf: u) else { return }
-        let sess = session
         let name = u.lastPathComponent
-        guard let sealed = Crypto.sealClip(data, name: name) else { return }
+        guard beginUpload(name) else { return }
+        guard let data = try? Data(contentsOf: u), MediaValidation.isWAV(data) else {
+            try? FileManager.default.removeItem(at: u)
+            HealthMon.fail(.clipCapture, "Invalid clip discarded")
+            endUpload(name)
+            return
+        }
+        let sess = session
+        guard let sealed = Crypto.sealClip(data, name: name) else {
+            stash(u)
+            HealthMon.fail(.clipCapture, "Clip encryption failed - queued")
+            endUpload(name)
+            return
+        }
         var c = URLComponents()
         c.scheme = "http"; c.host = Config.host
         c.port = Config.relayPort; c.path = "/upload"
@@ -279,6 +335,7 @@ final class Clips {
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         URLSession.shared.uploadTask(with: r, from: sealed) { _, resp, err in
+            defer { self.endUpload(name) }
             guard err == nil, (resp as? HTTPURLResponse)?.statusCode == 200 else {
                 self.stash(u)
                 HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload rejected - queued")
@@ -286,8 +343,6 @@ final class Clips {
             }
             try? FileManager.default.removeItem(at: u)
             HealthMon.ok(.clipCapture)
-            self.sessionClips += 1
-            self.sessionSeconds += seconds
             Outbox.shared.send(["type": "alert", "title": "Clip saved",
                                 "reason": String(format: "%.0fs", seconds),
                                 "feature": "clipCapture", "session": sess,
@@ -463,18 +518,22 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     private func handleBuffer(_ buf: AVAudioPCMBuffer) {
+        let mode = MicGate.shared.mode
         let vadOn = Settings.shared.isOn(.voiceActivity)
                  || Settings.shared.isOn(.clipCapture)
-                 || MicGate.shared.mode == .voiceTrigger
-        let live = MicGate.shared.listening && Settings.shared.isOn(.liveStream)
+                 || mode == .voiceTrigger
+        let streamOn = Settings.shared.isOn(.liveStream) && Settings.shared.isOn(.mic)
+        let manual = MicGate.shared.listening || MicGate.shared.callHold
+        let streamAll = streamOn && (manual || mode == .always || (mode == .burst && MicGate.shared.burstActive))
+        let streamSpeech = streamOn && mode == .voiceTrigger
         if MicGate.shared.callHold {
-            if live { Relay.shared.sendPCM(buf) }
+            if streamOn { Relay.shared.sendPCM(buf) }
             Clips.shared.feed(buf, speech: true)
             return
         }
 
         guard vadOn else {
-            if live { Relay.shared.sendPCM(buf) }
+            if streamAll { Relay.shared.sendPCM(buf) }
             Clips.shared.feed(buf, speech: true)
             return
         }
@@ -495,18 +554,18 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 speechStarted = now
                 if Settings.shared.vadAlert { vadEvent("start", 0) }
             }
-            if live { Relay.shared.sendPCM(buf) }
+            if streamAll || streamSpeech { Relay.shared.sendPCM(buf) }
             Clips.shared.feed(buf, speech: true)
         } else if let until = speechUntil, now < until {
-            if live { Relay.shared.sendPCM(buf) }
+            if streamAll || streamSpeech { Relay.shared.sendPCM(buf) }
             Clips.shared.feed(buf, speech: true)
         } else if let started = speechStarted {
             vadEvent("end", now.timeIntervalSince(started))
             speechStarted = nil; speechUntil = nil
-            if live { Relay.shared.sendPCM(buf) }
+            if streamAll || streamSpeech { Relay.shared.sendPCM(buf) }
             Clips.shared.feed(buf, speech: false)
         } else {
-            if live { Relay.shared.sendPCM(buf) }
+            if streamAll { Relay.shared.sendPCM(buf) }
             Clips.shared.feed(buf, speech: false)
         }
     }

@@ -39,11 +39,12 @@ class MainActivity : Activity() {
     @JavascriptInterface fun openTermux() {
         try { startActivity(packageManager.getLaunchIntentForPackage("com.termux")) } catch (e: Exception) {}
     }
-    @JavascriptInterface fun save(name: String, text: String) { write(name, text.toByteArray(Charsets.UTF_8), "application/json") }
-    @JavascriptInterface fun saveB64(name: String, b64: String) { write(name, Base64.decode(b64, Base64.DEFAULT), "image/jpeg") }
-    @JavascriptInterface fun saveClip(name: String, b64: String) {
-      val safe = name.substringAfterLast('/').substringAfterLast('\\').ifEmpty { "clip.wav" }
-      write(safe, Base64.decode(b64, Base64.DEFAULT), "audio/wav", "clips")
+    @JavascriptInterface fun save(name: String, text: String): Boolean =
+      try { write(name, text.toByteArray(Charsets.UTF_8), "application/json", "exports") != null } catch (e: Exception) { false }
+    @JavascriptInterface fun saveB64(name: String, b64: String): Boolean = writeB64(name, b64, "image/jpeg", "pics")
+    @JavascriptInterface fun saveClip(name: String, b64: String): Boolean {
+      val safe = SavePolicy.safeName(name, "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
+      return writeB64(safe, b64, "audio/wav", "clips")
     }
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
@@ -89,6 +90,9 @@ class MainActivity : Activity() {
   }
 
   private fun write(name: String, bytes: ByteArray, mime: String, sub: String = "pics"): Uri? = Saver.save(this, name, bytes, mime, sub)
+
+  private fun writeB64(name: String, b64: String, mime: String, sub: String): Boolean =
+    try { write(name, Base64.decode(b64, Base64.DEFAULT), mime, sub) != null } catch (e: Exception) { false }
 
   private fun writeOld(name: String, bytes: ByteArray, mime: String): Uri? {
     try {
@@ -201,8 +205,12 @@ class MainActivity : Activity() {
     try {
       val o = JSONObject(s)
       when (o.optString("__native")) {
-        "save" -> write(o.getString("name"), o.getString("text").toByteArray(Charsets.UTF_8), "application/json")
-        "saveB64" -> write(o.getString("name"), Base64.decode(o.getString("b64"), Base64.DEFAULT), "image/jpeg")
+        "save" -> write(o.getString("name"), o.getString("text").toByteArray(Charsets.UTF_8), "application/json", "exports")
+        "saveB64" -> writeB64(o.getString("name"), o.getString("b64"), "image/jpeg", "pics")
+        "saveClip" -> {
+          val safe = SavePolicy.safeName(o.getString("name"), "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
+          writeB64(safe, o.getString("b64"), "audio/wav", "clips")
+        }
         "notify" -> post(o.optString("title"), o.optString("body"))
         "update" -> Updater.check(this, true)
         else -> RelayService.instance?.send(s)

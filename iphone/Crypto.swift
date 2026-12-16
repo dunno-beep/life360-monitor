@@ -14,6 +14,22 @@ enum Crypto {
                                       info: Data("l360.v2".utf8), outputByteCount: 32)
     }
 
+    static func ensureTokenState() {
+        lock.lock(); defer { lock.unlock() }
+        let d = UserDefaults(suiteName: Config.appGroup)
+        let digest = SHA256.hash(data: Data(Config.token.utf8))
+        let tag = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+        if let old = d?.string(forKey: "toktag"), old != tag {
+            d?.removeObject(forKey: "ctr")
+            for i in 0...3 { d?.removeObject(forKey: "rctr.\(i)") }
+            if let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                try? FileManager.default.removeItem(at: docs.appendingPathComponent("outbox.jsonl"))
+            }
+            last.removeAll()
+        }
+        d?.set(tag, forKey: "toktag")
+    }
+
     static func seal(_ s: String, dir: UInt8 = 0) -> String? {
         lock.lock(); defer { lock.unlock() }
         let floor = UInt64((UserDefaults(suiteName: Config.appGroup)?.double(forKey: "ctr") ?? 0))

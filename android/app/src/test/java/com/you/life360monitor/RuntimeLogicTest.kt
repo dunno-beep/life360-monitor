@@ -1,0 +1,171 @@
+package com.you.life360monitor
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.util.Base64
+
+class RuntimeLogicTest {
+    private class MemKV : RelayKV {
+        val map = HashMap<String, String>()
+        override fun getString(key: String): String? = map[key]
+        override fun putStringNow(key: String, value: String) { map[key] = value }
+    }
+
+    private fun tempDir(): File = Files.createTempDirectory("l360-test").toFile()
+
+    private fun wav(data: ByteArray = ByteArray(640) { (it % 31).toByte() }): ByteArray {
+        val head = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + data.size)
+            .put("WAVE".toByteArray()).put("fmt ".toByteArray()).putInt(16)
+            .putShort(1.toShort()).putShort(1.toShort()).putInt(16000).putInt(32000).putShort(2.toShort()).putShort(16)
+            .put("data".toByteArray()).putInt(data.size).array()
+        return head + data
+    }
+
+    private fun headerOnlyWav(claimed: Int): ByteArray {
+        val head = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + claimed)
+            .put("WAVE".toByteArray()).put("fmt ".toByteArray()).putInt(16)
+            .putShort(1.toShort()).putShort(1.toShort()).putInt(16000).putInt(32000).putShort(2.toShort()).putShort(16)
+            .put("data".toByteArray()).putInt(claimed).array()
+        return head
+    }
+
+    private fun jpeg(): ByteArray = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 0xFF.toByte(), 0xD9.toByte())
+
+    @Test fun savePolicyRoutesExportsPicturesAndWav() {
+        assertEquals("exports", SavePolicy.folderFor("application/json", "pics"))
+        assertEquals("exports", SavePolicy.folderFor("application/json"))
+        assertEquals("exports", SavePolicy.folderFor("text/plain", "clips"))
+        assertEquals("pics", SavePolicy.folderFor("image/jpeg", "exports"))
+        assertEquals("clips", SavePolicy.folderFor("audio/wav", "pics"))
+        assertEquals("clips", SavePolicy.folderFor("audio/wav"))
+        assertEquals("exports", SavePolicy.folderFor("application/octet-stream", "exports"))
+        assertEquals("notes.txt", SavePolicy.safeName("../a/notes.txt", "fallback"))
+    }
+
+    @Test fun writeFilePersistsBytesAndPropagatesFailures() {
+        val root = tempDir()
+        val bytes = "{\"hello\":true}".toByteArray()
+        val f = SavePolicy.writeFile(root, "exports", "../exports/data.json", bytes)
+        assertTrue(f.isFile)
+        assertEquals("data.json", f.name)
+        assertArrayEquals(bytes, f.readBytes())
+        assertEquals("exports", f.parentFile?.name)
+        assertEquals(root.canonicalFile, f.parentFile?.parentFile?.canonicalFile)
+        assertEquals("fallback.bin", SavePolicy.safeName("..", "fallback.bin"))
+
+        val blocked = File(root, "blocked")
+        blocked.writeText("not a directory")
+        var failed = false
+        try { SavePolicy.writeFile(blocked, "pics", "x.jpg", jpeg()) }
+        catch (e: IOException) { failed = true }
+        assertTrue(failed)
+    }
+
+    @Test fun validatesWavAndJpegFixtures() {
+        val goodWav = wav()
+        assertTrue(goodWav.size > 44)
+        assertTrue(SavePolicy.isWav(goodWav))
+        assertFalse(SavePolicy.isWav(ByteArray(0)))
+        assertFalse(SavePolicy.isWav(headerOnlyWav(0)))
+        assertFalse(SavePolicy.isWav(headerOnlyWav(640)))
+        assertFalse(SavePolicy.isWav(goodWav.copyOf(goodWav.size - 100)))
+        assertTrue(SavePolicy.isJpeg(jpeg()))
+        assertFalse(SavePolicy.isJpeg(ByteArray(0)))
+        assertFalse(SavePolicy.isJpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())))
+        assertFalse(SavePolicy.isJpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 4)))
+    }
+
+    @Test fun clipCatalogReconstructsDeduplicatesAndRejectsInvalidFiles() {
+        val dir = tempDir()
+        val kv = MemKV()
+        val a = File(dir, "a.wav").apply { writeBytes(wav()); setLastModified(100_000L) }
+        val b = File(dir, "b.wav").apply { writeBytes(wav()); setLastModified(200_000L) }
+        val c = File(dir, "c.wav").apply { writeBytes(wav()); setLastModified(400_000L) }
+        File(dir, "bad.wav").writeBytes(headerOnlyWav(640))
+        val stored = JSONArray()
+            .put(JSONObject().put("type", "clip").put("name", "a.wav").put("at", 100_000L))
+            .put(JSONObject().put("type", "clip").put("name", "a.wav").put("at", 999_999L))
+            .put(JSONObject().put("type", "clip").put("name", "missing.wav").put("at", 500_000L))
+            .put(JSONObject().put("type", "clip").put("name", "b.wav").put("at", 300_000L))
+        kv.putStringNow("clips", stored.toString())
+        val cat = ClipCatalog(dir, kv)
+        cat.restore()
+        assertEquals(listOf("c.wav", "b.wav", "a.wav"), cat.clips.map { it.optString("name") })
+        cat.save()
+        val again = ClipCatalog(dir, kv)
+        again.restore()
+        assertEquals(listOf("c.wav", "b.wav", "a.wav"), again.clips.map { it.optString("name") })
+        assertNotNull(a); assertNotNull(b); assertNotNull(c)
+        assertTrue(again.upsert(JSONObject().put("name", "new.wav").put("at", 800_000L)))
+        assertFalse(again.upsert(JSONObject().put("name", "../escape.wav")))
+        assertEquals("new.wav", again.clips.first().optString("name"))
+    }
+
+    @Test fun seenStorePersistsDuplicatesAcrossRestart() {
+        val kv = MemKV()
+        val s = SeenIdStore(kv, limit = 3)
+        assertTrue(s.firstSeen("a"))
+        assertFalse(s.firstSeen("a"))
+        assertTrue(s.firstSeen("b"))
+        assertTrue(s.firstSeen("c"))
+        assertTrue(s.firstSeen("d"))
+        s.save()
+        val restored = SeenIdStore(kv, limit = 3)
+        restored.restore()
+        assertEquals(listOf("b", "c", "d"), restored.ids.toList())
+        assertFalse(restored.firstSeen("c"))
+        assertFalse(restored.firstSeen("d"))
+        assertTrue(restored.firstSeen("a"))
+        restored.save()
+        val again = SeenIdStore(kv, limit = 3)
+        again.restore()
+        assertEquals(listOf("c", "d", "a"), again.ids.toList())
+    }
+
+    @Test fun metaStoreRestoresPhotoKeysHistoryAlertsAndHealth() {
+        val kv = MemKV()
+        val jpegB64 = Base64.getEncoder().encodeToString(jpeg())
+        val m = RelayMetaStore(kv)
+        m.photo = jpegB64
+        m.gps = JSONObject().put("type", "gps").put("lat", 12.5).put("lng", -7.25)
+        m.keys.addLast("new-key"); m.keys.addLast("old-key")
+        m.hist.addLast(JSONObject().put("type", "loc").put("t", 1000).put("lat", 1.0))
+        m.alerts.addFirst(JSONObject().put("type", "alert").put("title", "Camera"))
+        m.health.put("camera", "")
+        m.save()
+        val r = RelayMetaStore(kv)
+        r.restore()
+        assertEquals(jpegB64, r.photo)
+        assertEquals(12.5, r.gps!!.optDouble("lat"), 0.0001)
+        assertEquals(listOf("new-key", "old-key"), r.keys.toList())
+        assertEquals(1, r.hist.size)
+        assertEquals(1000, r.hist.first().optInt("t"))
+        assertEquals("Camera", r.alerts.first().optString("title"))
+        assertEquals("", r.health.optString("camera"))
+    }
+
+    @Test fun retryPolicyBacksOffAndCaps() {
+        val p = RetryPolicy(5_000L, 60_000L)
+        assertEquals(5_000L, p.delayMs(0))
+        assertEquals(10_000L, p.delayMs(1))
+        assertEquals(20_000L, p.delayMs(2))
+        assertEquals(40_000L, p.delayMs(3))
+        assertEquals(60_000L, p.delayMs(4))
+        assertEquals(60_000L, p.delayMs(99))
+        assertEquals(5_000L, p.delayMs(-3))
+    }
+}

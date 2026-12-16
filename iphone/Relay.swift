@@ -47,7 +47,7 @@ final class Relay {
         }
         switch m["cmd"] as? String {
         case "snap":       MonitorEngine.shared.snap()
-        case "listen":     MicGate.shared.listen(seconds: m["seconds"] as? Double)
+        case "listen":     MicGate.shared.listen(seconds: (m["seconds"] as? NSNumber)?.doubleValue ?? (m["seconds"] as? Double))
         case "stopListen": MicGate.shared.stopListening()
         case "micOn":      Settings.shared.set(.mic, true, remote: true); MicGate.shared.apply()
         case "micOff":     Settings.shared.set(.mic, false, remote: true); MicGate.shared.apply()
@@ -66,7 +66,14 @@ final class Relay {
             if let u = URL(string: UIApplication.openSettingsURLString) {
                 DispatchQueue.main.async { UIApplication.shared.open(u) }
             }
-        case "state": Relay.shared.sendJSON(["type": "settings", "values": Settings.shared.snapshot as [String: Any]], log: false)
+        case "state":
+            Relay.shared.sendJSON(["type": "settings", "values": Settings.shared.snapshot as [String: Any],
+                                   "micMode": MicGate.shared.mode.rawValue,
+                                   "keywords": Settings.shared.keywords,
+                                   "geofences": Settings.shared.geofences,
+                                   "clipRetentionDays": Settings.shared.clipRetentionDays,
+                                   "clipMaxSeconds": Settings.shared.clipMaxSeconds,
+                                   "clipMinSeconds": Settings.shared.clipMinSeconds], log: false)
         default: break
         }
         if m["type"] as? String == "settings" { Settings.shared.applyRemote(m) }
@@ -78,6 +85,11 @@ final class Relay {
     }
 
     func sendJSON(_ o: [String: Any], log: Bool = true) {
+        if Settings.shared.isOn(.storeAndForward) { Outbox.shared.send(o, log: log); return }
+        sendDirect(o, log: log)
+    }
+
+    func sendDirect(_ o: [String: Any], log: Bool = true) {
         var body = o
         body["proto"] = proto
         if body["dev"] == nil { body["dev"] = Dev.id }
@@ -143,14 +155,15 @@ final class Downsampler {
     private var conv: AVAudioConverter?
     func prepare(_ src: AVAudioFormat) { conv = AVAudioConverter(from: src, to: target) }
     func process(_ buf: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        guard let c = conv else { return nil }
+        guard let c = conv, buf.frameLength > 0, buf.format.sampleRate > 0 else { return nil }
         let cap = AVAudioFrameCount(Double(buf.frameLength) * target.sampleRate / buf.format.sampleRate) + 64
-        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return nil }
+        guard cap > 0, let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return nil }
         var used = false, err: NSError?
-        c.convert(to: out, error: &err) { _, s in
-            if used { s.pointee = .noDataNow; return nil }
-            used = true; return buf
+        let status = c.convert(to: out, error: &err) { _, s in
+            if used { s.pointee = .endOfStream; return nil }
+            used = true; s.pointee = .haveData; return buf
         }
-        return err == nil ? out : nil
+        guard err == nil, status != .error, out.frameLength > 0 else { return nil }
+        return out
     }
 }

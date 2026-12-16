@@ -1,6 +1,6 @@
 import Foundation
 
-final class Mqtt {
+final class Mqtt: NSObject, URLSessionWebSocketDelegate {
     static let shared = Mqtt()
 
     var onPayload: ((String) -> Void)?
@@ -15,36 +15,73 @@ final class Mqtt {
         set { rlock.lock(); _ready = newValue; rlock.unlock() }
     }
     var isReady: Bool { ready }
+    private let state = MqttCore()
+    private var epoch = 0
     private var connecting = false
+    private var sentConnect = false
     private var backoff: TimeInterval = 3
-    private var nextId: UInt16 = 1
-    private var pendingPub: [UInt16: (Bool) -> Void] = [:]
+    private var rx = Data()
     private let q = DispatchQueue(label: "mqtt")
     private let cid = "l360ios" + String(UUID().uuidString.prefix(8))
+    private lazy var session: URLSession = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?) {
+        q.async {
+            guard self.task === webSocketTask else { return }
+            self.sendConnect(webSocketTask)
+        }
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        q.async {
+            guard self.task === webSocketTask else { return }
+            self.teardown(reconnect: true)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let ws = task as? URLSessionWebSocketTask else { return }
+        q.async {
+            guard self.task === ws else { return }
+            self.teardown(reconnect: true)
+        }
+    }
 
     func start() { q.async { if self.task == nil { self.connect() } } }
+
+    func restart() { q.async { self.teardown(reconnect: true) } }
 
     private func connect() {
         guard !connecting else { return }
         connecting = true
         ready = false
+        rx.removeAll(keepingCapacity: true)
+        epoch = state.beginConnect()
+        sentConnect = false
         var c = URLComponents()
         c.scheme = "wss"
         c.host = Config.brokerHost
         c.port = Config.brokerPort
         c.path = Config.brokerPath
         guard let u = c.url else { connecting = false; return }
-        var r = URLRequest(url: u)
-        r.setValue("mqtt", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-        let t = URLSession.shared.webSocketTask(with: r)
+        let t = session.webSocketTask(with: u, protocols: ["mqtt"])
         task = t
         t.resume()
-        t.send(.data(connectPacket())) { [weak self] err in
-            guard let self, err != nil else { return }
-            self.q.async { guard self.task === t else { return }; self.teardown(reconnect: true) }
-        }
         listen(t)
         arm()
+    }
+
+    private func sendConnect(_ t: URLSessionWebSocketTask) {
+        guard task === t, !sentConnect else { return }
+        sentConnect = true
+        let e = epoch
+        t.send(.data(connectPacket())) { [weak self] err in
+            guard let self, err != nil else { return }
+            self.q.async {
+                guard self.task === t, self.epoch == e else { return }
+                self.teardown(reconnect: true)
+            }
+        }
     }
 
     private func arm() {
@@ -54,7 +91,14 @@ final class Mqtt {
         d.setEventHandler { [weak self] in
             guard let self else { return }
             if self.ready, let t = self.task {
-                t.send(.data(Data([0xC0, 0x00]))) { _ in }
+                let e = self.epoch
+                t.send(.data(Data([0xC0, 0x00]))) { [weak self] err in
+                    guard let self, err != nil else { return }
+                    self.q.async {
+                        guard self.task === t, self.epoch == e else { return }
+                        self.teardown(reconnect: true)
+                    }
+                }
             } else {
                 self.teardown(reconnect: true)
             }
@@ -64,14 +108,15 @@ final class Mqtt {
     }
 
     private func teardown(reconnect: Bool) {
+        _ = state.disconnect(epoch: epoch)
         ready = false
         timer?.cancel(); timer = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         connecting = false
-        let pending = pendingPub
-        pendingPub.removeAll()
-        for (_, cb) in pending { cb(false) }
+        sentConnect = false
+        rx.removeAll(keepingCapacity: true)
+        Outbox.shared.transportDead("mqtt")
         guard reconnect else { return }
         let wait = backoff
         backoff = min(max(backoff * 2, 3), 60)
@@ -87,8 +132,8 @@ final class Mqtt {
                 case .failure:
                     self.teardown(reconnect: true)
                 case .success(let msg):
-                    if case .data(let d) = msg { self.parse(d) }
-                    else if case .string(let s) = msg, let d = s.data(using: .isoLatin1) { self.parse(d) }
+                    if case .data(let d) = msg { self.ingest(d) }
+                    else if case .string(let s) = msg, let d = s.data(using: .isoLatin1) { self.ingest(d) }
                     guard self.task === t else { return }
                     self.listen(t)
                 }
@@ -96,7 +141,31 @@ final class Mqtt {
         }
     }
 
-    private func parse(_ d: Data) {
+    private func ingest(_ d: Data) {
+        rx.append(d)
+        while true {
+            guard rx.count >= 2 else { return }
+            var mult = 1, len = 0, idx = 1, used = 0, done = false
+            while idx < rx.count && used < 4 {
+                let b = Int(rx[idx]); idx += 1; used += 1
+                len += (b & 127) * mult
+                if (b & 128) == 0 { done = true; break }
+                mult *= 128
+            }
+            if !done {
+                if used >= 4 { rx.removeAll(keepingCapacity: true) }
+                return
+            }
+            let total = idx + len
+            if total > 1_048_576 { rx.removeAll(keepingCapacity: true); return }
+            guard rx.count >= total else { return }
+            let packet = rx.subdata(in: 0..<total)
+            rx.removeFirst(total)
+            parsePacket(packet)
+        }
+    }
+
+    private func parsePacket(_ d: Data) {
         guard d.count >= 2 else { return }
         let type = d[0] >> 4
         let qos = (d[0] >> 1) & 0x03
@@ -111,12 +180,22 @@ final class Mqtt {
         guard i <= end else { return }
         let body = d.subdata(in: i..<end)
         if type == 2 {
-            guard body.count >= 2, body[1] == 0 else { teardown(reconnect: true); return }
-            if !ready {
-                ready = true
-                connecting = false
+            guard body.count >= 2 else { teardown(reconnect: true); return }
+            if body[1] != 0 { teardown(reconnect: true); return }
+            let first = state.connectionAccepted(epoch: epoch, returnCode: body[1])
+            ready = state.isReady
+            if first {
                 backoff = 3
-                task?.send(.data(subPacket(Config.downTopic))) { _ in }
+                if let t = task {
+                    let e = epoch
+                    t.send(.data(subPacket(Config.downTopic))) { [weak self] err in
+                        guard let self, err != nil else { return }
+                        self.q.async {
+                            guard self.task === t, self.epoch == e else { return }
+                            self.teardown(reconnect: true)
+                        }
+                    }
+                }
                 onUp?()
             }
             return
@@ -124,7 +203,7 @@ final class Mqtt {
         if type == 4 {
             guard body.count >= 2 else { return }
             let id = UInt16(body[0]) << 8 | UInt16(body[1])
-            if let cb = pendingPub.removeValue(forKey: id) { cb(true) }
+            _ = state.completePublish(id: id, ok: true)
             return
         }
         if type == 3 {
@@ -143,46 +222,41 @@ final class Mqtt {
 
     func publish(_ text: String) {
         q.async {
-            guard self.ready, let t = self.task else { return }
+            guard self.state.isReady, let t = self.task else { return }
             t.send(.data(self.pubPacket(topic: Config.upTopic, payload: Data(text.utf8), id: nil))) { _ in }
         }
     }
 
     func publishData(_ d: Data) {
         q.async {
-            guard self.ready, let t = self.task else { return }
+            guard self.state.isReady, let t = self.task else { return }
             t.send(.data(self.pubPacket(topic: Config.binTopic, payload: d, id: nil))) { _ in }
         }
     }
 
     func publishTracked(_ text: String, completion: @escaping (Bool) -> Void) {
         q.async {
-            guard self.ready, let t = self.task else { completion(false); return }
-            let id = self.allocId()
-            self.pendingPub[id] = completion
+            guard self.state.isReady, let t = self.task else { completion(false); return }
+            let e = self.epoch
+            guard let id = self.state.trackPublish(epoch: e, completion: completion) else {
+                completion(false); return
+            }
             let pkt = self.pubPacket(topic: Config.upTopic, payload: Data(text.utf8), id: id)
             t.send(.data(pkt)) { [weak self] err in
                 guard let self, err != nil else { return }
                 self.q.async {
-                    if let cb = self.pendingPub.removeValue(forKey: id) { cb(false) }
-                    guard self.task === t else { return }
+                    guard self.task === t, self.epoch == e else { return }
+                    _ = self.state.completePublish(id: id, ok: false)
                     self.teardown(reconnect: true)
                 }
             }
             self.q.asyncAfter(deadline: .now() + 30) { [weak self] in
-                guard let self, let cb = self.pendingPub.removeValue(forKey: id) else { return }
-                cb(false)
+                guard let self else { return }
+                guard self.epoch == e, self.task === t, self.state.hasPending(id) else { return }
+                _ = self.state.completePublish(id: id, ok: false)
                 self.teardown(reconnect: true)
             }
         }
-    }
-
-    private func allocId() -> UInt16 {
-        for _ in 0..<65534 {
-            nextId = nextId == 65535 ? 2 : nextId + 1
-            if pendingPub[nextId] == nil { return nextId }
-        }
-        return 2
     }
 
     private func str(_ s: String) -> Data {

@@ -17,6 +17,8 @@ import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions
 import org.eclipse.paho.client.mqttv3.MqttMessage
 import org.eclipse.paho.client.mqttv3.IMqttDeliveryToken
+import org.eclipse.paho.client.mqttv3.IMqttActionListener
+import org.eclipse.paho.client.mqttv3.IMqttToken
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
 import java.util.UUID
@@ -24,9 +26,10 @@ import java.util.UUID
 class RelayService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
-    private var client: MqttAsyncClient? = null
-    private var srv: RelayServer? = null
+    @Volatile private var client: MqttAsyncClient? = null
+    @Volatile private var srv: RelayServer? = null
     private var portTries = 0
+    @Volatile private var mqttTries = 0
     private val h = android.os.Handler(android.os.Looper.getMainLooper())
     private val sweeper = object : Runnable {
         override fun run() {
@@ -43,7 +46,7 @@ class RelayService : Service() {
         val prefs = getSharedPreferences("l360relay", 0)
         val tag = java.security.MessageDigest.getInstance("SHA-256")
             .digest(BuildConfig.TOKEN.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
-        if (prefs.getString("toktag", "") != tag) prefs.edit().clear().putString("toktag", tag).apply()
+        if (prefs.getString("toktag", "") != tag) prefs.edit().clear().putString("toktag", tag).commit()
         RelayCrypto.loadSeen(prefs)
         Crypto.loadSeen(prefs)
 
@@ -77,13 +80,26 @@ class RelayService : Service() {
     }
 
     private fun connect() {
+        if (instance !== this) return
+        val old = client
+        client = null
+        try { old?.close() } catch (e: Exception) { }
         try {
             val cid = "l360and" + UUID.randomUUID().toString().take(8)
             val c = MqttAsyncClient("ssl://broker.emqx.io:8883", cid, MemoryPersistence())
             c.setCallback(object : MqttCallbackExtended {
                 override fun connectComplete(reconnect: Boolean, serverURI: String?) {
-                    val base = Crypto.topic()
-                    c.subscribe(arrayOf("$base/up", "$base/bin"), intArrayOf(0, 0))
+                    if (client !== c || instance !== this@RelayService) return
+                    mqttTries = 0
+                    try {
+                        val base = Crypto.topic()
+                        c.subscribe(arrayOf("$base/up", "$base/bin"), intArrayOf(1, 0))
+                    } catch (e: Exception) {
+                        if (client === c && instance === this@RelayService) {
+                            try { c.close() } catch (x: Exception) { }
+                            scheduleReconnect()
+                        }
+                    }
                 }
                 override fun connectionLost(cause: Throwable?) {}
                 override fun deliveryComplete(token: IMqttDeliveryToken?) {}
@@ -97,22 +113,27 @@ class RelayService : Service() {
                     val plain = Crypto.open(String(p)) ?: return
                     val o = try { JSONObject(plain) } catch (e: Exception) { null }
                     val id = o?.optString("id") ?: ""
-                    if (id.isNotEmpty() && srv?.firstSeen(id) == false) {
-                        send(JSONObject().put("type", "ack").put("id", id).toString())
-                        return
-                    }
-                    if (handleNative(plain)) {
-                        if (id.isNotEmpty()) {
-                            srv?.saveSeenIds()
-                            send(JSONObject().put("type", "ack").put("id", id).toString())
+                    val nativeCmd = o?.optString("type") == "cmd" &&
+                        (o.optString("cmd") == "relayUp" || o.optString("cmd") == "relayDown")
+                    if (nativeCmd) {
+                        val s = srv
+                        if (id.isNotEmpty() && s != null) {
+                            if (!s.firstSeen(id)) {
+                                send(JSONObject().put("type", "ack").put("id", id).toString())
+                                return
+                            }
+                            s.saveSeenIds()
                         }
-                        return
+                        if (handleNative(plain)) {
+                            if (id.isNotEmpty()) {
+                                send(JSONObject().put("type", "ack").put("id", id).toString())
+                            }
+                            return
+                        }
                     }
-                    pushText(plain)
-                    srv?.broadcast(plain)
-                    if (id.isNotEmpty()) {
-                        srv?.saveSeenIds()
-                        send(JSONObject().put("type", "ack").put("id", id).toString())
+                    val server = srv
+                    if (server != null) {
+                        server.ingestDevice(plain)
                     }
                 }
             })
@@ -122,19 +143,40 @@ class RelayService : Service() {
             o.isCleanSession = true
             o.keepAliveInterval = 30
             o.connectionTimeout = 15
-            c.connect(o)
-        } catch (e: Exception) { }
+            c.connect(o, null, object : IMqttActionListener {
+                override fun onSuccess(asyncActionToken: IMqttToken?) {
+                    if (client === c && instance === this@RelayService) mqttTries = 0
+                }
+                override fun onFailure(asyncActionToken: IMqttToken?, exception: Throwable?) {
+                    if (client === c && instance === this@RelayService) scheduleReconnect()
+                }
+            })
+        } catch (e: Exception) {
+            if (instance === this) scheduleReconnect()
+        }
+    }
+
+    private fun scheduleReconnect() {
+        if (instance !== this) return
+        val attempt = mqttTries++
+        val delay = RetryPolicy().delayMs(attempt)
+        h.postDelayed({ if (instance === this) connect() }, delay)
+    }
+
+    private fun publishDown(plain: String): Boolean {
+        val sealed = Crypto.seal(plain, 3) ?: return false
+        return try {
+            client?.publish(
+                Crypto.topic() + "/down",
+                MqttMessage(sealed.toByteArray()).apply { qos = 1 }
+            )
+            true
+        } catch (e: Exception) { false }
     }
 
     fun send(plain: String) {
         if (srv?.sendToDevice(plain) == true) return
-        val sealed = Crypto.seal(plain, 3) ?: return
-        try {
-            client?.publish(
-                Crypto.topic() + "/down",
-                MqttMessage(sealed.toByteArray()).apply { qos = 0 }
-            )
-        } catch (e: Exception) { }
+        publishDown(plain)
     }
 
     private fun handleNative(json: String): Boolean = try {
@@ -174,25 +216,30 @@ class RelayService : Service() {
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         try {
-            srv = RelayServer(this).also { it.start(30000, false) }
+            srv = RelayServer(this).also {
+                it.downFallback = { p -> publishDown(p) }
+                it.start(30000, false)
+            }
             if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }
         } catch (e: Exception) {
             srv = null
             portTries++
             pushRelay("DOWN|bind failed $portTries: " + e.message)
-            if (portTries <= 12) h.postDelayed({ startServer() }, minOf(5_000L * portTries, 60_000L))
+            if (portTries <= 12) h.postDelayed({ startServer() }, RetryPolicy().delayMs(portTries - 1))
             else pushRelay("FATAL|port 8080 unavailable")
         }
     }
 
     override fun onDestroy() {
         instance = null
-        h.removeCallbacks(sweeper)
+        h.removeCallbacksAndMessages(null)
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         RelaySupervisor.stop()
-        try { client?.disconnect() } catch (e: Exception) { }
-        try { client?.close() } catch (e: Exception) { }
+        val c = client
+        client = null
+        try { c?.disconnect() } catch (e: Exception) { }
+        try { c?.close() } catch (e: Exception) { }
         try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { }
         super.onDestroy()
     }

@@ -1,0 +1,174 @@
+package com.you.life360monitor
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+interface RelayKV {
+    fun getString(key: String): String?
+    fun putStringNow(key: String, value: String)
+}
+
+class AndroidRelayKV(private val prefs: android.content.SharedPreferences) : RelayKV {
+    override fun getString(key: String): String? = prefs.getString(key, null)
+    override fun putStringNow(key: String, value: String) {
+        prefs.edit().putString(key, value).commit()
+    }
+}
+
+class SeenIdStore(
+    private val kv: RelayKV? = null,
+    private val key: String = "seenIds",
+    private val limit: Int = 2000
+) {
+    val ids = LinkedHashSet<String>()
+
+    @Synchronized
+    fun restore() {
+        ids.clear()
+        val arr = try { JSONArray(kv?.getString(key) ?: "[]") } catch (e: Exception) { JSONArray() }
+        for (i in 0 until arr.length()) {
+            val id = arr.optString(i)
+            if (id.isEmpty()) continue
+            ids.add(id)
+            while (ids.size > limit) {
+                val it = ids.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+        }
+    }
+
+    @Synchronized
+    fun firstSeen(id: String): Boolean {
+        if (id.isEmpty()) return true
+        if (!ids.add(id)) return false
+        while (ids.size > limit) {
+            val it = ids.iterator()
+            if (it.hasNext()) { it.next(); it.remove() }
+        }
+        return true
+    }
+
+    @Synchronized
+    fun toJson(): String {
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    @Synchronized
+    fun save() { kv?.putStringNow(key, toJson()) }
+}
+
+class ClipCatalog(
+    private val dir: File,
+    private val kv: RelayKV? = null,
+    private val key: String = "clips",
+    private val limit: Int = 200
+) {
+    val clips = ArrayDeque<JSONObject>()
+
+    fun restore() {
+        clips.clear()
+        val seen = HashSet<String>()
+        val stored = try { JSONArray(kv?.getString(key) ?: "[]") } catch (e: Exception) { JSONArray() }
+        for (i in 0 until stored.length()) {
+            val o = stored.optJSONObject(i) ?: continue
+            val name = o.optString("name")
+            if (!validName(name) || !seen.add(name)) continue
+            val f = File(dir, name)
+            if (!f.isFile) { seen.remove(name); continue }
+            val bytes = try { f.readBytes() } catch (e: Exception) { null }
+            if (bytes == null || !SavePolicy.isWav(bytes)) { seen.remove(name); continue }
+            if (!o.has("at")) o.put("at", f.lastModified())
+            if (!o.has("bytes")) o.put("bytes", bytes.size)
+            clips.addLast(o)
+        }
+        dir.listFiles()?.sortedBy { it.lastModified() }?.forEach { f ->
+            if (!f.isFile || !f.name.endsWith(".wav") || seen.contains(f.name) || !validName(f.name)) return@forEach
+            val bytes = try { f.readBytes() } catch (e: Exception) { null } ?: return@forEach
+            if (!SavePolicy.isWav(bytes)) return@forEach
+            seen.add(f.name)
+            clips.addLast(JSONObject()
+                .put("type", "clip")
+                .put("name", f.name)
+                .put("seconds", (bytes.size - 44).coerceAtLeast(0) / 32000.0)
+                .put("session", "-")
+                .put("bytes", bytes.size)
+                .put("at", f.lastModified()))
+        }
+        val sorted = clips.sortedByDescending { it.optLong("at") }
+        clips.clear()
+        sorted.take(limit).forEach { clips.addLast(it) }
+    }
+
+    fun upsert(item: JSONObject): Boolean {
+        val name = item.optString("name")
+        if (!validName(name)) return false
+        clips.removeAll { it.optString("name") == name }
+        clips.addFirst(item)
+        while (clips.size > limit) clips.removeLast()
+        return true
+    }
+
+    fun remove(predicate: (JSONObject) -> Boolean) {
+        clips.removeAll(predicate)
+    }
+
+    fun toJson(): String {
+        val arr = JSONArray()
+        clips.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    fun save() { kv?.putStringNow(key, toJson()) }
+
+    private fun validName(name: String): Boolean =
+        name.isNotEmpty() && name == name.substringAfterLast('/') && name == name.substringAfterLast('\\') && name != "." && name != ".."
+}
+
+class RelayMetaStore(private val kv: RelayKV? = null, private val key: String = "meta") {
+    var photo: String? = null
+    var gps: JSONObject? = null
+    val keys = ArrayDeque<String>()
+    val hist = ArrayDeque<JSONObject>()
+    val alerts = ArrayDeque<JSONObject>()
+    val health = JSONObject()
+
+    fun restore() {
+        photo = null; gps = null; keys.clear(); hist.clear(); alerts.clear()
+        val root = try { JSONObject(kv?.getString(key) ?: "{}") } catch (e: Exception) { JSONObject() }
+        val p = root.optString("photo")
+        if (p.isNotEmpty()) {
+            try { if (SavePolicy.isJpeg(java.util.Base64.getDecoder().decode(p))) photo = p } catch (e: Exception) { }
+        }
+        root.optJSONObject("gps")?.let { gps = it }
+        root.optJSONArray("keys")?.let { arr -> for (i in 0 until minOf(arr.length(), 2000)) arr.optString(i).takeIf { it.isNotEmpty() }?.let { keys.addLast(it) } }
+        root.optJSONArray("hist")?.let { arr -> for (i in 0 until minOf(arr.length(), 500)) arr.optJSONObject(i)?.let { hist.addLast(it) } }
+        root.optJSONArray("alerts")?.let { arr -> for (i in 0 until minOf(arr.length(), 200)) arr.optJSONObject(i)?.let { alerts.addLast(it) } }
+        root.optJSONObject("health")?.let { h ->
+            val ks = h.keys()
+            while (ks.hasNext()) { val k = ks.next(); health.put(k, h.get(k)) }
+        }
+    }
+
+    fun save() {
+        val root = JSONObject()
+        photo?.let { root.put("photo", it) }
+        gps?.let { root.put("gps", it) }
+        root.put("keys", JSONArray().also { a -> keys.forEach { a.put(it) } })
+        root.put("hist", JSONArray().also { a -> hist.forEach { a.put(it) } })
+        root.put("alerts", JSONArray().also { a -> alerts.forEach { a.put(it) } })
+        root.put("health", health)
+        kv?.putStringNow(key, root.toString())
+    }
+}
+
+class RetryPolicy(private val baseMs: Long = 5_000L, private val maxMs: Long = 60_000L) {
+    fun delayMs(attempt: Int): Long {
+        val n = attempt.coerceIn(0, 12)
+        var d = baseMs
+        repeat(n) { d = if (d > maxMs / 2) maxMs else d * 2 }
+        return d.coerceAtMost(maxMs)
+    }
+}

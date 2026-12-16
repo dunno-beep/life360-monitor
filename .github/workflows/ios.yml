@@ -20,6 +20,10 @@ jobs:
         run: cd server && npm ci
       - name: behavioral tests
         run: node --test tests/*.test.mjs
+      - name: Swift transport/state tests
+        run: |
+          swiftc iphone/TransportCore.swift tests/swift/main.swift -o /tmp/l360-swift-tests
+          /tmp/l360-swift-tests
       - run: brew install xcodegen
       - name: stamp build number
         run: |

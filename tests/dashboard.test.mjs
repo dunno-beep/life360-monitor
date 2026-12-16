@@ -121,29 +121,39 @@ test('PCM playback uses the 16 kHz capture rate, resumes audio, and reports erro
   s.window.AudioContext = FakeAC;
   s.noteAudio = () => { s.audioSeen = true; };
   s.playPcm(new Int16Array([100, -100, 200]));
+  await new Promise(r => setImmediate(r));
 
   assert.equal(s.ac.buffer.rate, 16000);
   assert.equal(s.ac.buffer.len, 3);
   assert.equal(s.ac.resumeCalls, 1);
   assert.equal(s.audioSeen, true);
   assert.equal(s.ac.sources.length, 1);
+  assert.equal(s.audioBlocked, false);
 
   const statuses = [];
-  s.setStatus = (x) => statuses.push(x);
-  s.ac = null;
-  s.window.AudioContext = class extends FakeAC {
+  s.sandboxStatus = statuses;
+  const s2 = load();
+  s2.window.AudioContext = class extends FakeAC {
     resume() { return Promise.reject(new Error('not allowed')); }
   };
-  s.playPcm(new Int16Array([1, 2]));
+  const st2 = [];
+  s2.setStatus = (x) => st2.push(x);
+  s2.playPcm(new Int16Array([1, 2]));
   await new Promise(r => setImmediate(r));
-  assert.ok(statuses.at(-1).startsWith('Audio blocked - tap Audio ON:'), statuses.at(-1));
+  assert.ok(st2.at(-1).startsWith('Audio blocked - tap Audio ON:'), st2.at(-1));
+  assert.equal(s2.ac.sources.length, 0);
+  assert.equal(s2.audioBlocked, true);
 
-  s.ac = null;
-  s.window.AudioContext = class extends FakeAC {
+  const s3 = load();
+  s3.window.AudioContext = class extends FakeAC {
     createBuffer() { throw new Error('bad rate'); }
   };
-  s.playPcm(new Int16Array([1, 2]));
-  assert.equal(statuses.at(-1), 'Audio playback error: bad rate');
+  const st3 = [];
+  s3.setStatus = (x) => st3.push(x);
+  s3.playPcm(new Int16Array([1, 2]));
+  await new Promise(r => setImmediate(r));
+  assert.equal(st3.at(-1), 'Audio playback error: bad rate');
+  assert.equal(s3.audioBlocked, true);
 });
 
 test('clip sources use WAV data and resolve relay-relative URLs', () => {
@@ -170,4 +180,118 @@ test('binary frames decode tagged PCM, tagged JPEG, and untagged PCM', () => {
   const d3 = s.decodeBinary(raw);
   assert.equal(d3.jpeg, undefined);
   assert.deepEqual(Array.from(d3.pcm), [2, 0, 3, 0]);
+});
+
+
+test('dashboard settings snapshot and toggles stay in sync without pushing stale values', () => {
+  const storage = new Map();
+  const attrs = { checked: false };
+  const inputs = [
+    { dataset: { k: 'mic' }, checked: false },
+    { dataset: { k: 'camera' }, checked: true },
+    { dataset: { k: 'clipCapture' }, checked: false }
+  ];
+  const els = {
+    micMode: { value: 'voiceTrigger' },
+    capMb: { value: '500' },
+    retDays: { value: '7' },
+    relayHost: { value: '' }
+  };
+  const s = load({
+    document: {
+      getElementById(id) { return els[id] || null; },
+      querySelectorAll(sel) { return sel === '#toggles input' ? inputs : []; }
+    },
+    lsGet(k, d) { try { const v = storage.get(k); return v === undefined ? d : JSON.parse(v); } catch { return d; } },
+    lsSet(k, v) { storage.set(k, JSON.stringify(v)); },
+    window: {}
+  });
+  s.window.applyRemoteKeywords = (list) => { s.kwApplied = list; };
+  s.window.applyRemoteFences = (list) => { s.gfApplied = list; };
+  s.applySettings({
+    type: 'settings',
+    values: { mic: true, camera: false },
+    micMode: 'always',
+    keywords: ['secret', 'otp'],
+    geofences: [{ name: 'home', lat: 1, lng: 2, radius: 100 }],
+    clipRetentionDays: 14,
+    clipCapMB: 900,
+    relayHost: '100.64.1.2'
+  });
+  assert.equal(inputs[0].checked, true);
+  assert.equal(inputs[1].checked, false);
+  assert.equal(inputs[2].checked, false);
+  assert.equal(els.micMode.value, 'always');
+  assert.equal(els.retDays.value, 14);
+  assert.equal(els.capMb.value, 900);
+  assert.equal(els.relayHost.value, '100.64.1.2');
+  assert.deepEqual(Array.from(s.kwApplied), ['secret', 'otp']);
+  assert.equal(s.gfApplied.length, 1);
+  assert.deepEqual(JSON.parse(storage.get('l360.toggles')), { mic: true, camera: false });
+});
+
+test('media error helper, session transitions, and WAV/PCM validation', () => {
+  const s = load({
+    document: { getElementById() { return null; } },
+    setTimeout() { return 1; },
+    clearTimeout() {}
+  });
+  const statuses = [];
+  s.setStatus = (x) => statuses.push(x);
+  assert.equal(s.mediaErrorMessage({ reason: 'invalid or empty JPEG' }), 'Media rejected: invalid or empty JPEG');
+  assert.equal(s.mediaErrorMessage({ media: 'photo' }), 'Media rejected: photo');
+  assert.equal(s.mediaErrorMessage({}), 'Media rejected: invalid');
+
+  s.applySession({ on: true, summary: '' });
+  assert.equal(s.listening, true);
+  assert.equal(statuses.at(-1), 'Mic live - Waiting for audio');
+  s.applySession({ on: false, summary: 'permission denied' });
+  assert.equal(s.listening, false);
+  assert.equal(statuses.at(-1), 'Mic stopped - permission denied');
+
+  // Valid nonempty WAV fixture and PCM conversion independently of DOM/Audio.
+  const validWav = new Uint8Array(44 + 64);
+  const dv = new DataView(validWav.buffer);
+  const put = (o, t) => { for (let i = 0; i < t.length; i++) validWav[o + i] = t.charCodeAt(i); };
+  put(0, 'RIFF'); dv.setUint32(4, 36 + 64, true); put(8, 'WAVE');
+  put(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+  dv.setUint32(24, 16000, true); dv.setUint32(28, 32000, true); dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+  put(36, 'data'); dv.setUint32(40, 64, true);
+  assert.equal(s.validateWav(validWav).dataBytes, 64);
+  const headerOnly = validWav.slice(0, 44);
+  assert.equal(s.validateWav(headerOnly), null);
+  assert.equal(s.validateWav(validWav.slice(0, 80)), null);
+  assert.equal(s.validateWav(new Uint8Array(0)), null);
+  const pcm = s.pcmBytes(Uint8Array.from([1, 0, 0xff, 0xff, 7]));
+  assert.equal(pcm.length, 2);
+  assert.equal(pcm[0], 1);
+  assert.equal(pcm[1], -1);
+  assert.equal(s.pcmBytes(Uint8Array.from([1])), null);
+});
+
+test('tagged binary base64 keeps every byte while legacy PCM trims odd bytes', () => {
+  const s = load({ atob: globalThis.atob, btoa: globalThis.btoa });
+  assert.deepEqual(Array.from(new Uint8Array(s.b64('AAEC', false))), [0, 1, 2]);
+  assert.deepEqual(Array.from(new Uint8Array(s.b64('AAEC', true))), [0, 1]);
+});
+
+test('PCM without prior mic message still reports live audio and history merges dedupe', () => {
+  const hi = { textContent: '' };
+  const s = load({
+    document: { getElementById(id) { return id === 'hi' ? hi : null; } },
+    setTimeout() { return 1; },
+    clearTimeout() {}
+  });
+  const statuses = [];
+  s.setStatus = (x) => statuses.push(x);
+  s.noteAudio();
+  assert.equal(s.micOn, true);
+  assert.equal(s.micHeard, true);
+  assert.equal(hi.textContent, 'Mic live');
+  assert.equal(statuses.at(-1), 'Mic live');
+
+  const row = { t: 10, type: 'loc', title: 'fix' };
+  assert.equal(s.mergeHistRows([row, row]).length, 1);
+  assert.equal(s.mergeHistRows([row]).length, 0);
+  assert.equal(s.histRows.length, 1);
 });

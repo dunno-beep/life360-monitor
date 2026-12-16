@@ -14,12 +14,17 @@ enum Hist {
 
     static func append(_ o: [String: Any]) {
         var rec = o
-        if let b64 = rec["b64"] as? String, b64.count > 4096, let d = Data(base64Encoded: b64) {
-            try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
-            let name = "\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
-            try? d.write(to: shots.appendingPathComponent(name))
-            rec.removeValue(forKey: "b64")
-            rec["shot"] = name
+        if let b64 = rec["b64"] as? String, let d = Data(base64Encoded: b64) {
+            if MediaValidation.isJPEG(d) {
+                try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+                let name = "\(Int(Date().timeIntervalSince1970 * 1000)).jpg"
+                try? d.write(to: shots.appendingPathComponent(name))
+                rec.removeValue(forKey: "b64")
+                rec["shot"] = name
+            } else {
+                rec.removeValue(forKey: "b64")
+                rec["media"] = "invalid"
+            }
         }
         q.async {
             guard let d = try? JSONSerialization.data(withJSONObject: rec),

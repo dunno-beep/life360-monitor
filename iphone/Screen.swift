@@ -5,9 +5,14 @@ import UIKit
 import Foundation
 import CryptoKit
 
-final class Screen: RPBroadcastSampleHandler {
+@objc(Screen)
+final class Screen: RPBroadcastSampleHandler, URLSessionWebSocketDelegate {
     private var task: URLSessionWebSocketTask?
     private var ready = false
+    private var running = false
+    private var connecting = false
+    private var sentConnect = false
+    private lazy var session: URLSession = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
     private var last = Date(timeIntervalSince1970: 0)
     private var lastSig = -1
     private var recent: [String] = []
@@ -16,41 +21,83 @@ final class Screen: RPBroadcastSampleHandler {
     private var dev: String { UserDefaults.standard.string(forKey: "l360.devid") ?? "dev" }
 
     override func broadcastStarted(withSetupInfo info: [String: NSObject]?) {
+        running = true
         connect()
     }
 
     override func broadcastFinished() {
+        running = false
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         ready = false
+        connecting = false
+        sentConnect = false
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?) {
+        guard task === webSocketTask else { return }
+        sendConnect(webSocketTask)
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
+        guard task === webSocketTask else { return }
+        dropped()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard let ws = task as? URLSessionWebSocketTask, ws === self.task else { return }
+        dropped()
+    }
+
+    private func dropped() {
+        ready = false
+        connecting = false
+        sentConnect = false
+        task?.cancel(with: .goingAway, reason: nil)
+        task = nil
+        guard running else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self, self.running, self.task == nil else { return }
+            self.connect()
+        }
+    }
+
+    private func sendConnect(_ t: URLSessionWebSocketTask) {
+        guard task === t, !sentConnect else { return }
+        sentConnect = true
+        t.send(.data(connectPacket())) { [weak self] err in
+            guard let self, err != nil else { return }
+            DispatchQueue.main.async { guard self.task === t else { return }; self.dropped() }
+        }
     }
 
     private func connect() {
+        guard running, !connecting, task == nil else { return }
+        connecting = true
+        sentConnect = false
         var c = URLComponents()
         c.scheme = "wss"
         c.host = "broker.emqx.io"
         c.port = 8084
         c.path = "/mqtt"
-        guard let u = c.url else { return }
-        var r = URLRequest(url: u)
-        r.setValue("mqtt", forHTTPHeaderField: "Sec-WebSocket-Protocol")
-        let t = URLSession.shared.webSocketTask(with: r)
+        guard let u = c.url else { connecting = false; return }
+        let t = session.webSocketTask(with: u, protocols: ["mqtt"])
         task = t
         t.resume()
-        t.send(.data(connectPacket())) { _ in }
         listen(t)
     }
 
     private func listen(_ t: URLSessionWebSocketTask) {
         t.receive { [weak self] res in
             guard let self = self else { return }
-            if case .success(let msg) = res {
-                if case .data(let d) = msg, d.count > 1, d[0] >> 4 == 2 { self.ready = true }
+            guard self.task === t else { return }
+            switch res {
+            case .success(let msg):
+                if case .data(let d) = msg, d.count > 3, d[0] >> 4 == 2, d[3] == 0 { self.ready = true }
+                if case .string(let s) = msg, let d = s.data(using: .isoLatin1), d.count > 3, d[0] >> 4 == 2, d[3] == 0 { self.ready = true }
                 self.listen(t)
-            } else {
-                self.ready = false
-                self.task = nil
-                DispatchQueue.global().asyncAfter(deadline: .now() + 3) { self.connect() }
+            case .failure:
+                self.dropped()
             }
         }
     }

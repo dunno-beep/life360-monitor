@@ -2,13 +2,11 @@ import Foundation
 
 final class Sock: NSObject, URLSessionWebSocketDelegate {
     static let shared = Sock()
-    private struct Item {
-        let text: String
-        let completion: ((Bool) -> Void)?
-    }
     private var task: URLSessionWebSocketTask?
     private let rlock = NSLock()
     private var _ready = false
+    private let state = SocketCore()
+    private var epoch = 0
     private var ready: Bool {
         get { rlock.lock(); defer { rlock.unlock() }; return _ready }
         set { rlock.lock(); _ready = newValue; rlock.unlock() }
@@ -17,8 +15,6 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
     private var timer: DispatchSourceTimer?
     private var backoff: TimeInterval = 3
     private var connecting = false
-    private var queue: [Item] = []
-    private var sending = false
     private let q = DispatchQueue(label: "sock")
     private lazy var session: URLSession = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
     var onMessage: ((String) -> Void)?
@@ -27,12 +23,7 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocolName: String?) {
         q.async {
             guard self.task === webSocketTask else { return }
-            if !self.ready {
-                self.ready = true
-                self.backoff = 3
-                self.flush(webSocketTask)
-                self.onUp?()
-            }
+            self.opened(webSocketTask)
         }
     }
 
@@ -57,11 +48,18 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         q.async { self.teardown(reconnect: true, immediate: true) }
     }
 
+    private func setStateReady(_ value: Bool) {
+        ready = value
+    }
+
     private func connect() {
         guard !connecting else { return }
         connecting = true
-        self.ready = false
-        guard let u = URL(string: "ws://\(Config.host):\(Config.relayPort)/?token=\(Config.token)") else { connecting = false; return }
+        ready = false
+        epoch = state.beginConnect()
+        guard let u = URL(string: "ws://\(Config.host):\(Config.relayPort)/?token=\(Config.token)") else {
+            connecting = false; return
+        }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         let t = session.webSocketTask(with: r)
@@ -71,6 +69,14 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         arm()
     }
 
+    private func opened(_ t: URLSessionWebSocketTask) {
+        guard task === t, state.markOpen(epoch: epoch) else { return }
+        setStateReady(true)
+        backoff = 3
+        flush(t)
+        onUp?()
+    }
+
     private func arm() {
         timer?.cancel()
         let d = DispatchSource.makeTimerSource(queue: q)
@@ -78,9 +84,13 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         d.setEventHandler { [weak self] in
             guard let self else { return }
             guard let t = self.task else { self.connect(); return }
+            let e = self.epoch
             t.sendPing { [weak self] err in
-                guard let self else { return }
-                if err != nil { self.q.async { guard self.task === t else { return }; self.teardown(reconnect: true) } }
+                guard let self, err != nil else { return }
+                self.q.async {
+                    guard self.task === t, self.epoch == e else { return }
+                    self.teardown(reconnect: true)
+                }
             }
         }
         d.resume()
@@ -88,15 +98,16 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func teardown(reconnect: Bool, immediate: Bool = false) {
-        self.ready = false
+        let dropped = state.disconnect(epoch: epoch)
+        ready = false
         timer?.cancel(); timer = nil
         task?.cancel(with: .goingAway, reason: nil)
         task = nil
         connecting = false
-        sending = false
-        let dropped = queue
-        queue.removeAll()
-        for item in dropped { item.completion?(false) }
+        if let dropped {
+            for cb in dropped { cb(false) }
+        }
+        Outbox.shared.transportDead("sock")
         guard reconnect else { return }
         let wait = immediate ? 0 : backoff
         backoff = min(max(backoff * 2, 3), 60)
@@ -114,12 +125,8 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
                     self.teardown(reconnect: true)
                 case .success(let msg):
                     if case .string(let s) = msg { self.onMessage?(s) }
-                    if !self.ready {
-                        self.ready = true
-                        self.backoff = 3
-                        self.flush(t)
-                        self.onUp?()
-                    }
+                    self.opened(t)
+                    guard self.task === t else { return }
                     self.listen(t)
                 }
             }
@@ -127,38 +134,38 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
     }
 
     private func flush(_ t: URLSessionWebSocketTask) {
-        guard task === t, ready, !sending, let item = queue.first else { return }
-        sending = true
+        guard task === t, let item = state.beginSend(epoch: epoch) else { return }
         t.send(.string(item.text)) { [weak self] err in
             guard let self else { return }
             self.q.async {
                 guard self.task === t else { return }
-                self.sending = false
-                if err != nil {
+                switch self.state.finishSend(epoch: self.epoch, token: item.token, ok: err == nil) {
+                case .advanced:
+                    self.flush(t)
+                case .failed:
                     self.teardown(reconnect: true)
-                    return
+                case .stale:
+                    break
                 }
-                if !self.queue.isEmpty { self.queue.removeFirst() }
-                item.completion?(true)
-                self.flush(t)
             }
         }
     }
 
     func send(_ b64: String) {
         q.async {
-            guard self.queue.count < 500 else { return }
-            self.queue.append(Item(text: b64, completion: nil))
-            if self.ready, let t = self.task { self.flush(t) }
+            guard self.state.enqueue(epoch: nil, text: b64, requireReady: false, completion: nil) else { return }
+            if self.state.isReady, let t = self.task { self.flush(t) }
         }
     }
 
     func sendTracked(_ b64: String, completion: @escaping (Bool) -> Void) {
         q.async {
-            guard self.ready, let t = self.task, self.queue.count < 500 else {
+            guard self.state.isReady, let t = self.task else {
                 completion(false); return
             }
-            self.queue.append(Item(text: b64, completion: completion))
+            guard self.state.enqueue(epoch: self.epoch, text: b64, requireReady: true, completion: completion) else {
+                completion(false); return
+            }
             self.flush(t)
         }
     }
