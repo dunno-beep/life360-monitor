@@ -295,3 +295,15 @@ test('PCM without prior mic message still reports live audio and history merges 
   assert.equal(s.mergeHistRows([row]).length, 0);
   assert.equal(s.histRows.length, 1);
 });
+
+test('diagnostics normalize object rows and legacy JSON-string rows', () => {
+  const s = load();
+  const rows = s.normalizeDiagRows([
+    { at: 100, line: 'object line' },
+    JSON.stringify({ at: 200, line: 'android string line' }),
+    'plain text line'
+  ]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(r => r.line), ['object line', 'android string line', 'plain text line']);
+  assert.equal(rows[1].at, 200);
+});

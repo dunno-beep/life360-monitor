@@ -314,6 +314,8 @@ ck "dashboard full binary b64" "grep -q 'function b64(s, even)' server/public/in
 ck "dashboard mic note audio" "grep -q 'function noteAudio' server/public/index.html"
 ck "dashboard alert dedupe" "grep -q 'state.alerts.some' server/public/index.html"
 ck "dashboard hist dedupe" "grep -q 'function mergeHistRows' server/public/index.html"
+ck "android diag objects" "grep -q 'ArrayDeque<JSONObject>()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'diagList.addFirst(JSONObject()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "dashboard diag normalizes" "grep -q 'function normalizeDiagRows' server/public/index.html"
 ck "dashboard clip save failure" "grep -q 'save failed' server/public/index.html"
 ck "swift harness present" "test -s tests/swift/main.swift && grep -q 'swiftc iphone/TransportCore.swift' .github/workflows/ios.yml"
 ck "android junit present" "test -s android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'gradle testDebugUnitTest' .github/workflows/android.yml"

@@ -350,6 +350,13 @@ var u = new Uint8Array(bin.length);
 for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
 return u.slice(0, even ? (u.length & ~1) : u.length).buffer;
 }
+function normalizeDiagRows(lines) {
+  return (Array.isArray(lines) ? lines : []).map(function (o) {
+    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = { line: o }; } }
+    if (!o || typeof o !== 'object') return { at: 0, line: '' };
+    return { at: Number(o.at) || 0, line: String(o.line || o.text || '') };
+  }).filter(function (o) { return o.line || o.at; });
+}
 function mediaErrorMessage(m) { return 'Media rejected: ' + ((m && (m.reason || m.media)) || 'invalid'); }
 var histRows = [];
 function histKey(r) { return [r && r.t || 0, r && r.at || '', r && r.type || '', r && r.title || '', r && r.reason || ''].join('|'); }
@@ -985,11 +992,12 @@ renderKws();
 <script>
 var diagTimer = null;
 function renderDiag(lines) {
+lines = normalizeDiagRows(lines);
 var box = document.getElementById('diag'); box.innerHTML = '';
 if (!lines.length) { box.innerHTML = '<div class="pl"><b>no lines yet</b><span>waiting for a launch</span></div>'; return; }
 lines.forEach(function (o) {
 var d = document.createElement('div'); d.className = 'alert';
-d.textContent = (o.at ? hhmm(o.at * 1000) : '--') + ' MT  ' + String(o.line || '');
+d.textContent = (o.at ? hhmm(o.at * 1000) : '--') + ' MT  ' + o.line;
 box.appendChild(d);
 });
 }
@@ -1001,7 +1009,7 @@ fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/diag' +
 var j = null; try { j = JSON.parse(x.t); } catch (e) {}
 var info = document.getElementById('diagInfo');
 if (!j) { info.textContent = 'HTTP ' + x.s + ' ' + (x.t || 'empty'); return; }
-var l = j.lines || []; renderDiag(l); info.textContent = l.length + ' lines';
+var l = normalizeDiagRows(j.lines || []); renderDiag(l); info.textContent = l.length + ' lines';
 })
 .catch(function (e) { document.getElementById('diagInfo').textContent = 'fetch failed: ' + e.message; });
 }

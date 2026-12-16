@@ -24,7 +24,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val healthMap: JSONObject get() = meta.health
     private val alerts: ArrayDeque<JSONObject> get() = meta.alerts
     private val keysList: ArrayDeque<String> get() = meta.keys
-    private val diagList = ArrayDeque<String>()
+    private val diagList = ArrayDeque<JSONObject>()
     private var photo: String?
         get() = meta.photo
         set(v) { meta.photo = v }
@@ -160,7 +160,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             val line = o.optString("line").take(400)
             if (line.isEmpty()) return status(NanoHTTPD.Response.Status.NO_CONTENT)
             synchronized(lock) {
-                diagList.addFirst(JSONObject().put("at", System.currentTimeMillis() / 1000).put("line", line).toString())
+                diagList.addFirst(JSONObject().put("at", System.currentTimeMillis() / 1000).put("line", line))
                 while (diagList.size > 200) diagList.removeLast()
             }
             return status(NanoHTTPD.Response.Status.OK)
