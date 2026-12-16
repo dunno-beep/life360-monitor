@@ -170,5 +170,25 @@ ck "folder bridge" "grep -q 'fun openDownloads' android/app/src/main/java/com/yo
 
 ck "device frames reach webview" "grep -q 'pushText(plain)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
+ck "swift window boundary"    "grep -q 'seen - n >= window' iphone/Crypto.swift"
+ck "kotlin window boundary"    "grep -q 'seen - n < window' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
+ck "relay window boundary"     "grep -q 'seen - n < window' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
+ck "swift min frame 37"       "grep -q 'raw.count >= 37' iphone/Crypto.swift"
+ck "outbox no overwrite"       "grep -q 'fileExists(atPath: self.url.path)' iphone/App.swift"
+ck "hist no overwrite"         "grep -q 'fileExists(atPath: Self.file.path)' iphone/Hist.swift"
+ck "keyboard requeue on fail"  "grep -q 'pending.insert(contentsOf: lines' iphone/Keyboard.swift"
+ck "sock flush sequential"     "grep -q 'self.queue.removeFirst()' iphone/Sock.swift"
+ck "export vars global"        "grep -q 'var exportT = null, exportSettle = null' server/public/index.html"
+ck "reload backoff persists"    "grep -q 'sessionStorage' server/public/index.html"
+ck "snap defer domready"        "grep -q 'DOMContentLoaded' server/public/index.html"
+ck "android stores photo"       "grep -q 'photo = o.optString' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android stores gps"         "grep -q 'gps = o' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android snapshot photo"     "grep -q 'photo?.let' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android settings split"     "grep -q 'if (v is Boolean) bools.put' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android sweep filters clips" "grep -q 'clips.removeAll' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android deviceReady open"   "grep -q 'd.isOpen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android no-device note"     "grep -q 'no device connected' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "settings vlock"             "grep -q 'vlock.lock()' iphone/Settings.swift"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"

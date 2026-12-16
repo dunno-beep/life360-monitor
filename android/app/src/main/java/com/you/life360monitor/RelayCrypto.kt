@@ -62,7 +62,7 @@ object RelayCrypto {
         if (dir > 3) return null
         val n = ByteBuffer.wrap(raw, 1, 8).long
         val seen = upSeen[dir.toInt()]
-        if (n <= seen && seen - n <= window) return null
+        if (n <= seen && seen - n < window) return null
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"),
                GCMParameterSpec(128, raw.copyOfRange(9, 21)))

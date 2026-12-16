@@ -26,7 +26,11 @@ enum Hist {
                   var line = String(data: d, encoding: .utf8) else { return }
             line += "\n"
             if !Self.write(Data(line.utf8)) {
-                try? line.write(to: Self.file, atomically: true, encoding: .utf8)
+                Self.handle = nil
+                let fm = FileManager.default
+                if !fm.fileExists(atPath: Self.file.path) {
+                    try? line.write(to: Self.file, atomically: true, encoding: .utf8)
+                }
             }
             Self.trim()
             Self.trimShots()

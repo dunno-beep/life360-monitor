@@ -38,7 +38,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 #detail.on { display:block; }
 </style>
 <style id="rowfix">.row.actions{flex-wrap:wrap}.row.actions>button{width:auto;flex:1 1 auto;min-width:88px;white-space:nowrap}</style>
-<script>document.getElementById('saveSnap').parentNode.classList.add('actions');</script>
+<script>document.addEventListener('DOMContentLoaded',function(){var s=document.getElementById('saveSnap');if(s)s.parentNode.classList.add('actions');});</script>
 </head>
 <body>
 <button id="unlock" style="width:100%;padding:15px;border-radius:12px;background:#2563eb;color:#fff;font-size:15px;font-weight:600">Tap to Listen/Unlock</button>
@@ -458,8 +458,9 @@ try { m = JSON.parse(e.data); } catch (err) { return; }
 handle(m);
 }
 ws.onmessage = onmessage;
-var closes = 0;
-ws.onclose = function () { closes++; setTimeout(function () { location.reload(); }, Math.min(2000 * closes, 30000)); };
+var closes = parseInt(sessionStorage.getItem('l360.closes') || '0', 10) || 0;
+ws.onclose = function () { closes++; sessionStorage.setItem('l360.closes', String(closes)); setTimeout(function () { location.reload(); }, Math.min(2000 * closes, 30000)); };
+ws.onopen = function () { sessionStorage.removeItem('l360.closes'); };
 function onmsg(m) {
 if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return; } }
 if (!m || typeof m !== 'object') return;
@@ -612,28 +613,14 @@ deviceHistory: histRows
 if (B && B.save) { B.save(name, text); setStatus('saved ' + name + ' (' + state.log.length + ' log, ' + histRows.length + ' hist)'); }
 else { var a = document.createElement('a'); a.href = 'data:application/json;base64,' + btoa(text); a.download = name; a.click(); }
 }
+var exportT = null, exportSettle = null;
+function flushExport(){ clearTimeout(exportT); clearTimeout(exportSettle); exportT = exportSettle = null; writeExport(); }
 document.getElementById('export').onclick = function () {
 histRows = [];
 setStatus('collecting device history...');
 send({ type: 'cmd', cmd: 'hist' });
 setTimeout(writeExport, 2500);
-var exportT = null, exportSettle = null;
-function flushExport(){ clearTimeout(exportT); clearTimeout(exportSettle); exportT = exportSettle = null; writeExport(); }
-var handleOld = handle;
-handle = function (m) {
-  handleOld(m);
-  if (m && m.type === 'hist' && exportT) {
-    clearTimeout(exportSettle);
-    exportSettle = setTimeout(flushExport, 600);
-  }
-};
-document.getElementById('export').onclick = function () {
-  histRows = [];
-  setStatus('collecting device history...');
-  send({ type: 'cmd', cmd: 'hist' });
-  clearTimeout(exportT);
-  exportT = setTimeout(flushExport, 8000);
-};
+exportT = setTimeout(flushExport, 8000);
 };
 document.getElementById('saveSnap').onclick = function () {
 if (!window.__shot) { setStatus('no snapshot yet'); return; }
@@ -796,6 +783,7 @@ if(id==='live'&&map)setTimeout(function(){map.invalidateSize();},30);
 try{history.replaceState(null,'','#'+id);}catch(e){}
 }
 window.showPane=show;
+try{var _q=new URLSearchParams(location.search).get('sel');if(_q){state.sel=_q;lsSet('l360.sel',_q);renderDevs();}}catch(e){}
 document.body.style.paddingTop='calc(34px + env(safe-area-inset-top))';
 show((location.hash||'').slice(1)||'live');
 })();

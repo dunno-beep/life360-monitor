@@ -75,9 +75,17 @@ final class Sock {
 
     private func flush(_ t: URLSessionWebSocketTask) {
         guard task === t else { return }
-        while let next = queue.first {
-            queue.removeFirst()
-            t.send(.string(next)) { _ in }
+        guard let next = queue.first else { return }
+        t.send(.string(next)) { [weak self] err in
+            guard let self else { return }
+            self.q.async {
+                if err != nil {
+                    self.task = nil; self.connecting = false; self.connect()
+                    return
+                }
+                self.queue.removeFirst()
+                if self.task === t { self.flush(t) }
+            }
         }
     }
 

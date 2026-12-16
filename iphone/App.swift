@@ -87,7 +87,11 @@ final class Outbox {
             guard let d = try? JSONSerialization.data(withJSONObject: obj),
                   let line = String(data: d, encoding: .utf8) else { return }
             if !self.write(Data((line + "\n").utf8)) {
-                try? (line + "\n").write(to: self.url, atomically: true, encoding: .utf8)
+                self.handle = nil
+                let fm = FileManager.default
+                if !fm.fileExists(atPath: self.url.path) {
+                    try? (line + "\n").write(to: self.url, atomically: true, encoding: .utf8)
+                }
             }
             self.trim()
         }

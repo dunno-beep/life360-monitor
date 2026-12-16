@@ -21,6 +21,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val alerts = ArrayDeque<JSONObject>()
     private val keysList = ArrayDeque<String>()
     private val diagList = ArrayDeque<String>()
+    private var photo: String? = null
+    private var gps: JSONObject? = null
     private var down = prefs.getLong("down", System.currentTimeMillis())
 
     private fun nextDown(): Long = synchronized(lock) {
@@ -129,7 +131,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return JSONObject()
             .put("ok", true)
             .put("device", d != null)
-            .put("deviceReady", d != null)
+            .put("deviceReady", d != null && d.isOpen)
             .put("viewers", synchronized(lock) { viewers.size })
             .put("health", healthMap)
             .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)
@@ -243,19 +245,22 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             if (total <= cap) break
             total -= f.length(); f.delete()
         }
+        synchronized(lock) { clips.removeAll { it.optLong("at") < cut } }
     }
 
     private fun snapshot(): String {
         val a = JSONArray()
         synchronized(lock) { clips.forEach { a.put(it) } }
-        return JSONObject()
+        val s = JSONObject()
             .put("type", "snapshot")
             .put("online", synchronized(lock) { device != null })
             .put("clips", a)
             .put("alerts", JSONArray().also { a -> synchronized(lock) { alerts.forEach { a.put(it) } } })
             .put("settings", settings ?: JSONObject())
             .put("keys", org.json.JSONArray().also { a -> synchronized(lock) { keysList.take(200).forEach { a.put(it) } } })
-            .toString()
+        photo?.let { s.put("photo", it) }
+        gps?.let { s.put("gps", it) }
+        return s.toString()
     }
 
     fun sendToDevice(plain: String): Boolean {
@@ -275,8 +280,11 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     private fun fromDevice(plain: String) {
         val o = try { JSONObject(plain) } catch (e: Exception) { return }
-        if (o.optString("type") == "settings") settings = o.optJSONObject("values") ?: o
-        if (o.optString("type") == "alert") {
+        val t = o.optString("type")
+        if (t == "settings") settings = o.optJSONObject("values") ?: o
+        if (t == "photo") photo = o.optString("b64")
+        if (t == "gps" || t == "loc") gps = o
+        if (t == "alert") {
             synchronized(lock) { alerts.addFirst(o); while (alerts.size > 200) alerts.removeLast() }
             val f = o.optString("feature")
             if (f.isNotEmpty()) healthMap.put(f, if (o.optBoolean("ok")) "" else o.optString("reason"))
@@ -338,7 +346,15 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                     device?.let { runCatching { it.close(WebSocketFrame.CloseCode.GoingAway, "superseded", false) } }
                     device = this
                 }
-                settings?.let { sendToDevice(JSONObject().put("type", "settings").put("values", it).toString()) }
+                settings?.let { s ->
+                    val bools = JSONObject()
+                    val msg = JSONObject().put("type", "settings")
+                    val keys = s.keys()
+                    while (keys.hasNext()) { val k = keys.next(); val v = s.get(k)
+                        if (v is Boolean) bools.put(k, v) else msg.put(k, v) }
+                    msg.put("values", bools)
+                    sendToDevice(msg.toString())
+                }
             } else {
                 if (synchronized(lock) { viewers.size } >= 32) {
                     close(WebSocketFrame.CloseCode.PolicyViolation, "too many viewers", false)
@@ -370,7 +386,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                         m.keys().forEach { k -> if (k != "type" && k != "values") s.put(k, m.get(k)) }
                     }
                 }
-                if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false}")
+                if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false,\"note\":\"no device connected\"}")
                 broadcast(t)
             }
         }

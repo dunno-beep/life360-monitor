@@ -81,6 +81,7 @@ enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always 
 final class Settings {
     static let shared = Settings()
     private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
+    private let vlock = NSLock()
     private var v: [String: Bool] = [:]
 
     var scheduleStart = 8, scheduleEnd = 22
@@ -97,9 +98,11 @@ final class Settings {
 
     func load() {
         store.set(Config.token, forKey: "token")
+        vlock.lock()
         for k in FeatureKey.allCases {
             v[k.rawValue] = store.object(forKey: "f_" + k.rawValue) as? Bool ?? k.defaultOn
         }
+        vlock.unlock()
         scheduleStart = store.object(forKey: "schedStart") as? Int ?? 8
         scheduleEnd   = store.object(forKey: "schedEnd") as? Int ?? 22
         keywords      = store.stringArray(forKey: "keywords") ?? keywords
@@ -114,11 +117,13 @@ final class Settings {
         clipPreRoll    = store.object(forKey: "clipPre") as? Double ?? 1.0
     }
 
-    func isOn(_ k: FeatureKey) -> Bool { v[k.rawValue] ?? false }
+    func isOn(_ k: FeatureKey) -> Bool { vlock.lock(); defer { vlock.unlock() }; return v[k.rawValue] ?? false }
 
     func set(_ k: FeatureKey, _ on: Bool, remote: Bool = false) {
-        guard v[k.rawValue] != on else { return }
+        vlock.lock()
+        guard v[k.rawValue] != on else { vlock.unlock(); return }
         v[k.rawValue] = on
+        vlock.unlock()
         store.set(on, forKey: "f_" + k.rawValue)
         NotificationCenter.default.post(name: .featuresChanged, object: k)
         if !remote { Relay.shared.sendJSON(["type": "settings", "values": [k.rawValue: on]]) }
@@ -162,7 +167,7 @@ final class Settings {
             : (h >= scheduleStart || h < scheduleEnd)
     }
 
-    var snapshot: [String: Bool] { v }
+    var snapshot: [String: Bool] { vlock.lock(); defer { vlock.unlock() }; return v }
 }
 extension Notification.Name { static let featuresChanged = Notification.Name("featuresChanged") }
 
