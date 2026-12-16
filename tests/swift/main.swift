@@ -40,8 +40,8 @@ defer { try? FileManager.default.removeItem(at: tmp) }
 // Media validation: accept complete nonempty fixtures, reject empty/header-only/truncated data.
 check(MediaValidation.isWAV(validWav()), "complete WAV accepted")
 check(!MediaValidation.isWAV(Data()), "empty WAV rejected")
-check(!MediaValidation.isWAV(headerOnlyWav(0)), "zero-length data chunk rejected")
-check(!MediaValidation.isWAV(headerOnlyWav(640)), "header-only truncated data rejected")
+check(!MediaValidation.isWAV(headerOnlyWav(claimed: 0)), "zero-length data chunk rejected")
+check(!MediaValidation.isWAV(headerOnlyWav(claimed: 640)), "header-only truncated data rejected")
 check(!MediaValidation.isWAV(validWav().dropLast(100)), "truncated WAV rejected")
 check(MediaValidation.isJPEG(validJpeg()), "complete JPEG accepted")
 check(!MediaValidation.isJPEG(Data()), "empty JPEG rejected")
