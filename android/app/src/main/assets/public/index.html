@@ -34,7 +34,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 .pl b { flex:1; font-weight:500; }
 .pl span { opacity:.6; }
 .pl button { width:auto; padding:4px 9px; font-size:12px; }
-#detail { position:fixed; inset:0; background:#0b0f17; padding:14px; display:none; overflow:auto; z-index:50; }
+#detail { position:fixed; inset:0; background:#0b0f17; padding:14px; padding-top:calc(48px + env(safe-area-inset-top)); display:none; overflow:auto; z-index:50; }
 #detail.on { display:block; }
 </style>
 <style id="rowfix">.row.actions{flex-wrap:wrap}.row.actions>button{width:auto;flex:1 1 auto;min-width:88px;white-space:nowrap}</style>
@@ -727,9 +727,56 @@ else if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
 <script>
 var detailText = '';
 function showDetail(a) {
-detailText = hhmm(a.t) + ' MT' + (a.d ? '  [' + a.d + ']' : '') + '\n\n' + a.text;
-document.getElementById('detailBody').textContent = detailText;
-document.getElementById('detail').classList.add('on');
+  detailText = hhmm(a.t) + ' MT' + (a.d ? '  [' + a.d + ']' : '') + '\n\n' + a.text;
+  var body = document.getElementById('detailBody');
+  body.textContent = detailText;
+  var extra = document.getElementById('detailExtra');
+  if (extra) extra.remove();
+  extra = document.createElement('div');
+  extra.id = 'detailExtra';
+  extra.style.marginTop = '12px';
+  var txt = a.text || '';
+  var added = false;
+  if (a.k === 'err' || /alert|keyword|voice|driving|geofence|battery|reboot/i.test(txt)) {
+    if (window.__shot) {
+      var img = document.createElement('img');
+      img.src = 'data:image/jpeg;base64,' + window.__shot;
+      img.style.cssText = 'width:100%;max-height:50vh;object-fit:contain;border-radius:12px;margin:8px 0';
+      extra.append(img);
+      added = true;
+    }
+  }
+  var recentClip = state.clips.filter(visible).find(function(c){return Math.abs(c.t - a.t) < 120000;});
+  if (recentClip && recentClip.url) {
+    var src = recentClip.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + recentClip.url : recentClip.url;
+    var aud = document.createElement('audio');
+    aud.controls = true; aud.src = src; aud.style.cssText = 'width:100%;margin:8px 0';
+    var cap = document.createElement('div');
+    cap.className = 'status'; cap.textContent = 'Clip: ' + (recentClip.name || '');
+    extra.append(cap, aud);
+    added = true;
+  }
+  if (last && last.lat && /geofence|arrived|left|driving|location/i.test(txt)) {
+    var btn = document.createElement('button');
+    btn.textContent = 'Show on map';
+    btn.style.marginTop = '8px';
+    btn.onclick = function() {
+      document.getElementById('detail').classList.remove('on');
+      window.showPane('live');
+      if (map) { window.__centred = 1; map.setView([last.lat, last.lng], 16); }
+    };
+    extra.append(btn);
+    added = true;
+  }
+  if (!added) {
+    var hint = document.createElement('div');
+    hint.className = 'status';
+    hint.style.marginTop = '8px';
+    hint.textContent = a.k === 'err' ? 'Error alert' : 'Info alert';
+    extra.append(hint);
+  }
+  body.after(extra);
+  document.getElementById('detail').classList.add('on');
 }
 document.getElementById('detailX').onclick = function () { document.getElementById('detail').classList.remove('on'); };
 document.getElementById('detailCopy').onclick = function () {
