@@ -1,0 +1,422 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SERVER_DIR = path.join(ROOT, 'server');
+const require = createRequire(path.join(SERVER_DIR, 'package.json'));
+const WebSocket = require('ws');
+
+const DEVICE = 'testdevice' + crypto.randomBytes(12).toString('hex');
+const VIEWER = 'testviewer' + crypto.randomBytes(12).toString('hex');
+const CONTROL = 'testcontrol' + crypto.randomBytes(12).toString('hex');
+const MASTER = crypto.createHash('sha256').update(DEVICE).digest();
+
+function derive(dir, n) {
+  const salt = Buffer.alloc(9);
+  salt[0] = dir;
+  salt.writeBigUInt64BE(BigInt(n), 1);
+  return Buffer.from(crypto.hkdfSync('sha256', MASTER, salt, 'l360.v2', 32));
+}
+
+function seal(dir, n, obj) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', derive(dir, n), iv);
+  const ct = Buffer.concat([c.update(JSON.stringify(obj)), c.final()]);
+  const head = Buffer.alloc(9);
+  head[0] = dir;
+  head.writeBigUInt64BE(BigInt(n), 1);
+  return Buffer.concat([head, iv, ct, c.getAuthTag()]).toString('base64');
+}
+
+function open(b64) {
+  const b = Buffer.from(b64, 'base64');
+  const dir = b[0];
+  const n = b.readBigUInt64BE(1);
+  const iv = b.subarray(9, 21);
+  const tag = b.subarray(b.length - 16);
+  const ct = b.subarray(21, b.length - 16);
+  const d = crypto.createDecipheriv('aes-256-gcm', derive(dir, n), iv);
+  d.setAuthTag(tag);
+  return JSON.parse(Buffer.concat([d.update(ct), d.final()]).toString());
+}
+
+function sealClip(name, bytes) {
+  const key = Buffer.from(crypto.hkdfSync('sha256', MASTER, Buffer.from('clip:' + name), 'l360.clip', 32));
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  return Buffer.concat([iv, c.update(bytes), c.final(), c.getAuthTag()]);
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => {
+      const port = s.address().port;
+      s.close(() => resolve(port));
+    });
+  });
+}
+
+async function startRelay(dirs) {
+  const port = await freePort();
+  const proc = spawn(process.execPath, ['server.js'], {
+    cwd: SERVER_DIR,
+    env: {
+      ...process.env,
+      HOST: '127.0.0.1',
+      PORT: String(port),
+      DEVICE_TOKEN: DEVICE,
+      VIEWER_TOKEN: VIEWER,
+      CONTROL_TOKEN: CONTROL,
+      CLIP_DIR: dirs.clips,
+      STATE_FILE: dirs.state,
+      NTFY: ''
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let stderr = '';
+  proc.stderr.on('data', d => { stderr += d.toString(); });
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('relay start timeout: ' + stderr)), 8000);
+    const onData = (d) => {
+      if (d.toString().includes('relay on')) { clearTimeout(timer); proc.stdout.off('data', onData); resolve(); }
+    };
+    proc.stdout.on('data', onData);
+    proc.once('exit', code => { clearTimeout(timer); reject(new Error('relay exited ' + code + ': ' + stderr)); });
+  });
+  return {
+    port,
+    proc,
+    async stop() {
+      if (proc.exitCode !== null) return;
+      const exited = new Promise(resolve => proc.once('exit', resolve));
+      proc.kill('SIGTERM');
+      await Promise.race([exited, new Promise(r => setTimeout(r, 3000))]);
+      if (proc.exitCode === null) proc.kill('SIGKILL');
+    }
+  };
+}
+
+async function connect(port, token) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${token}`);
+  const messages = [];
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) { messages.push({ binary: Buffer.from(data) }); return; }
+    const s = data.toString();
+    try { messages.push(JSON.parse(s)); return; } catch {}
+    try { messages.push(open(s)); } catch {}
+  });
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  return { ws, messages };
+}
+
+async function waitFor(fn, label, timeout = 4000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const v = fn();
+    if (v) return v;
+    await new Promise(r => setTimeout(r, 20));
+  }
+  throw new Error('timeout waiting for ' + label);
+}
+
+async function health(port) {
+  const r = await fetch(`http://127.0.0.1:${port}/health`, { headers: { Authorization: 'Bearer ' + VIEWER } });
+  assert.equal(r.status, 200);
+  return r.json();
+}
+
+function tmpDirs() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'l360-relay-'));
+  return { base, clips: path.join(base, 'clips'), state: path.join(base, 'state.json') };
+}
+
+test('relay restores clips, disk orphans, settings, and counters after restart', async () => {
+  const dirs = tmpDirs();
+  const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(60, 7)]);
+  let relay = await startRelay(dirs);
+  try {
+    const up = await fetch(`http://127.0.0.1:${relay.port}/upload?name=clip-one.wav&seconds=2.5&session=s1`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + DEVICE, 'Content-Type': 'application/octet-stream' }, body: sealClip('clip-one.wav', wav)
+    });
+    assert.equal(up.status, 200);
+
+    const viewer = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'viewer snapshot');
+    assert.equal(snap.clips.length, 1);
+    assert.equal(snap.clips[0].name, 'clip-one.wav');
+    assert.equal(snap.clips[0].session, 's1');
+    assert.equal(snap.clips[0].seconds, 2.5);
+    assert.match(snap.clips[0].url, /^\/clips\/clip-one\.wav\?t=/);
+
+    const control = await connect(relay.port, CONTROL);
+    control.ws.send(JSON.stringify({ type: 'settings', values: { mic: true }, micMode: 'always', clipRetentionDays: 14 }));
+    await new Promise(r => setTimeout(r, 100));
+    const h = await health(relay.port);
+    assert.equal(h.settings.mic, true);
+    assert.equal(h.settings.micMode, 'always');
+    assert.equal(h.settings.clipRetentionDays, 14);
+
+    viewer.ws.close(); control.ws.close();
+    await relay.stop();
+
+    const orphan = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(31980, 3)]);
+    fs.writeFileSync(path.join(dirs.clips, 'orphan.wav'), orphan);
+
+    relay = await startRelay(dirs);
+    const viewer2 = await connect(relay.port, VIEWER);
+    const snap2 = await waitFor(() => viewer2.messages.find(m => m.type === 'snapshot'), 'viewer snapshot after restart');
+    assert.deepEqual(snap2.clips.map(c => c.name).sort(), ['clip-one.wav', 'orphan.wav']);
+    assert.equal(snap2.clips.find(c => c.name === 'clip-one.wav').session, 's1');
+    assert.equal(snap2.settings.mic, true);
+    assert.equal(snap2.settings.micMode, 'always');
+    assert.equal(snap2.settings.clipRetentionDays, 14);
+
+    const clipRes = await fetch(`http://127.0.0.1:${relay.port}${snap2.clips.find(c => c.name === 'clip-one.wav').url}`);
+    assert.equal(clipRes.status, 200);
+    assert.deepEqual(Buffer.from(await clipRes.arrayBuffer()), wav);
+    viewer2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('device acks, rejects duplicate ids, survives reconnect, and persists replay counters', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    let device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+
+    let n = BigInt(Date.now()) * 1000n + 1n;
+    const alert = (id, title) => seal(0, n, {
+      type: 'alert', id, proto: 2, dev: 'iphone-test', title, reason: 'because',
+      feature: 'batteryState', ok: true, at: Math.floor(Date.now() / 1000)
+    });
+
+    device.ws.send(alert('m1', 'first'));
+    const ack1 = await waitFor(() => device.messages.map(m => m.type === 'alert' ? null : m)
+      .find(m => m && m.type === 'ack' && m.id === 'm1'), 'ack m1');
+    assert.equal(ack1.id, 'm1');
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'm1'), 'first alert');
+
+    n += 1n;
+    device.ws.send(alert('m1', 'first-retry'));
+    await waitFor(() => device.messages.filter(m => m.type === 'ack' && m.id === 'm1').length >= 2, 'duplicate ack');
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.id === 'm1').length, 1);
+    assert.equal((await health(relay.port)).alerts, 1);
+
+    n += 1n;
+    const frame2 = alert('m2', 'second');
+    device.ws.send(frame2);
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'm2'), 'second alert');
+    await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'm2'), 'ack m2');
+    assert.equal((await health(relay.port)).alerts, 2);
+
+    device.ws.close();
+    await waitFor(() => viewer.messages.find(m => m.type === 'status' && m.online === false), 'offline status');
+    device = await connect(relay.port, DEVICE);
+    n += 1n;
+    device.ws.send(alert('m3', 'after reconnect'));
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'm3'), 'alert after reconnect');
+    await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'm3'), 'ack m3');
+
+    device.ws.close(); viewer.ws.close();
+    await relay.stop();
+
+    relay = await startRelay(dirs);
+    const viewer2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => viewer2.messages.find(m => m.type === 'snapshot'), 'snapshot after restart');
+    assert.equal(snap.alerts.length, 3);
+    const device2 = await connect(relay.port, DEVICE);
+    device2.ws.send(frame2); // exact old ciphertext; replay counter must still reject it
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(device2.messages.filter(m => m.type === 'ack' && m.id === 'm2').length, 0);
+    device2.ws.send(seal(0, n, { type: 'alert', id: 'm4', proto: 2, dev: 'iphone-test', title: 'not accepted', feature: 'batteryState', ok: true, at: 1 }));
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(viewer2.messages.filter(m => m.type === 'alert' && m.id === 'm4').length, 0);
+    n += 1n;
+    device2.ws.send(seal(0, n, { type: 'alert', id: 'm2', proto: 2, dev: 'iphone-test', title: 'duplicate after restart', feature: 'batteryState', ok: true, at: 2 }));
+    await waitFor(() => device2.messages.find(m => m.type === 'ack' && m.id === 'm2'), 'ack duplicate m2 after restart');
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer2.messages.filter(m => m.type === 'alert' && m.title === 'duplicate after restart').length, 0);
+    assert.equal((await health(relay.port)).alerts, 3);
+
+    n += 1n;
+    device2.ws.send(seal(0, n, { type: 'alert', id: 'm5', proto: 2, dev: 'iphone-test', title: 'fresh', feature: 'batteryState', ok: true, at: 1 }));
+    await waitFor(() => viewer2.messages.find(m => m.type === 'alert' && m.id === 'm5'), 'fresh alert after restart');
+    await waitFor(() => device2.messages.find(m => m.type === 'ack' && m.id === 'm5'), 'ack m5');
+    assert.equal((await health(relay.port)).alerts, 4);
+
+    device2.ws.close(); viewer2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+
+test('auth gates device routes, uploads accept query token, and keyword keys notify both sides', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+
+    for (const [route, body] of [['/keys', JSON.stringify({ lines: ['password x'] })],
+                                  ['/diag', JSON.stringify({ line: 'test' })],
+                                  ['/upload?name=no.wav', 'sealed']]) {
+      const asViewer = await fetch(`http://127.0.0.1:${relay.port}${route}${route.includes('?') ? '&' : '?'}t=${VIEWER}`, {
+        method: 'POST', headers: { 'Content-Type': route === '/upload?name=no.wav' ? 'application/octet-stream' : 'application/json' }, body
+      });
+      assert.equal(asViewer.status, 403, route);
+      const noTok = await fetch(`http://127.0.0.1:${relay.port}${route}`, {
+        method: 'POST', headers: { 'Content-Type': route === '/upload?name=no.wav' ? 'application/octet-stream' : 'application/json' }, body
+      });
+      assert.equal(noTok.status, 403, route + ' no token');
+    }
+    assert.equal((await fetch(`http://127.0.0.1:${relay.port}/health?t=${VIEWER}`)).status, 200);
+    assert.equal((await fetch(`http://127.0.0.1:${relay.port}/health`)).status, 403);
+
+    const keysRes = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lines: ['password hunter2'] })
+    });
+    assert.equal(keysRes.status, 200);
+    await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines && m.lines[0] === 'password hunter2'), 'viewer keys');
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.feature === 'keywordTriggers'), 'keyword alert');
+    const cmd = await waitFor(() => device.messages.find(m => m.type === 'cmd' && m.cmd === 'listen'), 'listen command');
+    assert.equal(cmd.seconds, 120);
+
+    const wav = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(64, 9)]);
+    const up = await fetch(`http://127.0.0.1:${relay.port}/upload?t=${DEVICE}&name=query.wav&seconds=1.5&session=qs`, {
+      method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: sealClip('query.wav', wav)
+    });
+    assert.equal(up.status, 200);
+    const clip = await waitFor(() => viewer.messages.find(m => m.type === 'clip' && m.name === 'query.wav'), 'clip broadcast');
+    assert.match(clip.url, /^\/clips\/query\.wav\?t=/);
+    const dl = await fetch(`http://127.0.0.1:${relay.port}${clip.url}`);
+    assert.equal(dl.status, 200);
+    assert.equal(dl.headers.get('access-control-allow-origin'), '*');
+    assert.deepEqual(Buffer.from(await dl.arrayBuffer()), wav);
+
+    const diagPost = await fetch(`http://127.0.0.1:${relay.port}/diag?t=${DEVICE}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ line: 'device diagnostic' })
+    });
+    assert.equal(diagPost.status, 200);
+    const diagGet = await fetch(`http://127.0.0.1:${relay.port}/diag?t=${VIEWER}`);
+    assert.equal(diagGet.status, 200);
+    assert.ok((await diagGet.json()).lines.some(x => x.line === 'device diagnostic'));
+
+    device.ws.close(); viewer.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('tagged binary camera/audio frames broadcast once and a new device supersedes the old socket', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    let device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+    const taggedJpeg = Buffer.concat([Buffer.from([0x01]), jpeg]);
+    device.ws.send(taggedJpeg);
+    const gotJpeg = await waitFor(() => viewer.messages.find(m => m.binary && m.binary[0] === 1), 'tagged jpeg');
+    assert.deepEqual(gotJpeg.binary.subarray(1), jpeg);
+
+    const pcm = Buffer.from([0x00, 0x00, 0x80, 0x00, 0x40, 0x00]);
+    device.ws.send(pcm);
+    const gotPcm = await waitFor(() => viewer.messages.find(m => m.binary && m.binary[0] === 0), 'tagged pcm');
+    assert.deepEqual(gotPcm.binary, pcm);
+
+    const old = device;
+    const closed = new Promise(resolve => old.ws.once('close', resolve));
+    device = await connect(relay.port, DEVICE);
+    await closed;
+    await new Promise(r => setTimeout(r, 80));
+    assert.equal((await health(relay.port)).device, true);
+    assert.equal(viewer.messages.filter(m => m.type === 'status' && m.online === false).length, 0);
+
+    let n = BigInt(Date.now()) * 1000n;
+    device.ws.send(seal(0, n, { type: 'alert', id: 'socket2', proto: 2, dev: 'iphone-test', title: 'after supersede', feature: 'camera', ok: true, at: 1 }));
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'socket2'), 'alert from new socket');
+    await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'socket2'), 'ack on new socket');
+
+    device.ws.send(Buffer.concat([Buffer.from([0x01]), jpeg]));
+    await waitFor(() => viewer.messages.filter(m => m.binary && m.binary[0] === 1).length === 2, 'jpeg after supersede');
+    device.ws.close(); viewer.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+
+test('outbox lost-ack retries and repeated flushes are confirmed without duplicate delivery', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+
+    let n = BigInt(Date.now()) * 1000n;
+    const record = (id, title) => seal(0, n, {
+      type: 'alert', id, proto: 2, dev: 'iphone-test', title, reason: 'outbox',
+      feature: 'clipCapture', ok: true, at: Math.floor(Date.now() / 1000)
+    });
+
+    let device = await connect(relay.port, DEVICE);
+    device.ws.send(record('out-a', 'record A'));
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'out-a'), 'record A delivered');
+    device.ws.close(); // ack is lost before the outbox can confirm it
+
+    device = await connect(relay.port, DEVICE);
+    n += 1n;
+    device.ws.send(record('out-a', 'record A retry'));
+    await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'out-a'), 'ack out-a');
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.id === 'out-a').length, 1);
+
+    n += 1n;
+    device.ws.send(record('out-b', 'record B'));
+    n += 1n;
+    device.ws.send(record('out-b', 'record B repeated flush'));
+    await waitFor(() => device.messages.filter(m => m.type === 'ack' && m.id === 'out-b').length >= 2, 'acks out-b');
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'out-b'), 'record B delivered');
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.id === 'out-b').length, 1);
+    assert.equal((await health(relay.port)).alerts, 2);
+
+    device.ws.close(); viewer.ws.close();
+    await relay.stop();
+    relay = await startRelay(dirs);
+    const viewer2 = await connect(relay.port, VIEWER);
+    const snap2 = await waitFor(() => viewer2.messages.find(m => m.type === 'snapshot'), 'snapshot after restart');
+    assert.equal(snap2.alerts.length, 2);
+    assert.deepEqual(snap2.alerts.map(a => a.id).sort(), ['out-a', 'out-b']);
+    viewer2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});

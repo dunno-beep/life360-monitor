@@ -22,9 +22,19 @@ final class MicGate {
     private var burstOnSeconds: TimeInterval  { Double(store.object(forKey: "burstOn")  as? Int ?? 12) }
     private var burstOffSeconds: TimeInterval { Double(store.object(forKey: "burstOff") as? Int ?? 48) }
 
+    var shouldRun: Bool {
+        guard Settings.shared.isOn(.mic) else { return false }
+        switch mode {
+        case .onDemand: return false
+        case .voiceTrigger, .always: return true
+        case .burst: return burstOn
+        }
+    }
+
     func apply() {
         burst?.invalidate(); burst = nil
         disarm?.invalidate(); disarm = nil
+        if Settings.shared.isOn(.mic) { manualStop = false }
 
         guard Settings.shared.isOn(.mic) else { MonitorEngine.shared.setMic(false); return }
 
@@ -37,9 +47,9 @@ final class MicGate {
         case .voiceTrigger:
             MonitorEngine.shared.setMic(true); HealthMon.ok(.mic)
         case .burst:
-            burstOn = true; MonitorEngine.shared.setMic(true); scheduleBurst()
+            burstOn = true; MonitorEngine.shared.setMic(true); HealthMon.ok(.mic); scheduleBurst()
         case .always:
-            MonitorEngine.shared.setMic(true)
+            MonitorEngine.shared.setMic(true); HealthMon.ok(.mic)
         }
         Relay.shared.sendJSON(["type": "micMode", "mode": mode.rawValue])
     }
@@ -58,7 +68,7 @@ final class MicGate {
     func listen(seconds: Double? = nil) {
         listening = true
         manualStop = false
-        Clips.shared.session = String(UUID().uuidString.prefix(6)).lowercased()
+        Clips.shared.newSession()
         MonitorEngine.shared.setMic(true)
         Relay.shared.sendJSON(["type": "mic", "on": true])
         disarm?.invalidate()
@@ -113,6 +123,12 @@ final class Clips {
     private var sessionClips = 0
     private var sessionSeconds = 0.0
     private var enabled = true
+
+    @discardableResult
+    func newSession() -> String {
+        session = String(UUID().uuidString.prefix(6)).lowercased()
+        return session
+    }
 
     private var pendingDir: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -174,7 +190,6 @@ final class Clips {
     }
 
     func retryPending() {
-        guard Reachability.online else { return }
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
         for u in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(5) {
@@ -211,6 +226,7 @@ final class Clips {
 
     private func begin(preRoll: Bool) {
         guard file == nil else { return }
+        if session == "-" { newSession() }
         let name = "clip-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(4).lowercased()).wav"
         let u = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         let settings: [String: Any] = [
@@ -272,10 +288,10 @@ final class Clips {
             HealthMon.ok(.clipCapture)
             self.sessionClips += 1
             self.sessionSeconds += seconds
-            Relay.shared.sendJSON(["type": "alert", "title": "Clip saved",
-                                   "reason": String(format: "%.0fs", seconds),
-                                   "feature": "clipCapture", "session": sess,
-                                   "ok": true, "at": Date().timeIntervalSince1970])
+            Outbox.shared.send(["type": "alert", "title": "Clip saved",
+                                "reason": String(format: "%.0fs", seconds),
+                                "feature": "clipCapture", "session": sess,
+                                "ok": true, "at": Date().timeIntervalSince1970])
         }.resume()
     }
 }
@@ -291,6 +307,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
+    private var livePending = false
     private var tapInstalled = false
     private var snapping = false
     private let videoOut = AVCaptureVideoDataOutput()
@@ -369,6 +386,26 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     func setMic(_ on: Bool) {
         if on {
             guard !engine.isRunning else { return }
+            let auth = AVCaptureDevice.authorizationStatus(for: .audio)
+            if auth == .notDetermined {
+                AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
+                    DispatchQueue.main.async {
+                        if !ok {
+                            HealthMon.fail(.mic, "Microphone permission denied")
+                            Relay.shared.sendJSON(["type": "mic", "on": false,
+                                                   "reason": "microphone permission denied"])
+                        } else if MicGate.shared.listening || MicGate.shared.shouldRun {
+                            self?.setMic(true)
+                        }
+                    }
+                }
+                return
+            }
+            guard auth == .authorized else {
+                HealthMon.fail(.mic, "Microphone permission denied")
+                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone permission denied"])
+                return
+            }
             try? session.setCategory(.playAndRecord, mode: .default,
                                      options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
             try? session.setActive(true)
@@ -383,7 +420,24 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 }
                 tapInstalled = true
             }
-            try? engine.start()
+            do { try engine.start() } catch {
+                if tapInstalled {
+                    engine.inputNode.removeTap(onBus: 0)
+                    tapInstalled = false
+                }
+                HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
+                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                return
+            }
+            guard engine.isRunning else {
+                if tapInstalled {
+                    engine.inputNode.removeTap(onBus: 0)
+                    tapInstalled = false
+                }
+                HealthMon.fail(.mic, "Microphone unavailable")
+                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                return
+            }
             Relay.shared.sendJSON(["type": "mic", "on": true])
         } else {
             guard engine.isRunning || tapInstalled else { return }
@@ -458,7 +512,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     private func vadEvent(_ state: String, _ seconds: Double) {
-        if state == "start" { MicGate.shared.extend() }
+        if state == "start" {
+            MicGate.shared.extend()
+            if !MicGate.shared.listening { Clips.shared.newSession() }
+        }
         Relay.shared.sendJSON(["type": "vad", "state": state, "seconds": seconds,
                                "level": Double(noiseFloor), "t": Date().timeIntervalSince1970])
         if state == "start", Settings.shared.vadAlert {
@@ -506,14 +563,21 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                                "feature": "geofence", "ok": true, "at": Date().timeIntervalSince1970])
     }
 
+    private var hasVideoInput: Bool {
+        capture.inputs.contains { ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.video) == true }
+    }
+
     private func configureCamera() {
-        guard !configured else { return }
+        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+        if configured, hasVideoInput { return }
         capture.beginConfiguration()
         capture.sessionPreset = .medium
         attachCamera(cameraPosition)
-        if capture.canAddOutput(photoOut) { capture.addOutput(photoOut) }
+        if !capture.outputs.contains(where: { $0 === photoOut }), capture.canAddOutput(photoOut) {
+            capture.addOutput(photoOut)
+        }
         capture.commitConfiguration()
-        configured = true
+        configured = hasVideoInput
     }
 
     private func attachCamera(_ pos: AVCaptureDevice.Position) {
@@ -542,9 +606,59 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
+    private func cameraLive(_ on: Bool, _ reason: String = "") {
+        var m: [String: Any] = ["type": "camera", "live": on]
+        if !reason.isEmpty { m["reason"] = reason }
+        Relay.shared.sendJSON(m)
+    }
+
+    private func cameraSnap(_ ok: Bool, _ reason: String = "") {
+        var m: [String: Any] = ["type": "camera", "snap": ok]
+        if !reason.isEmpty { m["reason"] = reason }
+        Relay.shared.sendJSON(m)
+    }
+
     func startLive() {
+        guard Settings.shared.isOn(.camera) else {
+            cameraLive(false, "camera disabled")
+            return
+        }
+        guard Settings.shared.isOn(.liveCamera) else { return }
+        guard !videoOn else { return }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            beginLive()
+        case .notDetermined:
+            guard !livePending else { return }
+            livePending = true
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
+                DispatchQueue.main.async {
+                    guard let self, self.livePending else { return }
+                    self.livePending = false
+                    guard Settings.shared.isOn(.camera), Settings.shared.isOn(.liveCamera) else { return }
+                    if ok { self.beginLive() }
+                    else {
+                        HealthMon.fail(.camera, "Camera permission denied")
+                        self.cameraLive(false, "camera permission denied")
+                    }
+                }
+            }
+        default:
+            HealthMon.fail(.camera, "Camera permission denied")
+            cameraLive(false, "camera permission denied")
+        }
+    }
+
+    private func beginLive() {
         guard Settings.shared.isOn(.camera), Settings.shared.isOn(.liveCamera), !videoOn else { return }
+        configureCamera()
+        guard configured else {
+            HealthMon.fail(.camera, "Camera unavailable")
+            cameraLive(false, "camera unavailable")
+            return
+        }
         videoOn = true
+        Relay.shared.sendJSON(["type": "camera", "live": true])
         camQ.async {
             self.capture.beginConfiguration()
             self.videoOut.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
@@ -553,12 +667,26 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             if self.capture.canAddOutput(self.videoOut) { self.capture.addOutput(self.videoOut) }
             self.capture.commitConfiguration()
             if !self.capture.isRunning { self.capture.startRunning() }
+            if !self.capture.isRunning {
+                DispatchQueue.main.async {
+                    guard self.videoOn else { return }
+                    self.videoOn = false
+                    HealthMon.fail(.camera, "Live camera unavailable")
+                    self.cameraLive(false, "camera unavailable")
+                }
+            }
         }
     }
 
     func stopLive() {
-        guard videoOn else { return }
+        let pending = livePending
+        livePending = false
+        guard videoOn else {
+            if pending { cameraLive(false) }
+            return
+        }
         videoOn = false
+        Relay.shared.sendJSON(["type": "camera", "live": false])
         camQ.async {
             guard self.capture.outputs.contains(self.videoOut) else { return }
             self.capture.beginConfiguration()
@@ -569,20 +697,49 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     func snap() {
-        guard Settings.shared.isOn(.camera), Settings.shared.inWindow(), !snapping else { return }
+        guard Settings.shared.isOn(.camera) else { cameraSnap(false, "camera disabled"); return }
+        guard Settings.shared.inWindow() else { cameraSnap(false, "outside schedule"); return }
+        let auth = AVCaptureDevice.authorizationStatus(for: .video)
+        if auth == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
+                DispatchQueue.main.async {
+                    if ok { self?.snap() }
+                    else {
+                        HealthMon.fail(.camera, "Camera permission denied")
+                        self?.cameraSnap(false, "camera permission denied")
+                    }
+                }
+            }
+            return
+        }
+        guard auth == .authorized else {
+            HealthMon.fail(.camera, "Camera permission denied")
+            cameraSnap(false, "camera permission denied")
+            return
+        }
+        guard !snapping else { return }
+        configureCamera()
+        guard configured else {
+            HealthMon.fail(.camera, "Camera unavailable")
+            cameraSnap(false, "camera unavailable")
+            return
+        }
         snapping = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.snapping else { return }
             self.snapping = false
             self.camQ.async { if self.capture.isRunning { self.capture.stopRunning() } }
             HealthMon.fail(.camera, "Snap timed out")
+            self.cameraSnap(false, "Snap timed out")
         }
         camQ.async {
             if !self.capture.isRunning { self.capture.startRunning() }
             self.camQ.asyncAfter(deadline: .now() + 0.25) {
                 guard self.capture.isRunning else {
                     self.snapping = false
-                    HealthMon.fail(.camera, "Capture session not running"); return
+                    HealthMon.fail(.camera, "Capture session not running")
+                    self.cameraSnap(false, "Capture session not running")
+                    return
                 }
                 self.photoOut.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
             }
@@ -592,17 +749,24 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     func photoOutput(_ o: AVCapturePhotoOutput, didFinishProcessingPhoto p: AVCapturePhoto, error: Error?) {
         snapping = false
         camQ.async { if self.capture.isRunning, !self.videoOn { self.capture.stopRunning() } }
-        if let e = error { HealthMon.fail(.camera, e.localizedDescription); return }
-        guard let d = p.fileDataRepresentation() else { HealthMon.fail(.camera, "No JPEG data"); return }
+        if let e = error {
+            HealthMon.fail(.camera, e.localizedDescription)
+            cameraSnap(false, e.localizedDescription)
+            return
+        }
+        guard let d = p.fileDataRepresentation() else {
+            HealthMon.fail(.camera, "No JPEG data")
+            cameraSnap(false, "No JPEG data")
+            return
+        }
         Outbox.shared.send(["type": "photo", "b64": d.base64EncodedString(), "t": Date().timeIntervalSince1970])
     }
 
     private func startWatchdog() {
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard Settings.shared.isOn(.watchdog) else { return }
-            if Settings.shared.isOn(.mic), !MicGate.shared.listening,
-               MicGate.shared.mode == .always, !MicGate.shared.manualStop,
-               !(self?.engine.isRunning ?? true) {
+            if MicGate.shared.shouldRun, !MicGate.shared.listening,
+               !MicGate.shared.manualStop, !(self?.engine.isRunning ?? true) {
                 self?.setMic(true)
             }
             if Settings.shared.isOn(.camera), self?.snapping == true, !(self?.capture.isRunning ?? true) {

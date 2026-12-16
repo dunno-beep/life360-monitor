@@ -35,11 +35,13 @@ enum Crypto {
         guard dir <= 3 else { return nil }
         let n = raw.subdata(in: 1..<9).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).bigEndian }
         lock.lock(); defer { lock.unlock() }
-        let seen = last[dir] ?? 0
+        let floor = UInt64((UserDefaults(suiteName: Config.appGroup)?.double(forKey: "rctr.\(dir)") ?? 0))
+        let seen = max(last[dir] ?? 0, floor)
         guard n > seen || seen - n >= window else { return nil }
         guard let box = try? AES.GCM.SealedBox(combined: raw.dropFirst(9)),
               let p = try? AES.GCM.open(box, using: derive(dir, n)) else { return nil }
         last[dir] = max(seen, n)
+        UserDefaults(suiteName: Config.appGroup)?.set(Double(last[dir] ?? n), forKey: "rctr.\(dir)")
         return String(data: p, encoding: .utf8)
     }
 

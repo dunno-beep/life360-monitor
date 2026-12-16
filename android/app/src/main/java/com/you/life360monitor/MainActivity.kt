@@ -41,6 +41,10 @@ class MainActivity : Activity() {
     }
     @JavascriptInterface fun save(name: String, text: String) { write(name, text.toByteArray(Charsets.UTF_8), "application/json") }
     @JavascriptInterface fun saveB64(name: String, b64: String) { write(name, Base64.decode(b64, Base64.DEFAULT), "image/jpeg") }
+    @JavascriptInterface fun saveClip(name: String, b64: String) {
+      val safe = name.substringAfterLast('/').substringAfterLast('\\').ifEmpty { "clip.wav" }
+      write(safe, Base64.decode(b64, Base64.DEFAULT), "audio/wav", "clips")
+    }
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
     @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }

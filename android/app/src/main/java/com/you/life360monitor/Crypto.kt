@@ -17,6 +17,22 @@ object Crypto {
 
     @Volatile private var upCount = 0L
     private val downSeen = LongArray(4)
+    private var prefs: android.content.SharedPreferences? = null
+
+    fun loadSeen(p: android.content.SharedPreferences) {
+        prefs = p
+        upCount = p.getLong("mup", 0L)
+        for (i in 0..3) downSeen[i] = p.getLong("mseen" + i, 0L)
+    }
+
+    @Synchronized
+    private fun saveSeen() {
+        val p = prefs ?: return
+        val e = p.edit()
+        e.putLong("mup", upCount)
+        for (i in 0..3) e.putLong("mseen" + i, downSeen[i])
+        e.commit()
+    }
 
     private fun derive(dir: Byte, n: Long): ByteArray {
         val salt = ByteBuffer.allocate(9).put(dir).putLong(n).array()
@@ -37,7 +53,9 @@ object Crypto {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derive(dir, upCount), "AES"), GCMParameterSpec(128, iv))
             val ct = c.doFinal(plain.toByteArray())
-            Base64.encodeToString(ByteBuffer.allocate(9).put(dir).putLong(upCount).array() + iv + ct, Base64.NO_WRAP)
+            val out = Base64.encodeToString(ByteBuffer.allocate(9).put(dir).putLong(upCount).array() + iv + ct, Base64.NO_WRAP)
+            saveSeen()
+            out
         } catch (e: Exception) { null }
     }
 
@@ -56,6 +74,7 @@ object Crypto {
                    GCMParameterSpec(128, raw.copyOfRange(9, 21)))
             val plain = String(c.doFinal(raw, 21, raw.size - 21))
             downSeen[dir.toInt()] = maxOf(seen, n)
+            saveSeen()
             plain
         } catch (e: Exception) { null }
     }

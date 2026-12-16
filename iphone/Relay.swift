@@ -24,6 +24,7 @@ final class Relay {
             self?.handle(m, source: "sock")
         }
         Mqtt.shared.onUp = { Outbox.shared.flush() }
+        Sock.shared.onUp = { Outbox.shared.flush() }
         Mqtt.shared.start()
         Sock.shared.start()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
@@ -34,6 +35,10 @@ final class Relay {
             HealthMon.fail(.pushAlerts, "payload proto \(p) newer than \(proto)")
         }
         if let d = m["dev"] as? String, d != Dev.id { return }
+        if m["type"] as? String == "ack", let id = m["id"] as? String {
+            Outbox.shared.ack(id)
+            return
+        }
         if let cmd = m["cmd"] as? String, !cmd.isEmpty {
             let now = Date()
             let sig = cmd + ":" + String(describing: m["seconds"] ?? "") + ":" + String(describing: m["type"] ?? "")
@@ -83,6 +88,18 @@ final class Relay {
         if Sock.shared.isUp { Sock.shared.send(e) }
         else if Mqtt.shared.isReady { Mqtt.shared.publish(e) }
         else { Sock.shared.send(e) }
+    }
+
+    func sendTracked(_ o: [String: Any], completion: @escaping (Bool) -> Void) {
+        var body = o
+        body["proto"] = proto
+        if body["dev"] == nil { body["dev"] = Dev.id }
+        guard let d = try? JSONSerialization.data(withJSONObject: body),
+              let s = String(data: d, encoding: .utf8),
+              let e = Crypto.seal(s) else { completion(false); return }
+        if Sock.shared.isUp { Sock.shared.sendTracked(e, completion: completion) }
+        else if Mqtt.shared.isReady { Mqtt.shared.publishTracked(e, completion: completion) }
+        else { completion(false) }
     }
 
     private func sendSockOnly(_ o: [String: Any]) {

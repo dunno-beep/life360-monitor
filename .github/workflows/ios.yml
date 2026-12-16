@@ -13,6 +13,13 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: install relay deps
+        run: cd server && npm ci
+      - name: behavioral tests
+        run: node --test tests/*.test.mjs
       - run: brew install xcodegen
       - name: stamp build number
         run: |

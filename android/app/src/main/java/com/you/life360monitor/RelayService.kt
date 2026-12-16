@@ -45,6 +45,7 @@ class RelayService : Service() {
             .digest(BuildConfig.TOKEN.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
         if (prefs.getString("toktag", "") != tag) prefs.edit().clear().putString("toktag", tag).apply()
         RelayCrypto.loadSeen(prefs)
+        Crypto.loadSeen(prefs)
 
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "life360monitor:relay")
@@ -90,11 +91,29 @@ class RelayService : Service() {
                     val p = msg?.payload ?: return
                     if (topic != null && topic.endsWith("/bin")) {
                         pushBin(p)
+                        srv?.broadcastBinary(p)
                         return
                     }
                     val plain = Crypto.open(String(p)) ?: return
-                    if (handleNative(plain)) return
+                    val o = try { JSONObject(plain) } catch (e: Exception) { null }
+                    val id = o?.optString("id") ?: ""
+                    if (id.isNotEmpty() && srv?.firstSeen(id) == false) {
+                        send(JSONObject().put("type", "ack").put("id", id).toString())
+                        return
+                    }
+                    if (handleNative(plain)) {
+                        if (id.isNotEmpty()) {
+                            srv?.saveSeenIds()
+                            send(JSONObject().put("type", "ack").put("id", id).toString())
+                        }
+                        return
+                    }
                     pushText(plain)
+                    srv?.broadcast(plain)
+                    if (id.isNotEmpty()) {
+                        srv?.saveSeenIds()
+                        send(JSONObject().put("type", "ack").put("id", id).toString())
+                    }
                 }
             })
             client = c
@@ -140,8 +159,7 @@ class RelayService : Service() {
             w.post { w.evaluateJavascript("__frame('" + b64 + "')", null) }
             return
         }
-        val body = if (d[0] == 0x00.toByte()) d.copyOfRange(1, d.size) else d
-        val b64 = Base64.encodeToString(body, Base64.NO_WRAP)
+        val b64 = Base64.encodeToString(d, Base64.NO_WRAP)
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
     }
 

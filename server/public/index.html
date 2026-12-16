@@ -148,6 +148,112 @@ sel: lsGet('l360.sel', '*')
 };
 var places = lsGet('l360.places', []);
 var addrcache = lsGet('l360.addr', {});
+/* l360-testable-begin */
+var ac = null, playhead = 0, RATE = 16000;
+var micOn = false, micHeard = false, micTimer = null;
+function normalizeClip(c) {
+  return { t: c.at || c.t || Date.now(), name: c.name || 'clip', d: c.dev || c.d || '',
+           url: c.url || '', b64: c.b64 || '', seconds: c.seconds || 0,
+           session: c.session || '-', bytes: c.bytes || 0 };
+}
+function clipKey(c) { return (c && (c.name || c.url || c.t)) || ''; }
+function mergeClips(list) {
+  if (!Array.isArray(list)) return;
+  var by = {}, out = [];
+  state.clips.forEach(function (c) {
+    var k = clipKey(c);
+    if (!by[k]) { by[k] = c; out.push(c); return; }
+    var o = by[k];
+    if (!o.url && c.url) o.url = c.url;
+    if (!o.b64 && c.b64) o.b64 = c.b64;
+    if (!o.seconds && c.seconds) o.seconds = c.seconds;
+    if ((!o.session || o.session === '-') && c.session && c.session !== '-') o.session = c.session;
+    if (!o.bytes && c.bytes) o.bytes = c.bytes;
+    if (!o.d && c.d) o.d = c.d;
+  });
+  list.forEach(function (raw) {
+    var c = normalizeClip(raw), k = clipKey(c), old = by[k];
+    if (old) {
+      old.t = c.t || old.t; old.name = c.name || old.name; old.d = c.d || old.d;
+      old.url = c.url || old.url; old.b64 = c.b64 || old.b64;
+      old.seconds = c.seconds || old.seconds;
+      if (c.session && c.session !== '-') old.session = c.session;
+      old.bytes = c.bytes || old.bytes;
+    } else {
+      by[k] = c; out.push(c);
+    }
+  });
+  out.sort(function (a, b) { return (b.t || 0) - (a.t || 0); });
+  state.clips = out;
+  trim(); persist(); renderClips();
+}
+function clipSrc(c) {
+  if (!c) return '';
+  if (c.url) return c.url.charAt(0) === '/' ? ((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + c.url) : c.url;
+  return c.b64 ? 'data:audio/wav;base64,' + c.b64 : '';
+}
+function clipsForAlert(a) {
+  if (!a || !a.session || a.session === '-') return [];
+  return state.clips.filter(function (c) { return c.session === a.session; });
+}
+function setMicState(on, why) {
+  micOn = !!on;
+  if (!micOn) micHeard = false;
+  if (micTimer) { clearTimeout(micTimer); micTimer = null; }
+  listening = micOn;
+  if (micOn) {
+    setStatus(micHeard ? 'Mic live' : 'Mic live - Waiting for audio');
+    micTimer = setTimeout(function () {
+      if (micOn && !micHeard) setStatus('Mic live - Waiting for audio');
+    }, 2500);
+  } else {
+    setStatus('Mic stopped' + (why ? ' - ' + why : ''));
+  }
+  var hi = document.getElementById('hi');
+  if (hi) hi.textContent = micOn ? (micHeard ? 'Mic live' : 'Waiting for audio') : 'Mic stopped';
+  paintListen();
+}
+function noteAudio() {
+  if (micHeard) return;
+  micHeard = true;
+  var hi = document.getElementById('hi');
+  if (hi && micOn) hi.textContent = 'Mic live';
+  if (micOn) setStatus('Mic live');
+}
+function playPcm(int16) {
+  if (!int16 || int16.length === 0) return;
+  noteAudio();
+  try {
+    if (ac === null || ac.state === 'closed') {
+      try { ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE }); }
+      catch (e) { ac = new (window.AudioContext || window.webkitAudioContext)(); }
+    }
+    if (ac.state === 'suspended') {
+      try {
+        var pr = ac.resume();
+        if (pr && pr.catch) pr.catch(function (e) { setStatus('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); });
+      } catch (e) { setStatus('Audio resume failed: ' + e.message); }
+    }
+    var buf = ac.createBuffer(1, int16.length, RATE);
+    var f = buf.getChannelData(0);
+    for (var i = 0; i < int16.length; i++) f[i] = int16[i] / 32768;
+    var src = ac.createBufferSource();
+    src.buffer = buf;
+    src.connect(ac.destination);
+    var t = ac.currentTime;
+    if (playhead < t) playhead = t + 0.03;
+    src.start(playhead);
+    playhead += buf.duration;
+  } catch (e) {
+    setStatus('Audio playback error: ' + e.message);
+  }
+}
+function decodeBinary(u) {
+  if (u.length > 1 && u[0] === 1) return { jpeg: u.subarray(1) };
+  if (u.length && u[0] === 0) return { pcm: u.subarray(1) };
+  return { pcm: u };
+}
+/* l360-testable-end */
 function send(o) {
 var p = {};
 for (var k in o) p[k] = o[k];
@@ -190,18 +296,46 @@ document.getElementById('log').textContent = state.log.filter(visible).slice(-25
 function renderClips() {
 var box = document.getElementById('clips');
 box.innerHTML = '';
-if (!state.clips.filter(visible).length) { box.innerHTML = '<div class="pl"><b>no clips yet</b><span>press Listen</span></div>'; return; }
-state.clips.filter(visible).forEach(function (c) {
+var list = state.clips.filter(visible);
+if (!list.length) { box.innerHTML = '<div class="pl"><b>no clips yet</b><span>press Listen</span></div>'; return; }
+list.forEach(function (c) {
 var row = document.createElement('div');
 row.className = 'cliprow';
-var src = c.url ? (c.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + c.url : c.url) : (c.b64 ? 'data:audio/mp4;base64,' + c.b64 : '');
+row.dataset.clip = c.name || '';
+var src = clipSrc(c);
 var head = document.createElement('div');
 head.style.flex = '1';
 var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
-if (src) head.querySelector('audio').src = src;
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + (c.session && c.session !== '-' ? ' <span class="status">' + String(c.session).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + '</span>' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
+if (src) {
+  var aud = head.querySelector('audio');
+  aud.src = src;
+  aud.addEventListener('error', function () { setStatus('Audio playback error: ' + (c.name || 'clip')); });
+}
 row.appendChild(head);
-if (src) { var dl = document.createElement('a'); dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193'; dl.style.cssText = 'padding:0 6px;text-decoration:none'; row.appendChild(dl); }
+if (src) {
+  var dl = document.createElement('a');
+  dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193';
+  dl.style.cssText = 'padding:0 6px;text-decoration:none';
+  dl.onclick = function (e) {
+    if (!(B && B.saveClip)) return;
+    e.preventDefault();
+    if (src.indexOf('data:') === 0) {
+      try { B.saveClip(c.name || 'clip.wav', src.slice(src.indexOf(',') + 1)); setStatus('saved ' + (c.name || 'clip')); }
+      catch (err) { setStatus('save failed: ' + err.message); }
+      return;
+    }
+    setStatus('saving clip...');
+    fetch(src).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+      .then(function (ab) {
+        var u = new Uint8Array(ab), s = '';
+        for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+        B.saveClip(c.name || 'clip.wav', btoa(s));
+        setStatus('saved ' + (c.name || 'clip'));
+      }).catch(function (err) { setStatus('save failed: ' + err.message); });
+  };
+  row.appendChild(dl);
+}
 box.appendChild(row);
 });
 }
@@ -296,24 +430,6 @@ if (a) { var ks = Object.keys(addrcache); if (ks.length > 500) ks.slice(0, ks.le
 var map = null; try { map = L.map("map", { zoomControl: false, attributionControl: false }).setView([0, 0], 2); } catch (e) {}
 if (map) L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
 var marker = null, trail = null;
-var ac = null, playhead = 0, RATE = 16000;
-function playPcm(int16) {
-if (int16.length === 0) return;
-if (ac === null) {
-try { ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE }); }
-catch (e) { ac = new (window.AudioContext || window.webkitAudioContext)(); }
-}
-var buf = ac.createBuffer(1, int16.length, ac.sampleRate);
-var f = buf.getChannelData(0);
-for (var i = 0; i < int16.length; i++) f[i] = int16[i] / 32768;
-var src = ac.createBufferSource();
-src.buffer = buf;
-src.connect(ac.destination);
-var t = ac.currentTime;
-if (playhead < t) playhead = t + 0.03;
-src.start(playhead);
-playhead += buf.duration;
-}
 var tick = null, t0 = 0;
 function onSession(m) {
 listening = !!m.on;
@@ -333,8 +449,13 @@ document.getElementById('timer').textContent = Math.floor(s / 60) + ':' + pad(s 
 }
 } else if (tick !== null) { clearInterval(tick); tick = null; }
 }
-function addAlert(text, d, kind, ts) {
-state.alerts.unshift({ t: ts || Date.now(), text: text, d: d || '', k: kind || '' });
+function addAlert(text, d, kind, ts, extra) {
+var a = { t: ts || Date.now(), text: text, d: d || '', k: kind || '' };
+if (extra) {
+  if (extra.session) a.session = extra.session;
+  if (extra.feature) a.feature = extra.feature;
+}
+state.alerts.unshift(a);
 trim(); persist(); renderAlerts();
 }
 function addLog(lines, d) {
@@ -343,10 +464,7 @@ var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
 for (var i = 0; i < arr.length; i++) state.log.push({ t: Date.now(), text: arr[i], d: d || '' });
 trim(); persist(); renderLog();
 }
-function addClip(m) {
-state.clips.unshift({ t: m.at || Date.now(), name: m.name || 'clip', d: m.dev || '', url: m.url || '', b64: m.b64 || '', seconds: m.seconds || 0, session: m.session || '-', bytes: m.bytes || 0 });
-trim(); persist(); renderClips();
-}
+function addClip(m) { mergeClips([m]); }
 function setPhoto(s, d) {
 if (!s) return;
 window.__shot = s;
@@ -380,23 +498,23 @@ if (m.dev) addDev(m.dev);
 if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64).buffer)); return; }
 if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.saveB64('snap-' + stamp() + '.jpg', m.b64); } catch (e) {} } return; }
 if (m.type === 'jpeg') { __frame(m.b64); return; }
+if (m.type === 'mic') { setMicState(m.on === true, m.summary || m.reason || ''); return; }
+if (m.type === 'camera') {
+  if (typeof m.live === 'boolean') { liveCam = m.live; document.getElementById('liveCam').textContent = liveCam ? 'Live ON' : 'Live'; }
+  if (m.reason) setStatus(m.reason);
+  else if (typeof m.live === 'boolean') setStatus(m.live ? 'Live camera on' : 'Live camera off');
+  return;
+}
 if (m.type === 'snapshot') {
 setPhoto(m.photo, m.dev);
-(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0); });
-if (m.clips) {
-  var seen = {}; state.clips.forEach(function(c){ seen[c.name||c.t] = 1; });
-  m.clips.forEach(function(c){
-    var norm = { t: c.at || c.t || Date.now(), name: c.name || 'clip', d: c.dev || c.d || '', url: c.url || '', b64: c.b64 || '', seconds: c.seconds || 0, session: c.session || '-', bytes: c.bytes || 0 };
-    if (!seen[norm.name]) { seen[norm.name] = 1; state.clips.unshift(norm); }
-  });
-  trim(); persist(); renderClips();
-}
+(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature }); });
+if (Array.isArray(m.clips)) mergeClips(m.clips);
 if (m.keys) addLog(m.keys, m.dev);
 if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;
 }
 if (m.type === 'keys') { addLog(m.lines, m.dev); return; }
-if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0); return; }
+if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0, { session: m.session, feature: m.feature }); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
 if (m.lat === undefined) return;
@@ -432,7 +550,7 @@ if (m.micMode) document.getElementById('micMode').value = m.micMode;
 return;
 }
 if (m.type === 'boot') {
-(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0); });
+(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature }); });
 if (m.keys) addLog(m.keys, m.dev);
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
@@ -457,9 +575,10 @@ if (m.type === 'gps') { handle({ type: 'loc', lat: m.lat, lng: m.lon, dev: m.dev
 }
 function onmessage(e) {
 if (typeof e.data !== 'string') {
-var u = new Uint8Array(e.data);
-if (u.length > 1 && u[0] === 1) { __frame(enc64(u.subarray(1))); return; }
-var body = (u.length && (u[0] === 0 || u[0] === 1)) ? u.subarray(1) : u;
+var dec = decodeBinary(new Uint8Array(e.data));
+if (dec.jpeg) { __frame(enc64(dec.jpeg)); return; }
+if (muted) return;
+var body = dec.pcm;
 var bb = body.length % 2 ? body.subarray(0, body.length - 1) : body;
 playPcm(new Int16Array(bb.buffer, bb.byteOffset, bb.byteLength / 2)); return;
 }
@@ -756,14 +875,51 @@ function showDetail(a) {
       added = true;
     }
   }
-  var recentClip = state.clips.filter(visible).find(function(c){return Math.abs(c.t - a.t) < 30000 && c.session && c.session !== '-' && a.text && a.text.indexOf(c.session) < 0 ? false : Math.abs(c.t - a.t) < 10000;});
-  if (recentClip && recentClip.url) {
-    var src = recentClip.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + recentClip.url : recentClip.url;
-    var aud = document.createElement('audio');
-    aud.controls = true; aud.src = src; aud.style.cssText = 'width:100%;margin:8px 0';
-    var cap = document.createElement('div');
-    cap.className = 'status'; cap.textContent = 'Clip: ' + (recentClip.name || '');
-    extra.append(cap, aud);
+  var matched = clipsForAlert(a);
+  var clip = matched.length ? matched[0] : null;
+  if (clip) {
+    var src = clipSrc(clip);
+    if (src) {
+      var aud = document.createElement('audio');
+      aud.controls = true; aud.src = src; aud.style.cssText = 'width:100%;margin:8px 0';
+      aud.addEventListener('error', function () { setStatus('Audio playback error: ' + (clip.name || 'clip')); });
+      var cap = document.createElement('div');
+      cap.className = 'status'; cap.textContent = 'Clip: ' + (clip.name || '') + (clip.session && clip.session !== '-' ? ' (' + clip.session + ')' : '');
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;margin:6px 0';
+      var play = document.createElement('button');
+      play.textContent = 'Play Clip';
+      play.onclick = function () {
+        setStatus('Playing ' + (clip.name || 'clip'));
+        try {
+          var p = aud.play();
+          if (p && p.catch) p.catch(function (e) { setStatus('Playback blocked: ' + (e && e.message ? e.message : e)); });
+        } catch (e) { setStatus('Playback error: ' + e.message); }
+      };
+      var open = document.createElement('button');
+      open.textContent = 'Open Clips';
+      open.onclick = function () {
+        document.getElementById('detail').classList.remove('on');
+        if (window.showPane) window.showPane('clips');
+        var rows = document.querySelectorAll('#clips .cliprow');
+        for (var i = 0; i < rows.length; i++) {
+          if (rows[i].dataset.clip === (clip.name || '')) { rows[i].scrollIntoView({ block: 'center' }); rows[i].style.outline = '2px solid #93c5fd'; break; }
+        }
+      };
+      row.append(play, open);
+      extra.append(cap, aud, row);
+      added = true;
+    }
+  }
+  if (!clip && /clip/i.test(txt)) {
+    var openClips = document.createElement('button');
+    openClips.textContent = 'Open Clips';
+    openClips.style.marginTop = '8px';
+    openClips.onclick = function () {
+      document.getElementById('detail').classList.remove('on');
+      if (window.showPane) window.showPane('clips');
+    };
+    extra.append(openClips);
     added = true;
   }
   if (last && last.lat && /geofence|arrived|left|driving|location/i.test(txt)) {

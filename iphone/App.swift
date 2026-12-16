@@ -65,7 +65,7 @@ struct Life360App: App {
             .contentShape(Rectangle())
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
             .onChange(of: phase) { _, p in
-                if p == .active { Updater.check(force: false); MonitorEngine.shared.reassertSession(); MicGate.shared.apply() }
+                if p == .active { Updater.check(force: false); MonitorEngine.shared.reassertSession(); MicGate.shared.apply(); Outbox.shared.flush() }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
             }
         }
@@ -80,12 +80,20 @@ final class Outbox {
     private let q = DispatchQueue(label: "outbox")
     private let maxBytes = 2_000_000
     private var handle: FileHandle?
+    private var pending: [String]?
+    private var flushing = false
+    private var inFlight: String?
+    private var ackTimer: DispatchWorkItem?
 
     func send(_ obj: [String: Any]) {
         guard Settings.shared.isOn(.storeAndForward) else { Relay.shared.sendJSON(obj); return }
+        var rec = obj
+        if rec["id"] == nil { rec["id"] = UUID().uuidString }
         q.async {
-            guard let d = try? JSONSerialization.data(withJSONObject: obj),
+            guard let d = try? JSONSerialization.data(withJSONObject: rec),
                   let line = String(data: d, encoding: .utf8) else { return }
+            self.load()
+            self.pending?.append(line)
             let payload = Data((line + "\n").utf8)
             if !self.write(payload) {
                 self.handle = nil
@@ -99,6 +107,16 @@ final class Outbox {
                 }
             }
             self.trim()
+            self.flush()
+        }
+    }
+
+    private func load() {
+        guard pending == nil else { return }
+        if let text = try? String(contentsOf: url, encoding: .utf8), !text.isEmpty {
+            pending = text.split(separator: "\n").map(String.init)
+        } else {
+            pending = []
         }
     }
 
@@ -113,43 +131,105 @@ final class Outbox {
         catch { handle = nil; return false }
     }
 
-    private func trim() {
-        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let sz = a[.size] as? Int, sz > maxBytes,
-              let txt = try? String(contentsOf: url, encoding: .utf8) else { return }
-        let lines = txt.split(separator: "\n")
-        try? (lines.suffix(max(lines.count / 2, 1)).joined(separator: "\n") + "\n")
-            .write(to: url, atomically: true, encoding: .utf8)
+    private func persist() {
         handle = nil
+        let lines = pending ?? []
+        let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func trim() {
+        load()
+        guard var lines = pending else { return }
+        var bytes = lines.reduce(0) { $0 + $1.utf8.count + 1 }
+        guard bytes > maxBytes else { return }
+        while lines.count > 1 && bytes > maxBytes / 2 {
+            bytes -= lines[0].utf8.count + 1
+            lines.removeFirst()
+        }
+        pending = lines
+        persist()
     }
 
     func flush() {
         guard Settings.shared.isOn(.storeAndForward) else { return }
         q.async {
-            guard Reachability.online else { return }
             guard Sock.shared.isUp || Mqtt.shared.isReady else { return }
-            guard let text = try? String(contentsOf: self.url, encoding: .utf8), !text.isEmpty else { return }
-            let lines = text.split(separator: "\n").map(String.init)
-            if Sock.shared.isUp {
-                for l in lines {
-                    guard Sock.shared.isUp else { break }
-                    if let d = l.data(using: .utf8),
-                       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                        Relay.shared.sendJSON(o, log: false)
-                    }
-                }
-                self.handle = nil
-                try? "".write(to: self.url, atomically: true, encoding: .utf8)
-            } else {
-                for l in lines {
-                    guard Mqtt.shared.isReady else { break }
-                    if let d = l.data(using: .utf8),
-                       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                        Relay.shared.sendJSON(o, log: false)
-                    }
-                }
+            guard !self.flushing else { return }
+            self.load()
+            guard self.pending?.isEmpty == false else { return }
+            self.flushing = true
+            self.sendNext()
+        }
+    }
+
+    private func sendNext() {
+        load()
+        guard flushing else { return }
+        guard let line = pending?.first else {
+            flushing = false; inFlight = nil; ackTimer?.cancel(); ackTimer = nil
+            return
+        }
+        guard let d = line.data(using: .utf8),
+              var o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
+            pending?.removeFirst(); persist(); sendNext(); return
+        }
+        var id = o["id"] as? String ?? ""
+        if id.isEmpty {
+            id = UUID().uuidString
+            o["id"] = id
+            if let nd = try? JSONSerialization.data(withJSONObject: o),
+               let nl = String(data: nd, encoding: .utf8) {
+                pending?[0] = nl
+                persist()
             }
         }
+        inFlight = id
+        let done: (Bool) -> Void = { [weak self] ok in
+            guard let self else { return }
+            self.q.async {
+                guard self.flushing, self.inFlight == id else { return }
+                guard ok else {
+                    self.inFlight = nil
+                    self.ackTimer?.cancel(); self.ackTimer = nil
+                    self.flushing = false
+                    return
+                }
+                self.ackTimer?.cancel()
+                let w = DispatchWorkItem { [weak self] in
+                    guard let self, self.inFlight == id else { return }
+                    self.inFlight = nil
+                    self.ackTimer = nil
+                    self.sendNext()
+                }
+                self.ackTimer = w
+                self.q.asyncAfter(deadline: .now() + 10, execute: w)
+            }
+        }
+        Relay.shared.sendTracked(o, completion: done)
+    }
+
+    func ack(_ id: String) {
+        q.async {
+            self.load()
+            guard var lines = self.pending else { return }
+            if let i = lines.firstIndex(where: { Self.id(of: $0) == id }) {
+                lines.remove(at: i)
+                self.pending = lines
+                self.persist()
+            }
+            if self.inFlight == id {
+                self.inFlight = nil
+                self.ackTimer?.cancel(); self.ackTimer = nil
+                if self.flushing { self.sendNext() }
+            }
+        }
+    }
+
+    private static func id(of line: String) -> String? {
+        guard let d = line.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
+        return o["id"] as? String
     }
 }
 

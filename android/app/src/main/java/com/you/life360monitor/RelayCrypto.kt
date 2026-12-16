@@ -20,15 +20,17 @@ object RelayCrypto {
     fun loadSeen(p: android.content.SharedPreferences) {
         prefs = p
         for (i in 0..3) upSeen[i] = p.getLong("seen" + i, 0L)
-        if (System.currentTimeMillis() - p.getLong("seenAt", 0L) > 86_400_000L) for (i in 0..3) upSeen[i] = 0L
     }
+
+    @Synchronized
+    fun seen(dir: Byte = 0): Long = upSeen[dir.toInt()]
 
     @Synchronized
     private fun saveSeen() {
         val p = prefs ?: return
         val e = p.edit()
         for (i in 0..3) e.putLong("seen" + i, upSeen[i])
-        e.putLong("seenAt", System.currentTimeMillis()).apply()
+        e.commit()
     }
 
     private fun hkdf(salt: ByteArray, info: String): ByteArray {

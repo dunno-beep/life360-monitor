@@ -27,6 +27,84 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pingThread = android.os.HandlerThread("relay-ping").also { it.start() }
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
+    private val seenIds = LinkedHashSet<String>()
+
+    private fun loadSettings(): JSONObject? = try {
+        prefs.getString("settings", null)?.takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
+    } catch (e: Exception) { null }
+
+    private fun saveSettings() {
+        val s = synchronized(lock) { settings?.toString() ?: "{}" }
+        prefs.edit().putString("settings", s).commit()
+    }
+
+    private fun loadClips() {
+        val seen = HashSet<String>()
+        val stored = try { JSONArray(prefs.getString("clips", "[]")) } catch (e: Exception) { JSONArray() }
+        for (i in 0 until stored.length()) {
+            val o = stored.optJSONObject(i) ?: continue
+            val name = o.optString("name")
+            if (name.isEmpty() || !seen.add(name)) continue
+            val f = File(clipsDir, name)
+            if (!f.exists()) continue
+            if (!o.has("at")) o.put("at", f.lastModified())
+            synchronized(lock) { clips.addLast(o) }
+        }
+        clipsDir.listFiles()?.sortedBy { it.lastModified() }?.forEach { f ->
+            if (f.isFile && f.name.endsWith(".wav") && seen.add(f.name)) {
+                val bytes = f.length()
+                val o = JSONObject().put("type", "clip").put("name", f.name)
+                    .put("seconds", ((bytes - 44).coerceAtLeast(0)) / 32000.0)
+                    .put("session", "-").put("bytes", bytes).put("at", f.lastModified())
+                synchronized(lock) { clips.addLast(o) }
+            }
+        }
+        val sorted = synchronized(lock) { clips.sortedByDescending { it.optLong("at") } }
+        synchronized(lock) {
+            clips.clear()
+            sorted.forEach { clips.addLast(it) }
+            while (clips.size > 200) clips.removeLast()
+        }
+    }
+
+    private fun saveClips() {
+        val arr = JSONArray()
+        synchronized(lock) { clips.forEach { arr.put(it) } }
+        prefs.edit().putString("clips", arr.toString()).commit()
+    }
+
+    private fun loadSeenIds() {
+        val arr = try { JSONArray(prefs.getString("seenIds", "[]")) } catch (e: Exception) { JSONArray() }
+        synchronized(lock) {
+            seenIds.clear()
+            for (i in 0 until arr.length()) {
+                val id = arr.optString(i)
+                if (id.isEmpty() || !seenIds.add(id)) continue
+                if (seenIds.size > 2000) {
+                    val it = seenIds.iterator()
+                    if (it.hasNext()) { it.next(); it.remove() }
+                }
+            }
+        }
+    }
+
+    fun saveSeenIds() {
+        val arr = JSONArray()
+        synchronized(lock) { seenIds.forEach { arr.put(it) } }
+        prefs.edit().putString("seenIds", arr.toString()).commit()
+    }
+
+    fun firstSeen(id: String): Boolean {
+        if (id.isEmpty()) return true
+        synchronized(lock) {
+            if (!seenIds.add(id)) return false
+            if (seenIds.size > 2000) {
+                val it = seenIds.iterator()
+                if (it.hasNext()) { it.next(); it.remove() }
+            }
+        }
+        return true
+    }
 
     private val pingRun = object : Runnable {
         override fun run() {
@@ -41,28 +119,36 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
     }
 
-    init { pingHandler.postDelayed(pingRun, 20_000) }
+    init {
+        settings = loadSettings()
+        loadClips()
+        loadSeenIds()
+        pingHandler.postDelayed(pingRun, 20_000)
+    }
 
     fun shutdown() {
         pingHandler.removeCallbacks(pingRun)
         pingThread.quitSafely()
+        saveClips()
+        saveSettings()
         try { stop() } catch (e: Exception) {}
     }
 
     private fun nextDown(): Long = synchronized(lock) {
         down += 1
-        prefs.edit().putLong("down", down).apply()
+        prefs.edit().putLong("down", down).commit()
         down
     }
 
     private fun bearer(s: NanoHTTPD.IHTTPSession): String? =
         s.headers["authorization"]?.replace(Regex("^Bearer +", RegexOption.IGNORE_CASE), "")
 
+    private fun httpToken(s: NanoHTTPD.IHTTPSession): String? =
+        bearer(s) ?: s.parameters["t"]?.firstOrNull() ?: s.parameters["token"]?.firstOrNull()
+
     override fun serveHttp(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val uri = session.uri
-        val tok = bearer(session)
-            ?: session.parameters["t"]?.firstOrNull()
-            ?: session.parameters["token"]?.firstOrNull()
+        val tok = httpToken(session)
         return try {
             when {
                 uri == "/geo" -> geo(session)
@@ -82,7 +168,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val geoCache = HashMap<String, String>()
 
     private fun keys(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        if (bearer(s) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        if (httpToken(s) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val body = HashMap<String, String>()
         try { s.parseBody(body) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
         val o = try { JSONObject(body["postData"] ?: "") } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
@@ -102,7 +188,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                         .put("feature", "keywordTriggers").put("ok", true).put("at", System.currentTimeMillis() / 1000)
                     synchronized(lock) { alerts.addFirst(a); while (alerts.size > 200) alerts.removeLast() }
                     broadcast(a.toString())
-                    synchronized(lock) { device }?.let { d -> d.sendText(RelayCrypto.seal(JSONObject().put("type", "cmd").put("cmd", "listen").put("seconds", 120).toString(), 1, System.currentTimeMillis()) ?: "") }
+                    sendToDevice(JSONObject().put("type", "cmd").put("cmd", "listen").put("seconds", 120).toString())
                 }
             }
         }
@@ -110,7 +196,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun diag(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        val tok = (bearer(s) ?: s.parameters["t"]?.firstOrNull())?.takeIf { it.isNotEmpty() }
+        val tok = httpToken(s)?.takeIf { it.isNotEmpty() }
         if (s.method == NanoHTTPD.Method.POST) {
             if (tok != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
             val body = HashMap<String, String>()
@@ -130,7 +216,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun geo(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        val tok = bearer(s) ?: s.parameters["t"]?.firstOrNull()
+        val tok = httpToken(s)
         if (tok == null || (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL))
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val lat = s.parameters["lat"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
@@ -161,14 +247,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("health", healthMap)
             .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)
             .put("down", down.toString())
-            .put("up", upSeen.get().toString())
+            .put("up", RelayCrypto.seen().toString())
             .put("settings", synchronized(lock) { settings } ?: JSONObject())
             .put("alerts", synchronized(lock) { alerts.size })
             .toString()
     }
 
     private fun upload(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        if (bearer(session) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        if (httpToken(session) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val name = (session.parameters["name"]?.firstOrNull() ?: "clip.wav").substringAfterLast('/')
         val max = 8 * 1024 * 1024
         val declared = session.headers["content-length"]?.toIntOrNull() ?: -1
@@ -207,6 +293,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             clips.addFirst(item)
             while (clips.size > 200) clips.removeLast()
         }
+        saveClips()
         broadcast(item.toString())
         return status(NanoHTTPD.Response.Status.OK)
     }
@@ -218,8 +305,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (bare.isEmpty()) return status(NanoHTTPD.Response.Status.NOT_FOUND)
         val f = File(clipsDir, bare)
         if (!f.exists()) return status(NanoHTTPD.Response.Status.NOT_FOUND)
-        return NanoHTTPD.newFixedLengthResponse(
+        val r = NanoHTTPD.newFixedLengthResponse(
             NanoHTTPD.Response.Status.OK, "audio/wav", f.inputStream(), f.length())
+        r.addHeader("Access-Control-Allow-Origin", "*")
+        return r
     }
 
     private fun asset(uri: String): NanoHTTPD.Response {
@@ -271,11 +360,18 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             total -= f.length(); f.delete()
         }
         synchronized(lock) { clips.removeAll { it.optLong("at") < cut } }
+        saveClips()
     }
 
     private fun snapshot(): String {
         val a = JSONArray()
-        synchronized(lock) { clips.forEach { a.put(it) } }
+        synchronized(lock) {
+            clips.forEach { c ->
+                val o = JSONObject(c.toString())
+                o.put("url", "/clips/" + c.optString("name") + "?t=" + BuildConfig.VIEWER)
+                a.put(o)
+            }
+        }
         val s = JSONObject()
             .put("type", "snapshot")
             .put("online", synchronized(lock) { device != null })
@@ -299,14 +395,33 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         synchronized(lock) { viewers.toList() }.forEach { it.sendText(plain) }
     }
 
-    private fun broadcastBinary(b: ByteArray) {
+    fun broadcastBinary(b: ByteArray) {
         synchronized(lock) { viewers.toList() }.forEach { it.sendBinary(b) }
     }
 
     private fun fromDevice(plain: String) {
         val o = try { JSONObject(plain) } catch (e: Exception) { return }
         val t = o.optString("type")
-        if (t == "settings") settings = o.optJSONObject("values") ?: o
+        val id = o.optString("id")
+        if (id.isNotEmpty() && !firstSeen(id)) {
+            sendToDevice(JSONObject().put("type", "ack").put("id", id).toString())
+            return
+        }
+        if (t == "settings") {
+            val v = o.optJSONObject("values")
+            synchronized(lock) {
+                val s = settings ?: JSONObject().also { settings = it }
+                if (v != null) {
+                    val ks = v.keys()
+                    while (ks.hasNext()) { val k = ks.next(); s.put(k, v.get(k)) }
+                }
+                val ks = o.keys()
+                while (ks.hasNext()) { val k = ks.next()
+                    if (k != "type" && k != "values" && k != "proto" && k != "dev" && k != "id") s.put(k, o.get(k))
+                }
+            }
+            saveSettings()
+        }
         if (t == "photo") photo = o.optString("b64")
         if (t == "gps" || t == "loc") gps = o
         if (t == "alert") {
@@ -316,6 +431,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
         broadcast(plain)
         pushText(plain)
+        if (id.isNotEmpty()) {
+            saveSeenIds()
+            sendToDevice(JSONObject().put("type", "ack").put("id", id).toString())
+        }
     }
 
     private fun pushText(json: String) {
@@ -331,8 +450,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             w.post { w.evaluateJavascript("__frame('" + b64 + "')", null) }
             return
         }
-        val body = if (d[0] == 0x00.toByte()) d.copyOfRange(1, d.size) else d
-        val b64 = android.util.Base64.encodeToString(body, android.util.Base64.NO_WRAP)
+        val b64 = android.util.Base64.encodeToString(d, android.util.Base64.NO_WRAP)
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
     }
 
@@ -372,15 +490,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                     device?.let { runCatching { it.close(WebSocketFrame.CloseCode.GoingAway, "superseded", false) } }
                     device = this
                 }
-                settings?.let { s ->
-                    val bools = JSONObject()
-                    val msg = JSONObject().put("type", "settings")
-                    val keys = s.keys()
-                    while (keys.hasNext()) { val k = keys.next(); val v = s.get(k)
-                        if (v is Boolean) bools.put(k, v) else msg.put(k, v) }
-                    msg.put("values", bools)
-                    sendToDevice(msg.toString())
-                }
+                val s = settings ?: JSONObject()
+                val bools = JSONObject()
+                val msg = JSONObject().put("type", "settings")
+                val keys = s.keys()
+                while (keys.hasNext()) { val k = keys.next(); val v = s.get(k)
+                    if (v is Boolean) bools.put(k, v) else msg.put(k, v) }
+                msg.put("values", bools)
+                sendToDevice(msg.toString())
             } else {
                 if (synchronized(lock) { viewers.size } >= 32) {
                     close(WebSocketFrame.CloseCode.PolicyViolation, "too many viewers", false)
@@ -407,10 +524,13 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 if (!canControl) return
                 val t = String(frame.binaryPayload)
                 runCatching { JSONObject(t) }.getOrNull()?.let { m ->
-                    if (m.optString("type") == "settings") synchronized(lock) {
-                        val s = settings ?: JSONObject().also { settings = it }
-                        m.optJSONObject("values")?.let { v -> v.keys().forEach { k -> s.put(k, v.get(k)) } }
-                        m.keys().forEach { k -> if (k != "type" && k != "values") s.put(k, m.get(k)) }
+                    if (m.optString("type") == "settings") {
+                        synchronized(lock) {
+                            val s = settings ?: JSONObject().also { settings = it }
+                            m.optJSONObject("values")?.let { v -> v.keys().forEach { k -> s.put(k, v.get(k)) } }
+                            m.keys().forEach { k -> if (k != "type" && k != "values" && k != "proto" && k != "dev" && k != "id") s.put(k, m.get(k)) }
+                        }
+                        saveSettings()
                     }
                 }
                 if (!sendToDevice(t)) sendText("{\"type\":\"status\",\"online\":false,\"note\":\"no device connected\"}")
