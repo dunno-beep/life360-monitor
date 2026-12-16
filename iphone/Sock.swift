@@ -30,7 +30,7 @@ final class Sock {
         guard !connecting else { return }
         connecting = true
         ready = false
-        guard let u = URL(string: "ws://\(Config.host):\(Config.relayPort)/?token=\(Config.token)") else { return }
+        guard let u = URL(string: "ws://\(Config.host):\(Config.relayPort)/?token=\(Config.token)") else { connecting = false; return }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         let t = URLSession.shared.webSocketTask(with: r)
@@ -47,8 +47,9 @@ final class Sock {
         d.setEventHandler { [weak self] in
             guard let self else { return }
             guard let t = self.task else { self.connect(); return }
-            t.sendPing { err in
-                if err != nil { self.q.async { self.ready = false; self.task = nil; self.connecting = false; self.connect() } }
+            t.sendPing { [weak self] err in
+                guard let self else { return }
+                if err != nil { self.q.async { guard self.task === t else { return }; self.ready = false; self.task = nil; self.connecting = false; self.connect() } }
             }
         }
         d.resume()
@@ -61,6 +62,7 @@ final class Sock {
             switch res {
             case .failure:
                 self.q.async {
+                    guard self.task === t else { return }
                     self.ready = false
                     self.timer?.cancel()
                     self.task = nil
@@ -69,10 +71,10 @@ final class Sock {
                     DispatchQueue.global().asyncAfter(deadline: .now() + self.backoff) { self.q.async { self.connect() } }
                 }
             case .success(let msg):
-                if case .string(let s) = msg { self.onMessage?(s) }
+                if self.task === t, case .string(let s) = msg { self.onMessage?(s) }
                 self.q.async {
                     if self.task === t && !self.ready { self.ready = true; self.flush(t) }
-                    self.backoff = 3
+                    if self.task === t { self.backoff = 3 }
                 }
                 self.listen(t)
             }

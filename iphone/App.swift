@@ -130,19 +130,25 @@ final class Outbox {
             guard Sock.shared.isUp || Mqtt.shared.isReady else { return }
             guard let text = try? String(contentsOf: self.url, encoding: .utf8), !text.isEmpty else { return }
             let lines = text.split(separator: "\n").map(String.init)
-            var sent = 0
-            for l in lines {
-                guard Sock.shared.isUp || Mqtt.shared.isReady else { break }
-                if let d = l.data(using: .utf8),
-                   let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
-                    Relay.shared.sendJSON(o, log: false)
+            if Sock.shared.isUp {
+                for l in lines {
+                    guard Sock.shared.isUp else { break }
+                    if let d = l.data(using: .utf8),
+                       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                        Relay.shared.sendJSON(o, log: false)
+                    }
                 }
-                sent += 1
+                self.handle = nil
+                try? "".write(to: self.url, atomically: true, encoding: .utf8)
+            } else {
+                for l in lines {
+                    guard Mqtt.shared.isReady else { break }
+                    if let d = l.data(using: .utf8),
+                       let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                        Relay.shared.sendJSON(o, log: false)
+                    }
+                }
             }
-            let rest = lines.dropFirst(sent)
-            self.handle = nil
-            try? (rest.isEmpty ? "" : rest.joined(separator: "\n") + "\n")
-                .write(to: self.url, atomically: true, encoding: .utf8)
         }
     }
 }

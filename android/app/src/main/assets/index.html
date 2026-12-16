@@ -383,7 +383,14 @@ if (m.type === 'jpeg') { __frame(m.b64); return; }
 if (m.type === 'snapshot') {
 setPhoto(m.photo, m.dev);
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0); });
-if (m.clips) { state.clips = m.clips; persist(); renderClips(); }
+if (m.clips) {
+  var seen = {}; state.clips.forEach(function(c){ seen[c.name||c.t] = 1; });
+  m.clips.forEach(function(c){
+    var norm = { t: c.at || c.t || Date.now(), name: c.name || 'clip', d: c.dev || c.d || '', url: c.url || '', b64: c.b64 || '', seconds: c.seconds || 0, session: c.session || '-', bytes: c.bytes || 0 };
+    if (!seen[norm.name]) { seen[norm.name] = 1; state.clips.unshift(norm); }
+  });
+  trim(); persist(); renderClips();
+}
 if (m.keys) addLog(m.keys, m.dev);
 if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;

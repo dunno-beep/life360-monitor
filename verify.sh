@@ -225,5 +225,15 @@ ck "android ping removes closed" "grep -q 'alive.remove(c); continue' android/ap
 ck "android health open"        "grep -q 'dOpen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "alert detail no random photo" "grep -q 'shot.b64' server/public/index.html"
 
+ck "snapshot normalizes clips"   "grep -q 'c.at || c.t' server/public/index.html"
+ck "snapshot dedups clips"       "grep -q 'seen\[norm.name\]' server/public/index.html"
+ck "snapshot does not replace"   "! grep -q 'state.clips = m.clips' server/public/index.html"
+ck "sock guards onMessage"       "grep -q 'self.task === t, case .string' iphone/Sock.swift"
+ck "sock guards failure"         "grep -q 'guard self.task === t else { return }' iphone/Sock.swift"
+ck "sock guards ping"            "grep -q 'guard self.task === t else { return }; self.ready' iphone/Sock.swift"
+ck "sock resets connecting on url fail" "grep -q 'connecting = false; return }' iphone/Sock.swift"
+ck "outbox mqtt keeps records"   "grep -q 'Sock.shared.isUp {' iphone/App.swift"
+ck "outbox socket clears file"   "grep -q '\"\".write(to: self.url' iphone/App.swift"
+
 echo
 [ "$fail" -eq 0 ] && echo "ALL GOOD" || echo "SOMETHING FAILED"
