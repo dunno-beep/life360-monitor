@@ -30,6 +30,10 @@ enum Hist {
                 let fm = FileManager.default
                 if !fm.fileExists(atPath: Self.file.path) {
                     try? line.write(to: Self.file, atomically: true, encoding: .utf8)
+                } else if let h = try? FileHandle(forWritingTo: Self.file) {
+                    h.seekToEndOfFile()
+                    try? h.write(contentsOf: Data(line.utf8))
+                    try? h.close()
                 }
             }
             Self.trim()

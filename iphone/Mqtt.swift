@@ -8,7 +8,9 @@ final class Mqtt {
 
     private var task: URLSessionWebSocketTask?
     private var timer: DispatchSourceTimer?
-    private var ready = false
+    private var _ready = false
+    private let rlock = NSLock()
+    private var ready: Bool { get { rlock.lock(); defer { rlock.unlock() }; return _ready } set { rlock.lock(); _ready = newValue; rlock.unlock() } }
     private var connecting = false
     var isReady: Bool { ready }
     private let cid = "l360ios" + String(UUID().uuidString.prefix(8))

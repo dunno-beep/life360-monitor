@@ -3,17 +3,20 @@ import Foundation
 final class Sock {
     static let shared = Sock()
     private var task: URLSessionWebSocketTask?
-    var isUp: Bool { task != nil }
+    private var ready = false
+    var isUp: Bool { ready }
     private var timer: DispatchSourceTimer?
     private var backoff: TimeInterval = 3
     private var connecting = false
     private var queue: [String] = []
     private let q = DispatchQueue(label: "sock")
+    var onMessage: ((String) -> Void)?
 
     func start() { q.async { if self.task == nil { self.connect() } } }
 
     func restart() {
         q.async {
+            self.ready = false
             self.timer?.cancel()
             self.task?.cancel(with: .goingAway, reason: nil)
             self.task = nil
@@ -26,6 +29,7 @@ final class Sock {
     private func connect() {
         guard !connecting else { return }
         connecting = true
+        ready = false
         guard let u = URL(string: "ws://\(Config.host):\(Config.relayPort)/?token=\(Config.token)") else { return }
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
@@ -44,7 +48,7 @@ final class Sock {
             guard let self else { return }
             guard let t = self.task else { self.connect(); return }
             t.sendPing { err in
-                if err != nil { self.q.async { self.task = nil; self.connecting = false; self.connect() } }
+                if err != nil { self.q.async { self.ready = false; self.task = nil; self.connecting = false; self.connect() } }
             }
         }
         d.resume()
@@ -57,16 +61,18 @@ final class Sock {
             switch res {
             case .failure:
                 self.q.async {
+                    self.ready = false
                     self.timer?.cancel()
                     self.task = nil
                     self.connecting = false
                     self.backoff = min(self.backoff * 2, 60)
                     DispatchQueue.global().asyncAfter(deadline: .now() + self.backoff) { self.q.async { self.connect() } }
                 }
-            case .success:
+            case .success(let msg):
+                if case .string(let s) = msg { self.onMessage?(s) }
                 self.q.async {
+                    if !self.ready { self.ready = true; self.flush(t) }
                     self.backoff = 3
-                    self.flush(t)
                 }
                 self.listen(t)
             }
@@ -91,12 +97,16 @@ final class Sock {
 
     func send(_ b64: String) {
         q.async {
-            guard let t = self.task else {
+            guard self.ready, let t = self.task else {
                 if self.queue.count < 500 { self.queue.append(b64) }
                 return
             }
             t.send(.string(b64)) { err in
-                if err != nil { self.q.async { self.task = nil; self.connecting = false; self.connect() } }
+                if err != nil { self.q.async {
+                    self.ready = false; self.task = nil; self.connecting = false
+                    if self.queue.count < 500 { self.queue.insert(b64, at: 0) }
+                    self.connect()
+                } }
             }
         }
     }

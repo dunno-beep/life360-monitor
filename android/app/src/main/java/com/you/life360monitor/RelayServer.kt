@@ -24,6 +24,24 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private var photo: String? = null
     private var gps: JSONObject? = null
     private var down = prefs.getLong("down", System.currentTimeMillis())
+    private val pingThread = android.os.HandlerThread("relay-ping").also { it.start() }
+    private val pingHandler = android.os.Handler(pingThread.looper)
+    private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
+
+    private val pingRun = object : Runnable {
+        override fun run() {
+            val all = synchronized(lock) { viewers.toList() + (device?.let { listOf(it) } ?: emptyList()) }
+            for (c in all) {
+                if (!c.isOpen) { continue }
+                if (alive[c] == false) { c.close(WebSocketFrame.CloseCode.GoingAway, "ping timeout", false); continue }
+                alive[c] = false
+                try { c.sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Ping, true, ByteArray(0))) } catch (e: Exception) { alive.remove(c) }
+            }
+            pingHandler.postDelayed(this, 20_000)
+        }
+    }
+
+    init { pingHandler.postDelayed(pingRun, 20_000) }
 
     private fun nextDown(): Long = synchronized(lock) {
         down += 1
@@ -265,9 +283,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     fun sendToDevice(plain: String): Boolean {
         val d = synchronized(lock) { device } ?: return false
+        if (!d.isOpen) return false
         val sealed = RelayCrypto.seal(plain, 1, nextDown()) ?: return false
-        d.sendText(sealed)
-        return true
+        return d.sendText(sealed)
     }
 
     fun broadcast(plain: String) {
@@ -332,8 +350,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         private val canControl: Boolean
     ) : WebSocket(hs) {
 
-        fun sendText(s: String) {
-            try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Text, true, s.toByteArray())) } catch (e: IOException) { }
+        fun sendText(s: String): Boolean {
+            return try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Text, true, s.toByteArray())); true } catch (e: IOException) { false }
         }
         fun sendBinary(b: ByteArray) {
             try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) { }
@@ -341,6 +359,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
         override fun onOpen() {
             if (!okTok) { close(WebSocketFrame.CloseCode.PolicyViolation, "bad token", false); return }
+            alive[this] = true
             if (isDevice) {
                 synchronized(lock) {
                     device?.let { runCatching { it.close(WebSocketFrame.CloseCode.GoingAway, "superseded", false) } }
@@ -366,6 +385,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
 
         override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) {
+            alive.remove(this)
             synchronized(lock) { if (device === this) device = null; viewers.remove(this) }
         }
 
@@ -391,7 +411,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             }
         }
 
-        override fun onPong(p: WebSocketFrame) { }
-        override fun onException(e: IOException) { synchronized(lock) { if (device === this) device = null; viewers.remove(this) } }
+        override fun onPong(p: WebSocketFrame) { alive[this] = true }
+        override fun onException(e: IOException) { alive.remove(this); synchronized(lock) { if (device === this) device = null; viewers.remove(this) } }
     }
 }

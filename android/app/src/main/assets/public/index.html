@@ -200,6 +200,7 @@ head.style.flex = '1';
 var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
 head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
 if (src) head.querySelector('audio').src = src;
+row.appendChild(head);
 if (src) { var dl = document.createElement('a'); dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193'; dl.style.cssText = 'padding:0 6px;text-decoration:none'; row.appendChild(dl); }
 box.appendChild(row);
 });
@@ -616,10 +617,10 @@ else { var a = document.createElement('a'); a.href = 'data:application/json;base
 var exportT = null, exportSettle = null;
 function flushExport(){ clearTimeout(exportT); clearTimeout(exportSettle); exportT = exportSettle = null; writeExport(); }
 document.getElementById('export').onclick = function () {
+clearTimeout(exportT); clearTimeout(exportSettle); exportT = exportSettle = null;
 histRows = [];
 setStatus('collecting device history...');
 send({ type: 'cmd', cmd: 'hist' });
-setTimeout(writeExport, 2500);
 exportT = setTimeout(flushExport, 8000);
 };
 document.getElementById('saveSnap').onclick = function () {

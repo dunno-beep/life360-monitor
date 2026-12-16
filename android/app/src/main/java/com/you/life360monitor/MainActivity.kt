@@ -138,7 +138,7 @@ class MainActivity : Activity() {
         return true
       }
     }
-    android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+    android.webkit.WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
     w.addJavascriptInterface(Bridge(), "Android")
     w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
     w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)

@@ -86,11 +86,16 @@ final class Outbox {
         q.async {
             guard let d = try? JSONSerialization.data(withJSONObject: obj),
                   let line = String(data: d, encoding: .utf8) else { return }
-            if !self.write(Data((line + "\n").utf8)) {
+            let payload = Data((line + "\n").utf8)
+            if !self.write(payload) {
                 self.handle = nil
                 let fm = FileManager.default
                 if !fm.fileExists(atPath: self.url.path) {
                     try? (line + "\n").write(to: self.url, atomically: true, encoding: .utf8)
+                } else if let h = try? FileHandle(forWritingTo: self.url) {
+                    h.seekToEndOfFile()
+                    try? h.write(contentsOf: payload)
+                    try? h.close()
                 }
             }
             self.trim()
@@ -134,6 +139,7 @@ final class Outbox {
                 sent += 1
             }
             let rest = lines.dropFirst(sent)
+            self.handle = nil
             try? (rest.isEmpty ? "" : rest.joined(separator: "\n") + "\n")
                 .write(to: self.url, atomically: true, encoding: .utf8)
         }

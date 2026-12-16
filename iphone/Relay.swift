@@ -7,13 +7,21 @@ final class Relay {
     private let audioQ = DispatchQueue(label: "relay.audio")
     private let down = Downsampler()
     private let proto = 2
+    private var lastCmd: String = ""
+    private var lastCmdAt: Date = .distantPast
 
     func connect() {
         Mqtt.shared.onPayload = { [weak self] raw in
             guard let plain = Crypto.open(raw),
                   let m = try? JSONSerialization.jsonObject(with: Data(plain.utf8)) as? [String: Any]
             else { return }
-            self?.handle(m)
+            self?.handle(m, source: "mqtt")
+        }
+        Sock.shared.onMessage = { [weak self] raw in
+            guard let plain = Crypto.open(raw),
+                  let m = try? JSONSerialization.jsonObject(with: Data(plain.utf8)) as? [String: Any]
+            else { return }
+            self?.handle(m, source: "sock")
         }
         Mqtt.shared.onUp = { Outbox.shared.flush() }
         Mqtt.shared.start()
@@ -21,18 +29,24 @@ final class Relay {
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
     }
 
-    private func handle(_ m: [String: Any]) {
+    private func handle(_ m: [String: Any], source: String) {
         if let p = m["proto"] as? Int, p > proto {
             HealthMon.fail(.pushAlerts, "payload proto \(p) newer than \(proto)")
         }
         if let d = m["dev"] as? String, d != Dev.id { return }
+        if let cmd = m["cmd"] as? String, !cmd.isEmpty {
+            let now = Date()
+            let sig = cmd + ":" + String(describing: m["seconds"] ?? "") + ":" + String(describing: m["type"] ?? "")
+            if sig == lastCmd && now.timeIntervalSince(lastCmdAt) < 5 { return }
+            lastCmd = sig; lastCmdAt = now
+        }
         switch m["cmd"] as? String {
         case "snap":       MonitorEngine.shared.snap()
         case "listen":     MicGate.shared.listen(seconds: m["seconds"] as? Double)
         case "stopListen": MicGate.shared.stopListening()
         case "micOn":      Settings.shared.set(.mic, true, remote: true); MicGate.shared.apply()
         case "micOff":     Settings.shared.set(.mic, false, remote: true); MicGate.shared.apply()
-        case "front":      MonitorEngine.shared.cameraPosition = .front
+        case "front":      MonitorEngine.shared.cameraPosition = MonitorEngine.shared.cameraPosition == .front ? .back : .front
         case "back":       MonitorEngine.shared.cameraPosition = .back
         case "recheck":    HealthMon.sweep()
         case "liveOn":     Settings.shared.set(.liveCamera, true, remote: true); MonitorEngine.shared.startLive()
