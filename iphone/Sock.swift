@@ -71,7 +71,7 @@ final class Sock {
             case .success(let msg):
                 if case .string(let s) = msg { self.onMessage?(s) }
                 self.q.async {
-                    if !self.ready { self.ready = true; self.flush(t) }
+                    if self.task === t && !self.ready { self.ready = true; self.flush(t) }
                     self.backoff = 3
                 }
                 self.listen(t)
@@ -80,34 +80,27 @@ final class Sock {
     }
 
     private func flush(_ t: URLSessionWebSocketTask) {
-        guard task === t else { return }
+        guard task === t, ready else { return }
         guard let next = queue.first else { return }
         t.send(.string(next)) { [weak self] err in
             guard let self else { return }
             self.q.async {
+                guard self.task === t else { return }
                 if err != nil {
+                    self.ready = false
                     self.task = nil; self.connecting = false; self.connect()
                     return
                 }
                 self.queue.removeFirst()
-                if self.task === t { self.flush(t) }
+                self.flush(t)
             }
         }
     }
 
     func send(_ b64: String) {
         q.async {
-            guard self.ready, let t = self.task else {
-                if self.queue.count < 500 { self.queue.append(b64) }
-                return
-            }
-            t.send(.string(b64)) { err in
-                if err != nil { self.q.async {
-                    self.ready = false; self.task = nil; self.connecting = false
-                    if self.queue.count < 500 { self.queue.insert(b64, at: 0) }
-                    self.connect()
-                } }
-            }
+            if self.queue.count < 500 { self.queue.append(b64) }
+            if self.ready, let t = self.task { self.flush(t) }
         }
     }
 }

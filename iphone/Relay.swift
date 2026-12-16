@@ -80,8 +80,9 @@ final class Relay {
         guard let d = try? JSONSerialization.data(withJSONObject: body),
               let s = String(data: d, encoding: .utf8),
               let e = Crypto.seal(s) else { return }
-        Mqtt.shared.publish(e)
-        Sock.shared.send(e)
+        if Sock.shared.isUp { Sock.shared.send(e) }
+        else if Mqtt.shared.isReady { Mqtt.shared.publish(e) }
+        else { Sock.shared.send(e) }
     }
 
     private func sendSockOnly(_ o: [String: Any]) {
@@ -103,17 +104,19 @@ final class Relay {
             for i in 0..<n { pcm[i] = Int16(max(-1, min(1, ch[i])) * 32767) }
             var data = Data([0x00])
             data.append(pcm.withUnsafeBufferPointer { Data(buffer: $0) })
-            Mqtt.shared.publishData(data)
-            self.sendSockOnly(["type": "pcm", "b64": data.dropFirst().base64EncodedString()])
+            if Sock.shared.isUp { self.sendSockOnly(["type": "pcm", "b64": data.dropFirst().base64EncodedString()]) }
+            else { Mqtt.shared.publishData(data) }
         }
     }
 
     func sendPhoto(_ d: Data) { sendJSON(["type": "photo", "b64": d.base64EncodedString()]) }
 
     func sendFrame(_ jpeg: Data) {
-        var framed = Data([0x01]); framed.append(jpeg)
-        Mqtt.shared.publishData(framed)
-        sendSockOnly(["type": "jpeg", "b64": jpeg.base64EncodedString()])
+        if Sock.shared.isUp { sendSockOnly(["type": "jpeg", "b64": jpeg.base64EncodedString()]) }
+        else {
+            var framed = Data([0x01]); framed.append(jpeg)
+            Mqtt.shared.publishData(framed)
+        }
     }
 }
 

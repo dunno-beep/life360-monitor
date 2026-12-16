@@ -32,8 +32,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         override fun run() {
             val all = synchronized(lock) { viewers.toList() + (device?.let { listOf(it) } ?: emptyList()) }
             for (c in all) {
-                if (!c.isOpen) { continue }
-                if (alive[c] == false) { c.close(WebSocketFrame.CloseCode.GoingAway, "ping timeout", false); continue }
+                if (!c.isOpen) { alive.remove(c); continue }
+                if (alive[c] == false) { alive.remove(c); c.close(WebSocketFrame.CloseCode.GoingAway, "ping timeout", false); continue }
                 alive[c] = false
                 try { c.sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Ping, true, ByteArray(0))) } catch (e: Exception) { alive.remove(c) }
             }
@@ -42,6 +42,12 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     init { pingHandler.postDelayed(pingRun, 20_000) }
+
+    fun shutdown() {
+        pingHandler.removeCallbacks(pingRun)
+        pingThread.quitSafely()
+        try { stop() } catch (e: Exception) {}
+    }
 
     private fun nextDown(): Long = synchronized(lock) {
         down += 1
@@ -146,10 +152,11 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     private fun health(): String {
         val d = synchronized(lock) { device }
+        val dOpen = d != null && d.isOpen
         return JSONObject()
             .put("ok", true)
-            .put("device", d != null)
-            .put("deviceReady", d != null && d.isOpen)
+            .put("device", dOpen)
+            .put("deviceReady", dOpen)
             .put("viewers", synchronized(lock) { viewers.size })
             .put("health", healthMap)
             .put("clipsBytes", clipsDir.listFiles()?.sumOf { it.length() } ?: 0L)

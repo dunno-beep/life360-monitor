@@ -198,7 +198,7 @@ var src = c.url ? (c.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'h
 var head = document.createElement('div');
 head.style.flex = '1';
 var safe = String(c.name).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
 if (src) head.querySelector('audio').src = src;
 row.appendChild(head);
 if (src) { var dl = document.createElement('a'); dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193'; dl.style.cssText = 'padding:0 6px;text-decoration:none'; row.appendChild(dl); }
@@ -344,7 +344,7 @@ for (var i = 0; i < arr.length; i++) state.log.push({ t: Date.now(), text: arr[i
 trim(); persist(); renderLog();
 }
 function addClip(m) {
-state.clips.unshift({ t: Date.now(), name: m.name || 'clip', d: m.dev || '', url: m.url || '', b64: m.b64 || '' });
+state.clips.unshift({ t: m.at || Date.now(), name: m.name || 'clip', d: m.dev || '', url: m.url || '', b64: m.b64 || '', seconds: m.seconds || 0, session: m.session || '-', bytes: m.bytes || 0 });
 trim(); persist(); renderClips();
 }
 function setPhoto(s, d) {
@@ -383,7 +383,9 @@ if (m.type === 'jpeg') { __frame(m.b64); return; }
 if (m.type === 'snapshot') {
 setPhoto(m.photo, m.dev);
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0); });
+if (m.clips) { state.clips = m.clips; persist(); renderClips(); }
 if (m.keys) addLog(m.keys, m.dev);
+if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;
 }
 if (m.type === 'keys') { addLog(m.lines, m.dev); return; }
@@ -737,16 +739,17 @@ function showDetail(a) {
   extra.style.marginTop = '12px';
   var txt = a.text || '';
   var added = false;
-  if (a.k === 'err' || /alert|keyword|voice|driving|geofence|battery|reboot/i.test(txt)) {
-    if (window.__shot) {
+  if (/camera|snap|photo|live/i.test(txt) && window.__shot && state.shots.length) {
+    var shot = state.shots.find(function(s){return Math.abs(s.t - a.t) < 30000;});
+    if (shot) {
       var img = document.createElement('img');
-      img.src = 'data:image/jpeg;base64,' + window.__shot;
+      img.src = 'data:image/jpeg;base64,' + shot.b64;
       img.style.cssText = 'width:100%;max-height:50vh;object-fit:contain;border-radius:12px;margin:8px 0';
       extra.append(img);
       added = true;
     }
   }
-  var recentClip = state.clips.filter(visible).find(function(c){return Math.abs(c.t - a.t) < 120000;});
+  var recentClip = state.clips.filter(visible).find(function(c){return Math.abs(c.t - a.t) < 30000 && c.session && c.session !== '-' && a.text && a.text.indexOf(c.session) < 0 ? false : Math.abs(c.t - a.t) < 10000;});
   if (recentClip && recentClip.url) {
     var src = recentClip.url.charAt(0) === '/' ? (location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + recentClip.url : recentClip.url;
     var aud = document.createElement('audio');

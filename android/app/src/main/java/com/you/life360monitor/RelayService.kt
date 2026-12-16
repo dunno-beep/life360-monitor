@@ -153,7 +153,7 @@ class RelayService : Service() {
 
     private fun startServer() {
         if (srv?.isAlive == true) return
-        try { srv?.stop() } catch (e: Exception) { }
+        try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         try {
             srv = RelayServer(this).also { it.start(30000, false) }
@@ -170,7 +170,7 @@ class RelayService : Service() {
     override fun onDestroy() {
         instance = null
         h.removeCallbacks(sweeper)
-        try { srv?.stop() } catch (e: Exception) { }
+        try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         RelaySupervisor.stop()
         try { client?.disconnect() } catch (e: Exception) { }

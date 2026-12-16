@@ -127,11 +127,12 @@ final class Outbox {
         guard Settings.shared.isOn(.storeAndForward) else { return }
         q.async {
             guard Reachability.online else { return }
+            guard Sock.shared.isUp || Mqtt.shared.isReady else { return }
             guard let text = try? String(contentsOf: self.url, encoding: .utf8), !text.isEmpty else { return }
             let lines = text.split(separator: "\n").map(String.init)
             var sent = 0
             for l in lines {
-                guard Reachability.online, Mqtt.shared.isReady || Sock.shared.isUp else { break }
+                guard Sock.shared.isUp || Mqtt.shared.isReady else { break }
                 if let d = l.data(using: .utf8),
                    let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
                     Relay.shared.sendJSON(o, log: false)
