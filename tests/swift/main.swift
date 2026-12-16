@@ -50,7 +50,7 @@ check(!MediaValidation.isJPEG(validJpeg().dropLast()), "truncated JPEG rejected"
 
 // Outbox: UUID ids, durable order, idempotent ack, over-cap never deletes unacked records.
 let outFile = tmp.appendingPathComponent("outbox.jsonl")
-let outbox = OutboxCore(fileURL: outFile, maxBytes: 120)
+let outbox = OutboxCore(fileURL: outFile, maxBytes: 40)
 let idA = outbox.enqueue(["type": "alert", "title": "A"], makeId: { "id-a" })!
 let idB = outbox.enqueue(["type": "location", "title": "B"], makeId: { "id-b" })!
 check(outbox.enqueue(["type": "alert", "title": "A duplicate"], makeId: { "id-a" }) == nil, "duplicate pending id rejected")
