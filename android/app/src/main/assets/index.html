@@ -162,7 +162,7 @@ return u.slice(0, u.length & ~1).buffer;
 }
 function enc64(u) { var s = ''; for (var i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); }
 function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19); }
-function hhmm(t) { return new Date(t).toLocaleTimeString('en-GB', { timeZone: 'America/Denver', hour12: false }); }
+function hhmm(t) { var d = new Date(t); return isNaN(d) ? '--' : d.toLocaleTimeString('en-GB', { timeZone: 'America/Denver', hour12: false }); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 function visible(x) { return state.sel === '*' || x.d === state.sel; }
 function setStatus(s) { document.getElementById('status').textContent = s || ''; }
@@ -382,7 +382,7 @@ if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.
 if (m.type === 'jpeg') { __frame(m.b64); return; }
 if (m.type === 'snapshot') {
 setPhoto(m.photo, m.dev);
-(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev); });
+(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0); });
 if (m.keys) addLog(m.keys, m.dev);
 return;
 }
@@ -423,7 +423,7 @@ if (m.micMode) document.getElementById('micMode').value = m.micMode;
 return;
 }
 if (m.type === 'boot') {
-(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev); });
+(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0); });
 if (m.keys) addLog(m.keys, m.dev);
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
@@ -1032,7 +1032,7 @@ renderHist();
 <script>
 (function(){
 var TZONE='America/Denver';
-hhmm=function(t){return new Date(t).toLocaleTimeString('en-GB',{timeZone:TZONE,hour12:false});};
+hhmm=function(t){var d=new Date(t);return isNaN(d)?'--':d.toLocaleTimeString('en-GB',{timeZone:TZONE,hour12:false});};
 setWhere=function(text,d){
 var age=last&&last.t?Math.round((Date.now()-last.t)/1000)+'s ago':'';
 document.getElementById('where').textContent=(d?d+': ':'')+text+(age?'   '+age:'')+'   '+hhmm(Date.now())+' MT';
