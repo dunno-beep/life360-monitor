@@ -19,6 +19,7 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
     private var epoch = 0
     private var connecting = false
     private var sentConnect = false
+    private var awaitingSub = false
     private var backoff: TimeInterval = 3
     private var rx = Data()
     private let q = DispatchQueue(label: "mqtt")
@@ -58,6 +59,7 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
         rx.removeAll(keepingCapacity: true)
         epoch = state.beginConnect()
         sentConnect = false
+        awaitingSub = false
         var c = URLComponents()
         c.scheme = "wss"
         c.host = Config.brokerHost
@@ -115,6 +117,7 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
         task = nil
         connecting = false
         sentConnect = false
+        awaitingSub = false
         rx.removeAll(keepingCapacity: true)
         Outbox.shared.transportDead("mqtt")
         guard reconnect else { return }
@@ -183,20 +186,42 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
             guard body.count >= 2 else { teardown(reconnect: true); return }
             if body[1] != 0 { teardown(reconnect: true); return }
             let first = state.connectionAccepted(epoch: epoch, returnCode: body[1])
-            ready = state.isReady
             if first {
                 backoff = 3
-                if let t = task {
-                    let e = epoch
-                    t.send(.data(subPacket(Config.downTopic))) { [weak self] err in
-                        guard let self, err != nil else { return }
-                        self.q.async {
-                            guard self.task === t, self.epoch == e else { return }
-                            self.teardown(reconnect: true)
-                        }
+                awaitingSub = true
+                guard let t = task else { teardown(reconnect: true); return }
+                let e = epoch
+                t.send(.data(subPacket(Config.downTopic))) { [weak self] err in
+                    guard let self, err != nil else { return }
+                    self.q.async {
+                        guard self.task === t, self.epoch == e else { return }
+                        self.teardown(reconnect: true)
                     }
                 }
+                q.asyncAfter(deadline: .now() + 10) { [weak self] in
+                    guard let self else { return }
+                    guard self.epoch == e, self.awaitingSub, self.task === t else { return }
+                    self.awaitingSub = false
+                    self.teardown(reconnect: true)
+                }
+            }
+            return
+        }
+        if type == 9 {
+            guard awaitingSub else { return }
+            guard body.count >= 3 else { awaitingSub = false; teardown(reconnect: true); return }
+            for i in 2..<body.count where body[i] == 0x80 {
+                awaitingSub = false
+                teardown(reconnect: true)
+                return
+            }
+            awaitingSub = false
+            ready = state.isReady
+            if ready {
+                backoff = 3
                 onUp?()
+            } else {
+                teardown(reconnect: true)
             }
             return
         }
@@ -222,21 +247,21 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
 
     func publish(_ text: String) {
         q.async {
-            guard self.state.isReady, let t = self.task else { return }
+            guard self.ready, self.state.isReady, let t = self.task else { return }
             t.send(.data(self.pubPacket(topic: Config.upTopic, payload: Data(text.utf8), id: nil))) { _ in }
         }
     }
 
     func publishData(_ d: Data) {
         q.async {
-            guard self.state.isReady, let t = self.task else { return }
+            guard self.ready, self.state.isReady, let t = self.task else { return }
             t.send(.data(self.pubPacket(topic: Config.binTopic, payload: d, id: nil))) { _ in }
         }
     }
 
     func publishTracked(_ text: String, completion: @escaping (Bool) -> Void) {
         q.async {
-            guard self.state.isReady, let t = self.task else { completion(false); return }
+            guard self.ready, self.state.isReady, let t = self.task else { completion(false); return }
             let e = self.epoch
             guard let id = self.state.trackPublish(epoch: e, completion: completion) else {
                 completion(false); return

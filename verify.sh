@@ -168,7 +168,7 @@ ck "photo viewer" "grep -q 'id=\"full\"' server/public/index.html"
 
 ck "folder bridge" "grep -q 'fun openDownloads' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 
-ck "device frames reach webview" "grep -q 'pushText(plain)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "device frames reach webview" "grep -q 'pushText(outPlain)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
 ck "swift window boundary"    "grep -q 'seen - n >= window' iphone/Crypto.swift"
 ck "kotlin window boundary"    "grep -q 'seen - n < window' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
@@ -292,7 +292,7 @@ ck "ci ios relay tests"          "grep -q 'node --test tests/' .github/workflows
 ck "ci android relay tests"      "grep -q 'node --test tests/' .github/workflows/android.yml"
 ck "ci installs server deps"     "grep -q 'npm ci' .github/workflows/ios.yml && grep -q 'npm ci' .github/workflows/android.yml"
 ck "clip download cors"          "grep -q 'Access-Control-Allow-Origin' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q \"res.set('Access-Control-Allow-Origin'\" server/server.js"
-ck "android health persisted up" "grep -q 'RelayCrypto.seen().toString()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android health persisted up" "grep -q 'maxOf(RelayCrypto.seen(), Crypto.seen())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
 
 ck "outbox rejects duplicate id" "grep -q 'if pendingLines.contains(where:' iphone/TransportCore.swift"

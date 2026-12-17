@@ -58,7 +58,7 @@ async function startViaScript(base, env) {
   const pidfile = path.join(base, 'relay-' + port + '.pid');
   const statefile = path.join(base, 'state-' + port + '.json');
   const clipdir = path.join(base, 'clips-' + port);
-  const cleanEnv = { ...process.env, RELAY_HOST: '127.0.0.1', PORT: String(port), RELAY_PIDFILE: pidfile, STATE_FILE: statefile, CLIP_DIR: clipdir, ...env };
+  const cleanEnv = { ...process.env, RELAY_HOST: '127.0.0.1', PORT: String(port), RELAY_PIDFILE: pidfile, STATE_FILE: statefile, CLIP_DIR: clipdir, MQTT_DISABLED: '1', ...env };
   for (const k of ['DEVICE_TOKEN', 'VIEWER_TOKEN', 'CONTROL_TOKEN']) {
     if (!env || env[k] === undefined) delete cleanEnv[k];
   }

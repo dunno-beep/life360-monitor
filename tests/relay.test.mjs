@@ -95,7 +95,8 @@ async function startRelay(dirs) {
       CONTROL_TOKEN: CONTROL,
       CLIP_DIR: dirs.clips,
       STATE_FILE: dirs.state,
-      NTFY: ''
+      NTFY: '',
+      MQTT_DISABLED: '1'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -397,6 +398,43 @@ test('tagged binary camera/audio frames broadcast once and a new device supersed
   }
 });
 
+
+test('keylog line ids make direct /keys and outbox retries idempotent', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+
+    const body = { lines: ['password hunter2'], lineIds: ['kl-1'] };
+    for (let i = 0; i < 2; i++) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      });
+      assert.equal(r.status, 200);
+    }
+    await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines && m.lines[0] === 'password hunter2'), 'direct keylog');
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.feature === 'keywordTriggers'), 'keyword alert');
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.messages.filter(m => m.type === 'keys').length, 1);
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.feature === 'keywordTriggers').length, 1);
+
+    const n = BigInt(Date.now()) * 1000n + 5n;
+    device.ws.send(seal(0, n, { type: 'keys', id: 'retry-batch', proto: 2, dev: 'iphone-test',
+      lines: ['password hunter2', 'bank transfer 1234'], lineIds: ['kl-1', 'kl-2'], at: 1 }));
+    await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'retry-batch'), 'keylog ack');
+    await new Promise(r => setTimeout(r, 100));
+    const keysMsgs = viewer.messages.filter(m => m.type === 'keys');
+    assert.equal(keysMsgs.length, 2);
+    assert.deepEqual(keysMsgs[1].lines, ['bank transfer 1234']);
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.feature === 'keywordTriggers').length, 2);
+    device.ws.close(); viewer.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
 
 test('outbox lost-ack retries and repeated flushes are confirmed without duplicate delivery', async () => {
   const dirs = tmpDirs();

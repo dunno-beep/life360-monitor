@@ -74,7 +74,7 @@ async function startRelay(dirs) {
     env: {
       ...process.env, HOST: '127.0.0.1', PORT: String(port),
       DEVICE_TOKEN: DEVICE, VIEWER_TOKEN: VIEWER, CONTROL_TOKEN: CONTROL,
-      CLIP_DIR: dirs.clips, STATE_FILE: dirs.state, NTFY: ''
+      CLIP_DIR: dirs.clips, STATE_FILE: dirs.state, NTFY: '', MQTT_DISABLED: '1'
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });

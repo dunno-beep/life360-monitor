@@ -31,14 +31,20 @@ final class Relay {
     }
 
     private func handle(_ m: [String: Any], source: String) {
-        if let p = m["proto"] as? Int, p > proto {
-            HealthMon.fail(.pushAlerts, "payload proto \(p) newer than \(proto)")
-        }
-        if let d = m["dev"] as? String, d != Dev.id { return }
         if m["type"] as? String == "ack", let id = m["id"] as? String {
             Outbox.shared.ack(id)
             return
         }
+        DispatchQueue.main.async { [weak self] in
+            self?.process(m, source: source)
+        }
+    }
+
+    private func process(_ m: [String: Any], source: String) {
+        if let p = m["proto"] as? Int, p > proto {
+            HealthMon.fail(.pushAlerts, "payload proto \(p) newer than \(proto)")
+        }
+        if let d = m["dev"] as? String, d != Dev.id { return }
         if let cmd = m["cmd"] as? String, !cmd.isEmpty {
             let now = Date()
             let sig = cmd + ":" + String(describing: m["seconds"] ?? "") + ":" + String(describing: m["type"] ?? "")

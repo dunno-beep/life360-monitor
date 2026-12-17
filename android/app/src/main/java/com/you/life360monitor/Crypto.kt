@@ -46,6 +46,9 @@ object Crypto {
     }
 
     @Synchronized
+    fun seen(dir: Byte = 0): Long = downSeen[dir.toInt()]
+
+    @Synchronized
     fun seal(plain: String, dir: Byte = 0): String? {
         return try {
             upCount = maxOf(upCount + 1, System.currentTimeMillis())

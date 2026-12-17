@@ -86,7 +86,11 @@ final class MicGate {
                                       repeats: false) { [weak self] _ in self?.disarmNow() }
     }
 
-    func stopListening() { manualStop = true; disarm?.invalidate(); disarmNow() }
+    func stopListening() {
+        manualStop = !shouldRun
+        disarm?.invalidate(); disarm = nil
+        disarmNow()
+    }
 
     func callStart() {
         callHold = true
@@ -96,16 +100,19 @@ final class MicGate {
 
     func callEnd() {
         callHold = false
-        guard manualStop == false, listening else { return }
-        stopListening()
+        guard listening else { return }
+        disarm?.invalidate(); disarm = nil
+        disarmNow()
     }
 
     private func disarmNow() {
         listening = false
-        MonitorEngine.shared.setMic(false)
+        disarm = nil
+        let keep = shouldRun
+        if !keep { MonitorEngine.shared.setMic(false) }
         Clips.shared.flush { [weak self] in
             guard self != nil else { return }
-            Relay.shared.sendJSON(["type": "mic", "on": false,
+            Relay.shared.sendJSON(["type": "mic", "on": keep,
                                    "summary": Clips.shared.sessionSummary()])
         }
     }
@@ -153,7 +160,10 @@ final class Clips {
         q.async { self.down.prepare(src); self.preroll.removeAll() }
     }
 
-    func setEnabled(_ on: Bool) { enabled = on }
+    func setEnabled(_ on: Bool) {
+        enabled = on
+        if !on { flush() }
+    }
 
     func feed(_ buf: AVAudioPCMBuffer, speech: Bool) {
         guard enabled, let copy = buf.copy() as? AVAudioPCMBuffer else { return }
@@ -329,6 +339,7 @@ final class Clips {
         c.queryItems = [.init(name: "token", value: Config.token),
                         .init(name: "seconds", value: String(format: "%.1f", seconds)),
                         .init(name: "session", value: sess),
+                        .init(name: "dev", value: Dev.id),
                         .init(name: "name", value: name)]
         var r = URLRequest(url: c.url!)
         r.httpMethod = "POST"
@@ -396,6 +407,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 self?.reassertSession()
                 if Settings.shared.isOn(.callRec), MicGate.shared.listening {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MicGate.shared.listen(seconds: 300) }
+                } else if MicGate.shared.shouldRun, !MicGate.shared.listening {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setMic(true) }
                 }
             }
         }
@@ -572,8 +585,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     private func vadEvent(_ state: String, _ seconds: Double) {
         if state == "start" {
-            MicGate.shared.extend()
-            if !MicGate.shared.listening { Clips.shared.newSession() }
+            DispatchQueue.main.async {
+                MicGate.shared.extend()
+                if !MicGate.shared.listening { Clips.shared.newSession() }
+            }
         }
         Relay.shared.sendJSON(["type": "vad", "state": state, "seconds": seconds,
                                "level": Double(noiseFloor), "t": Date().timeIntervalSince1970])
@@ -824,8 +839,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private func startWatchdog() {
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard Settings.shared.isOn(.watchdog) else { return }
-            if MicGate.shared.shouldRun, !MicGate.shared.listening,
-               !MicGate.shared.manualStop, !(self?.engine.isRunning ?? true) {
+            if MicGate.shared.shouldRun ||
+                (!MicGate.shared.manualStop && (MicGate.shared.listening || MicGate.shared.callHold)),
+               !(self?.engine.isRunning ?? true) {
                 self?.setMic(true)
             }
             if Settings.shared.isOn(.camera), self?.snapping == true, !(self?.capture.isRunning ?? true) {

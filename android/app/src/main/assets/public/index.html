@@ -123,7 +123,24 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.3/dist/leaflet.min.js"></script>
 <script>
 window.onerror = function (m, s, l) { var e = document.getElementById("status"); if (e) e.textContent = "JS ERROR: " + m + " line " + l; };
-window.__out = []; var B = window.Android || { send: function (o) { window.__out.push(o); if (window.__out.length > 300) window.__out.shift(); }, save: function (n, t) { window.__out.push({ __native: 'save', name: n, text: t }); }, saveB64: function (n, b) { window.__out.push({ __native: 'saveB64', name: n, b64: b }); }, notify: function (t, b) { window.__out.push({ __native: 'notify', title: t, body: b }); }, version: function () { return 'native'; }, checkUpdate: function () { window.__out.push({ __native: 'update' }); } };
+window.__out = [];
+function browserSave(name, href) {
+  try {
+    var a = document.createElement('a');
+    a.href = href; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    return true;
+  } catch (e) { return false; }
+}
+var B = window.Android || {
+  send: function (o) { window.__out.push(o); if (window.__out.length > 300) window.__out.shift(); },
+  save: function (n, t) { return browserSave(n, 'data:application/json;charset=utf-8,' + encodeURIComponent(t)); },
+  saveB64: function (n, b) { return browserSave(n, 'data:image/jpeg;base64,' + b); },
+  saveClip: function (n, b) { return browserSave(n, 'data:audio/wav;base64,' + b); },
+  notify: function (t, b) { window.__out.push({ __native: 'notify', title: t, body: b }); },
+  version: function () { return 'native'; },
+  checkUpdate: function () { window.__out.push({ __native: 'update' }); }
+};
 var TOK = (function () { try { var u = new URLSearchParams(location.search).get('t'); if (u) { localStorage.setItem('l360.tok', u); return u; } } catch (e) {} return localStorage.getItem('l360.tok') || ''; })();
 if (!TOK && window.Android && window.Android.token) TOK = window.Android.token();
 var ws;
@@ -342,7 +359,7 @@ function applySettings(s) {
 }
 function applySession(m) {
 listening = !!m.on;
-setMicState(!!m.on, m.summary || m.msummary || '');
+setMicState(!!m.on, m.summary || m.reason || m.msummary || '');
 }
 function b64(s, even) {
 var bin; try { bin = atob(s); } catch (e) { return new Uint8Array(0); }
@@ -394,7 +411,7 @@ function enc64(u) { var s = ''; for (var i = 0; i < u.length; i += 8192) s += St
 function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19); }
 function hhmm(t) { var d = new Date(t); return isNaN(d) ? '--' : d.toLocaleTimeString('en-GB', { timeZone: 'America/Denver', hour12: false }); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
-function visible(x) { return state.sel === '*' || x.d === state.sel; }
+function visible(x) { return state.sel === '*' || !x || !x.d || x.d === state.sel; }
 function setStatus(s) { document.getElementById('status').textContent = s || ''; }
 function trim() {
 if (state.alerts.length > CAP.alerts) state.alerts.length = CAP.alerts;
@@ -629,7 +646,7 @@ if (m.dev) addDev(m.dev);
 if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true))); return; }
 if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.saveB64('snap-' + stamp() + '.jpg', m.b64); } catch (e) {} } return; }
 if (m.type === 'jpeg') { __frame(m.b64); return; }
-if (m.type === 'mic') { setMicState(m.on === true, m.summary || m.reason || ''); return; }
+if (m.type === 'mic') { onSession(m); return; }
 if (m.type === 'camera') {
   if (typeof m.live === 'boolean') { liveCam = m.live; document.getElementById('liveCam').textContent = liveCam ? 'Live ON' : 'Live'; }
   if (m.reason) setStatus(m.reason);
@@ -649,12 +666,12 @@ return;
 if (m.type === 'snapshot') {
 applySettings(m.settings || {});
 setPhoto(m.photo, m.dev);
-(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
+(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
 if (Array.isArray(m.clips)) mergeClips(m.clips);
 if (m.keys) addLog(m.keys, m.dev);
 if (Array.isArray(m.hist)) {
   var added = mergeHistRows(m.hist);
-  added.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev); });
+  added.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev || m.dev); });
 }
 if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;
@@ -691,7 +708,7 @@ applySettings(m);
 return;
 }
 if (m.type === 'boot') {
-(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
+(m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
 if (m.keys) addLog(m.keys, m.dev);
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
@@ -700,7 +717,7 @@ var r = document.getElementById('relay');
 if (r) { r.textContent = 'relay: ' + m.state; r.style.color = m.state === 'up' ? '#4ade80' : (m.state.indexOf('down') === 0 ? '#f59e0b' : '#ef4444'); }
 return;
 }
-if (m.type === 'hist') { var histAdded = mergeHistRows(m.rows || []); histAdded.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev); }); return; }
+if (m.type === 'hist') { var histAdded = mergeHistRows(m.rows || []); histAdded.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev || m.dev); }); return; }
 if (m.type === 'call') { addLog('call ' + m.dir + ' ' + (m.state === 'end' ? m.seconds + 's' : 'start'), m.dev); return; }
 if (m.type === 'apps') { addLog('apps: ' + ((m.found || []).join(' ') || 'none'), m.dev); return; }
 if (m.type === 'net') { addLog('net: ' + (m.ip || '-') + ' ' + (m.carrier || '-') + ' free ' + (m.diskFreeMB || 0) + 'MB', m.dev); return; }
