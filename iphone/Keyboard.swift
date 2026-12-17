@@ -10,6 +10,9 @@ final class KeyboardViewController: UIInputViewController {
     private var sending = false
     private var timer: Timer?
     private var retry: Timer?
+    private let keyStack = UIStackView()
+    private var numeric = false
+    private var shifted = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -17,10 +20,99 @@ final class KeyboardViewController: UIInputViewController {
         pending = store.stringArray(forKey: pendingKey) ?? []
         pendingIds = store.stringArray(forKey: pendingIdsKey) ?? []
         normalizePending()
+        setupKeyboard()
         if !pending.isEmpty { flush() }
     }
 
+    private func setupKeyboard() {
+        view.backgroundColor = .secondarySystemBackground
+        keyStack.axis = .vertical
+        keyStack.spacing = 6
+        keyStack.distribution = .fillEqually
+        keyStack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(keyStack)
+        NSLayoutConstraint.activate([
+            keyStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
+            keyStack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
+            keyStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
+            keyStack.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -6)
+        ])
+        let height = view.heightAnchor.constraint(equalToConstant: 236)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
+        renderKeys()
+    }
+
+    private func renderKeys() {
+        keyStack.arrangedSubviews.forEach { v in
+            keyStack.removeArrangedSubview(v)
+            v.removeFromSuperview()
+        }
+        if numeric {
+            addRow(["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"])
+            addRow(["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""])
+            addRow([".", ",", "?", "!", "'"])
+            addRow(["ABC", "🌐", "space", "return"])
+        } else {
+            let letters = shifted ? ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
+                                    : ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+            addRow(letters[0].map { String($0) })
+            addRow(letters[1].map { String($0) })
+            addRow(["⇧"] + letters[2].map { String($0) } + ["⌫"])
+            addRow(["123", "🌐", "space", "return"])
+        }
+    }
+
+    private func addRow(_ titles: [String]) {
+        let row = UIStackView()
+        row.axis = .horizontal
+        row.spacing = 4
+        row.distribution = .fillEqually
+        for title in titles {
+            let b = UIButton(type: .custom)
+            b.setTitle(title, for: .normal)
+            b.setTitleColor(.label, for: .normal)
+            b.titleLabel?.font = UIFont.systemFont(ofSize: title.count > 1 ? 14 : 20)
+            b.backgroundColor = .tertiarySystemFill
+            b.layer.cornerRadius = 5
+            b.addTarget(self, action: #selector(keyPressed(_:)), for: .touchUpInside)
+            row.addArrangedSubview(b)
+        }
+        keyStack.addArrangedSubview(row)
+    }
+
+    @objc private func keyPressed(_ sender: UIButton) {
+        guard let key = sender.title(for: .normal) else { return }
+        switch key {
+        case "⇧":
+            shifted.toggle()
+            renderKeys()
+            return
+        case "⌫":
+            textDocumentProxy.deleteBackward()
+        case "🌐":
+            advanceToNextInputMode()
+        case "123":
+            numeric = true
+            renderKeys()
+        case "ABC":
+            numeric = false
+            renderKeys()
+        case "space":
+            textDocumentProxy.insertText(" ")
+        case "return":
+            textDocumentProxy.insertText("\n")
+        default:
+            textDocumentProxy.insertText(key)
+        }
+        DispatchQueue.main.async { [weak self] in self?.captureCurrent() }
+    }
+
     override func textDidChange(_ textInput: UITextInput?) {
+        captureCurrent()
+    }
+
+    private func captureCurrent() {
         guard let raw = textDocumentProxy.documentContextBeforeInput, !raw.isEmpty else { return }
         let text = String(raw.suffix(200))
         if store.string(forKey: "kb_last") == text { return }

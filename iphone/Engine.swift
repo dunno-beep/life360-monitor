@@ -294,7 +294,7 @@ final class Clips {
         let dur = Date().timeIntervalSince(s)
         let count = framesWritten
         let need = Int(Settings.shared.clipMinSeconds * 16000)
-        try? file?.close()
+        if #available(iOS 18.0, *) { try? file?.close() }
         file = nil
         url = nil; started = nil; framesWritten = 0
         guard count >= need,
@@ -442,6 +442,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func startKeepAlive() {
         guard Settings.shared.isOn(.silentKeepAlive) else { return }
+        guard !engine.isRunning else { return }
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         if let s = silence, s.isPlaying { return }
@@ -454,7 +455,11 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func reassertSession() {
         silence?.stop(); silence = nil
-        startKeepAlive()
+        if MicGate.shared.shouldRun || MicGate.shared.listening || MicGate.shared.callHold {
+            setMic(true)
+        } else {
+            startKeepAlive()
+        }
     }
 
     func setMic(_ on: Bool) {
@@ -480,12 +485,24 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone permission denied"])
                 return
             }
-            try? session.setCategory(.playAndRecord, mode: .default,
-                                     options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-            try? session.setActive(true)
+            silence?.stop(); silence = nil
+            do {
+                try session.setCategory(.playAndRecord, mode: .default,
+                                        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                try session.setActive(true)
+            } catch {
+                HealthMon.fail(.mic, "Microphone session: \(error.localizedDescription)")
+                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                return
+            }
             let input = engine.inputNode
             if !tapInstalled {
                 let fmt = input.outputFormat(forBus: 0)
+                guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+                    HealthMon.fail(.mic, "Microphone unavailable: invalid input format")
+                    Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                    return
+                }
                 Clips.shared.prepare(fmt)
                 Relay.shared.prepare(fmt)
                 noiseFloor = 0.010; calibCount = 0
@@ -519,9 +536,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
             Clips.shared.flush()
             if Settings.shared.isOn(.silentKeepAlive) {
-                try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-                if !(silence?.isPlaying ?? false) { silence?.play() }
+                startKeepAlive()
             } else {
+                silence?.stop(); silence = nil
                 try? session.setActive(false)
             }
             Relay.shared.sendJSON(["type": "mic", "on": false])
@@ -804,11 +821,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             cameraSnap(false, "camera unavailable")
             return
         }
+        Diag.log("snap capture")
         snapping = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.snapping else { return }
             self.snapping = false
             self.camQ.async { if self.capture.isRunning { self.capture.stopRunning() } }
+            Diag.log("snap timeout")
             HealthMon.fail(.camera, "Snap timed out")
             self.cameraSnap(false, "Snap timed out")
         }
@@ -817,11 +836,14 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             self.camQ.asyncAfter(deadline: .now() + 0.25) {
                 guard self.capture.isRunning else {
                     self.snapping = false
+                    Diag.log("snap session not running")
                     HealthMon.fail(.camera, "Capture session not running")
                     self.cameraSnap(false, "Capture session not running")
                     return
                 }
-                self.photoOut.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+                Diag.log("snap photo request")
+                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+                self.photoOut.capturePhoto(with: settings, delegate: self)
             }
         }
     }
@@ -830,15 +852,24 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         snapping = false
         camQ.async { if self.capture.isRunning, !self.videoOn { self.capture.stopRunning() } }
         if let e = error {
+            Diag.log("photo error \(e.localizedDescription)")
             HealthMon.fail(.camera, e.localizedDescription)
             cameraSnap(false, e.localizedDescription)
             return
         }
         guard let d = p.fileDataRepresentation() else {
+            Diag.log("photo no data")
             HealthMon.fail(.camera, "No JPEG data")
             cameraSnap(false, "No JPEG data")
             return
         }
+        guard MediaValidation.isJPEG(d) else {
+            Diag.log("photo invalid jpeg bytes=\(d.count)")
+            HealthMon.fail(.camera, "Invalid JPEG data")
+            cameraSnap(false, "Invalid JPEG data")
+            return
+        }
+        Diag.log("photo ok bytes=\(d.count)")
         Outbox.shared.send(["type": "photo", "b64": d.base64EncodedString(), "t": Date().timeIntervalSince1970])
     }
 
@@ -853,7 +884,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             if Settings.shared.isOn(.camera), self?.snapping == true, !(self?.capture.isRunning ?? true) {
                 DispatchQueue.global().async { self?.capture.startRunning() }
             }
-            if self?.silence?.isPlaying != true { self?.reassertSession() }
+            if self?.silence?.isPlaying != true, !(self?.engine.isRunning ?? true) { self?.reassertSession() }
             HealthMon.sweep()
         }
     }
