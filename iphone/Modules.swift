@@ -8,7 +8,6 @@ import HealthKit
 import UIKit
 import SystemConfiguration
 import CoreTelephony
-import FamilyControls
 
 final class Modules {
     static let shared = Modules()

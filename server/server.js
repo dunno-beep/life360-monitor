@@ -96,6 +96,7 @@ try {
   if (s && Array.isArray(s.keys)) state.keys = s.keys.map(String).slice(0, 2000);
   if (s && Array.isArray(s.hist)) state.hist = normHistRows(s.hist);
   if (s && s.health && typeof s.health === 'object') state.health = s.health;
+  if (state.health && typeof state.health === 'object') delete state.health.screenTime;
   if (s && Array.isArray(s.seenIds)) {
     for (const id of s.seenIds) {
       if (typeof id !== 'string' || !id || seenIds.has(id)) continue;

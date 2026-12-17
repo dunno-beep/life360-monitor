@@ -257,18 +257,15 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         val plain = RelayCrypto.openClip(name, body) ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         if (!SavePolicy.isWav(plain)) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         val safeName = SavePolicy.safeName(name, "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
-        val dest = File(clipsDir, safeName)
-        dest.writeBytes(plain)
-        if (Saver.save(ctx, safeName, plain, "audio/wav", "clips") == null) {
-            try { dest.delete() } catch (e: Exception) {}
-            return status(NanoHTTPD.Response.Status.INTERNAL_ERROR)
-        }
+        File(clipsDir, safeName).writeBytes(plain)
+        val downloadSaved = Saver.save(ctx, safeName, plain, "audio/wav", "clips") != null
         val item = JSONObject()
             .put("type", "clip")
             .put("name", safeName)
             .put("dev", (session.parameters["dev"]?.firstOrNull() ?: "").take(64))
             .put("seconds", (session.parameters["seconds"]?.firstOrNull()?.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 3600.0))
             .put("session", (session.parameters["session"]?.firstOrNull() ?: "-").take(64))
+            .put("downloadSaved", downloadSaved)
             .put("bytes", plain.size)
             .put("at", System.currentTimeMillis())
             .put("url", "/clips/" + safeName + "?t=" + BuildConfig.VIEWER)

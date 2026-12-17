@@ -148,7 +148,11 @@ class RelayMetaStore(private val kv: RelayKV? = null, private val key: String = 
         root.optJSONArray("alerts")?.let { arr -> for (i in 0 until minOf(arr.length(), 200)) arr.optJSONObject(i)?.let { alerts.addLast(it) } }
         root.optJSONObject("health")?.let { h ->
             val ks = h.keys()
-            while (ks.hasNext()) { val k = ks.next(); health.put(k, h.get(k)) }
+            while (ks.hasNext()) {
+                val k = ks.next()
+                if (k == "screenTime") continue
+                health.put(k, h.get(k))
+            }
         }
     }
 
