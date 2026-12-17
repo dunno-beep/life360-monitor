@@ -293,15 +293,18 @@ final class Clips {
         guard let u = url, let s = started else { return }
         let dur = Date().timeIntervalSince(s)
         let count = framesWritten
-        if #available(iOS 18.0, *) { try? file?.close() }
+        let need = Int(Settings.shared.clipMinSeconds * 16000)
+        try? file?.close()
         file = nil
         url = nil; started = nil; framesWritten = 0
-        guard dur >= Settings.shared.clipMinSeconds, count > 0,
+        guard count >= need,
               let data = try? Data(contentsOf: u), MediaValidation.isWAV(data) else {
+            Diag.log("clip drop frames=\(count) need=\(need) dur=\(String(format: "%.2f", dur))")
             try? FileManager.default.removeItem(at: u)
             if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
             return
         }
+        Diag.log("clip end frames=\(count) bytes=\(data.count) dur=\(String(format: "%.2f", dur))")
         recordSession(dur)
         upload(u, seconds: dur)
     }
@@ -345,11 +348,14 @@ final class Clips {
         r.httpMethod = "POST"
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        URLSession.shared.uploadTask(with: r, from: sealed) { _, resp, err in
+        URLSession.shared.uploadTask(with: r, from: sealed) { data, resp, err in
             defer { self.endUpload(name) }
-            guard err == nil, (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? -1
+            let body = String(data: data ?? Data(), encoding: .utf8)?.prefix(300) ?? ""
+            guard err == nil, status == 200 else {
+                Diag.log("clip upload \(name) HTTP \(status) body=\(body)")
                 self.stash(u)
-                HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload rejected - queued")
+                HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload HTTP \(status) - queued")
                 return
             }
             try? FileManager.default.removeItem(at: u)

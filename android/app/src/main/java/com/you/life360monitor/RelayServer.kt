@@ -229,12 +229,18 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .toString()
     }
 
+    private fun fail(s: NanoHTTPD.Response.Status, msg: String): NanoHTTPD.Response {
+        val r = NanoHTTPD.newFixedLengthResponse(s, "application/json", "{\"error\":\"$msg\"}")
+        r.addHeader("Access-Control-Allow-Origin", "*")
+        return r
+    }
+
     private fun upload(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        if (httpToken(session) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
-        val name = validClipName(session.parameters["name"]?.firstOrNull() ?: "clip.wav") ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        if (httpToken(session) != BuildConfig.TOKEN) return fail(NanoHTTPD.Response.Status.FORBIDDEN, "bad token")
+        val name = validClipName(session.parameters["name"]?.firstOrNull() ?: "clip.wav") ?: return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "bad name")
         val max = 8 * 1024 * 1024
         val declared = session.headers["content-length"]?.toIntOrNull() ?: -1
-        if (declared > max) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
+        if (declared > max) return fail(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE, "too large")
         val out = java.io.ByteArrayOutputStream()
         val buf = ByteArray(64 * 1024)
         if (declared >= 0) {
@@ -249,13 +255,13 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 val r = session.inputStream.read(buf)
                 if (r < 0) break
                 out.write(buf, 0, r)
-                if (out.size() > max) return status(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE)
+                if (out.size() > max) return fail(NanoHTTPD.Response.Status.PAYLOAD_TOO_LARGE, "too large")
             }
         }
         val body = out.toByteArray()
-        if (body.size < 29) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
-        val plain = RelayCrypto.openClip(name, body) ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
-        if (!SavePolicy.isWav(plain)) return status(NanoHTTPD.Response.Status.BAD_REQUEST)
+        if (body.size < 29) return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "body too short")
+        val plain = RelayCrypto.openClip(name, body) ?: return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "decrypt failed")
+        if (!SavePolicy.isWav(plain)) return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "invalid wav")
         val safeName = SavePolicy.safeName(name, "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
         File(clipsDir, safeName).writeBytes(plain)
         val downloadSaved = Saver.save(ctx, safeName, plain, "audio/wav", "clips") != null

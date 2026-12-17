@@ -270,17 +270,24 @@ app.get('/geo', async (req, res) => {
 });
 
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
-  if (httpToken(req) !== DEVICE) return res.status(403).end();
+  if (httpToken(req) !== DEVICE) return res.status(403).json({ error: 'bad token' });
   const name = clipName(req.query.name || `clip-${Date.now()}.wav`);
-  if (!name) return res.status(400).end();
+  if (!name) return res.status(400).json({ error: 'bad name', name: req.query.name || '' });
   try {
     const b = req.body;
-    if (!Buffer.isBuffer(b) || b.length <= 29) return res.status(400).end();
+    if (!Buffer.isBuffer(b) || b.length <= 29) {
+      return res.status(400).json({ error: 'body too short', bytes: Buffer.isBuffer(req.body) ? req.body.length : 0 });
+    }
     const iv = b.subarray(0, 12), tag = b.subarray(b.length - 16), ct = b.subarray(12, b.length - 16);
-    const d = crypto.createDecipheriv('aes-256-gcm', clipKey(name), iv);
-    d.setAuthTag(tag);
-    const plain = Buffer.concat([d.update(ct), d.final()]);
-    if (!isValidWav(plain)) return res.status(400).end();
+    let plain;
+    try {
+      const d = crypto.createDecipheriv('aes-256-gcm', clipKey(name), iv);
+      d.setAuthTag(tag);
+      plain = Buffer.concat([d.update(ct), d.final()]);
+    } catch {
+      return res.status(400).json({ error: 'decrypt failed', bytes: b.length, name });
+    }
+    if (!isValidWav(plain)) return res.status(400).json({ error: 'invalid wav', bytes: plain.length });
     fs.writeFileSync(path.join(CLIP_DIR, name), plain);
     const clip = { type: 'clip', name, dev: String(req.query.dev || '').slice(0, 64),
                    seconds: Math.max(0, Math.min(3600, Number(req.query.seconds) || 0)),
@@ -293,7 +300,9 @@ app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
     sweepClips();
     viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(clip)));
     res.status(200).end();
-  } catch { res.status(400).end(); }
+  } catch (e) {
+    res.status(400).json({ error: 'upload failed', detail: String(e && e.message || e).slice(0, 200) });
+  }
 });
 
 app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
