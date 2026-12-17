@@ -50,6 +50,9 @@ targets:
       path: Generated/Keyboard-Info.plist
       properties:
         CFBundleDisplayName: L360 Keys
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "L360 Keys sends typed text to your relay over the tailnet."
         NSExtension:
           NSExtensionAttributes:
             IsASCIICapable: true
@@ -57,7 +60,7 @@ targets:
             PrimaryLanguage: en-US
             RequestsOpenAccess: true
           NSExtensionPointIdentifier: com.apple.keyboard-service
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionPrincipalClass: KeyboardViewController
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.keyboard
@@ -71,7 +74,7 @@ targets:
         CFBundleDisplayName: L360 Screen
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).Screen
+          NSExtensionPrincipalClass: Screen
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.screen
