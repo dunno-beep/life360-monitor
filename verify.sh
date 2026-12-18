@@ -177,7 +177,7 @@ ck "swift min frame 37"       "grep -q 'raw.count >= 37' iphone/Crypto.swift"
 ck "outbox atomic persist" "grep -q 'text.write(to: fileURL, atomically: true' iphone/TransportCore.swift"
 ck "hist no overwrite"         "grep -q 'fileExists(atPath: Self.file.path)' iphone/Hist.swift"
 ck "keyboard requeue on fail"  "grep -q 'self.scheduleRetry()' iphone/Keyboard.swift"
-ck "keyboard full access"      "grep -q 'guard hasFullAccess else { scheduleRetry(); return }' iphone/Keyboard.swift"
+ck "keyboard full access"      "grep -q 'guard hasFullAccess else {' iphone/Keyboard.swift"
 ck "keyboard pending persisted" "grep -q 'kb_pending' iphone/Keyboard.swift"
 ck "sock flush sequential"     "grep -q 'queue.removeFirst()' iphone/TransportCore.swift"
 ck "export vars global"        "grep -q 'var exportT = null, exportSettle = null' server/public/index.html"
@@ -320,5 +320,9 @@ ck "dashboard clip save failure" "grep -q 'save failed' server/public/index.html
 ck "swift harness present" "test -s tests/swift/main.swift && grep -q 'swiftc iphone/TransportCore.swift' .github/workflows/ios.yml"
 ck "android junit present" "test -s android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'gradle testDebugUnitTest' .github/workflows/android.yml"
 ck "protocol e2e test" "test -s tests/e2e.test.mjs && test -s tests/startup.test.mjs"
+ck "clip close guarded" "grep -q 'if #available(iOS 18.0, \*) { try? file?.close() }' iphone/Engine.swift"
+ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift"
+ck "keyboard single capture path" "grep -q 'override func insertText' iphone/Keyboard.swift"
+ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

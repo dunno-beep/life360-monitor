@@ -289,22 +289,29 @@ final class Clips {
         }
     }
 
+    private func closeWriter() {
+        // AVAudioFile.close() is iOS 18+. On 17 the deinit finalizes the RIFF header,
+        // so dropping the last reference is the close. Both must run before the read.
+        if #available(iOS 18.0, *) { try? file?.close() }
+        file = nil
+    }
+
     private func end() {
         guard let u = url, let s = started else { return }
         let dur = Date().timeIntervalSince(s)
         let count = framesWritten
         let need = Int(Settings.shared.clipMinSeconds * 16000)
-        if #available(iOS 18.0, *) { try? file?.close() }
-        file = nil
+        closeWriter()
         url = nil; started = nil; framesWritten = 0
-        guard count >= need,
-              let data = try? Data(contentsOf: u), MediaValidation.isWAV(data) else {
-            Diag.log("clip drop frames=\(count) need=\(need) dur=\(String(format: "%.2f", dur))")
+        let data = try? Data(contentsOf: u)
+        let wavOk = data.map(MediaValidation.isWAV) ?? false
+        guard count >= need, let d = data, wavOk else {
+            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", dur))")
             try? FileManager.default.removeItem(at: u)
             if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
             return
         }
-        Diag.log("clip end frames=\(count) bytes=\(data.count) dur=\(String(format: "%.2f", dur))")
+        Diag.log("clip end frames=\(count) bytes=\(d.count) dur=\(String(format: "%.2f", dur))")
         recordSession(dur)
         upload(u, seconds: dur)
     }
