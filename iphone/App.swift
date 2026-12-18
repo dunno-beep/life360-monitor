@@ -70,6 +70,7 @@ struct Life360App: App {
                         MonitorEngine.shared.boot()
                         Modules.shared.boot()
                         MicGate.shared.apply()
+                        Updater.openPending()
                     }
                 }
             }
@@ -77,12 +78,13 @@ struct Life360App: App {
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
             .onChange(of: phase) { _, p in
                 if p == .active {
-                    Updater.check(force: false)
+                    Updater.check(force: true)
                     if Settings.shared.isOn(.silentKeepAlive) || Settings.shared.isOn(.mic) {
                         MonitorEngine.shared.reassertSession()
                         MicGate.shared.apply()
                     }
                     Outbox.shared.flush()
+                    Updater.openPending()
                 }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
             }
