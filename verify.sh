@@ -322,7 +322,7 @@ ck "android junit present" "test -s android/app/src/test/java/com/you/life360mon
 ck "protocol e2e test" "test -s tests/e2e.test.mjs && test -s tests/startup.test.mjs"
 ck "clip close guarded" "grep -q 'if #available(iOS 18.0, \*) { try? file?.close() }' iphone/Engine.swift"
 ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift"
-ck "keyboard single capture path" "grep -q 'override func insertText' iphone/Keyboard.swift"
+ck "keyboard single capture path" "grep -q 'func insertText(_ text: String)' iphone/Keyboard.swift"
 ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

@@ -125,13 +125,13 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    override func insertText(_ text: String) {
-        super.insertText(text)
+    func insertText(_ text: String) {
+        textDocumentProxy.insertText(text)
         captureCurrent()
     }
 
-    override func deleteBackward() {
-        super.deleteBackward()
+    func deleteBackward() {
+        textDocumentProxy.deleteBackward()
         captureCurrent()
     }
 
