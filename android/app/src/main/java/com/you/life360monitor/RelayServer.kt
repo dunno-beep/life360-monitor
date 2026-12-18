@@ -35,7 +35,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pingThread = android.os.HandlerThread("relay-ping").also { it.start() }
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
+    private val mqttClients = java.util.concurrent.CopyOnWriteArraySet<MqttClient>()
     var downFallback: ((String) -> Boolean)? = null
+    var onSettingsChanged: (() -> Unit)? = null
 
     private fun loadSettings(): JSONObject? = try {
         prefs.getString("settings", null)?.takeIf { it.isNotEmpty() }?.let { JSONObject(it) }
@@ -44,6 +46,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private fun saveSettings() {
         val s = synchronized(lock) { settings?.toString() ?: "{}" }
         prefs.edit().putString("settings", s).commit()
+        try { onSettingsChanged?.invoke() } catch (e: Exception) {}
     }
 
     private fun saveClips() {
@@ -426,6 +429,51 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return sendToDevice(plain)
     }
 
+    fun externalBrokerEnabled(): Boolean = try { settings?.optBoolean("externalBroker", false) ?: false } catch (e: Exception) { false }
+
+    private fun mqttTopic(name: String): String = Crypto.topic() + "/" + name
+
+    private fun mqttRemLen(n: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        var x = n
+        do {
+            var b = x and 0x7f
+            x = x ushr 7
+            if (x > 0) b = b or 0x80
+            out.write(b)
+        } while (x > 0)
+        return out.toByteArray()
+    }
+
+    private fun mqttFrame(type: Int, flags: Int, body: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write((type shl 4) or flags)
+        out.write(mqttRemLen(body.size))
+        out.write(body)
+        return out.toByteArray()
+    }
+
+    private fun mqttStr(s: String): ByteArray {
+        val b = s.toByteArray(Charsets.UTF_8)
+        val out = java.io.ByteArrayOutputStream()
+        out.write((b.size ushr 8) and 0xff)
+        out.write(b.size and 0xff)
+        out.write(b)
+        return out.toByteArray()
+    }
+
+    fun publishEmbeddedDown(plain: String): Boolean {
+        if (mqttClients.isEmpty()) return false
+        val sealed = Crypto.seal(plain, 3) ?: return false
+        val topic = mqttTopic("down")
+        val pkt = mqttFrame(3, 0, mqttStr(topic) + sealed.toByteArray(Charsets.UTF_8))
+        var sent = false
+        mqttClients.forEach { c ->
+            if (c.subscribed(topic)) { c.sendMqttBytes(pkt); sent = true }
+        }
+        return sent
+    }
+
     fun broadcast(plain: String) {
         synchronized(lock) { viewers.toList() }.forEach { it.sendText(plain) }
     }
@@ -581,10 +629,120 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
+        if (handshake.uri == "/mqtt") return MqttClient(handshake)
         val tok = handshake.parameters["token"]?.firstOrNull() ?: handshake.parameters["t"]?.firstOrNull() ?: bearer(handshake)
         if (tok == null) return Client(handshake, false, false, false)
         val isDevice = constEq(tok, BuildConfig.TOKEN)
         return Client(handshake, isDevice, isDevice || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL), isDevice || constEq(tok, BuildConfig.CONTROL))
+    }
+
+    inner class MqttClient(hs: NanoHTTPD.IHTTPSession) : WebSocket(hs) {
+        private val topics = java.util.concurrent.CopyOnWriteArraySet<String>()
+        private var rx = ByteArray(0)
+
+        fun subscribed(topic: String): Boolean = topics.contains(topic)
+        fun sendMqttBytes(b: ByteArray) {
+            try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) {}
+        }
+
+        override fun onOpen() { mqttClients.add(this) }
+        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { mqttClients.remove(this) }
+        override fun onException(e: IOException) { mqttClients.remove(this) }
+        override fun onPong(p: WebSocketFrame) {}
+
+        override fun onMessage(frame: WebSocketFrame) {
+            if (frame.opCode != WebSocketFrame.OpCode.Binary) return
+            if (frame.binaryPayload.isEmpty()) return
+            rx = rx + frame.binaryPayload
+            while (true) {
+                if (rx.size < 2) return
+                var mult = 1
+                var len = 0
+                var i = 1
+                var done = false
+                while (i < rx.size && i <= 4) {
+                    val b = rx[i].toInt() and 0xff
+                    i++
+                    len += (b and 0x7f) * mult
+                    if ((b and 0x80) == 0) { done = true; break }
+                    mult *= 128
+                }
+                if (!done) { if (i > 4) rx = ByteArray(0); return }
+                val total = i + len
+                if (total > 16 * 1024 * 1024) { rx = ByteArray(0); return }
+                if (rx.size < total) return
+                val packet = rx.copyOfRange(0, total)
+                rx = if (rx.size == total) ByteArray(0) else rx.copyOfRange(total, rx.size)
+                handlePacket(packet, i)
+            }
+        }
+
+        private fun handlePacket(packet: ByteArray, headerLen: Int) {
+            if (packet.size < headerLen) return
+            val type = (packet[0].toInt() and 0xff) ushr 4
+            val flags = packet[0].toInt() and 0x0f
+            val body = packet.copyOfRange(headerLen, packet.size)
+            when (type) {
+                1 -> sendMqttBytes(byteArrayOf(0x20, 0x02, 0x00, 0x00))
+                12 -> sendMqttBytes(byteArrayOf(0xD0.toByte(), 0x00))
+                8 -> {
+                    if (body.size < 2) return
+                    val pid = body.copyOfRange(0, 2)
+                    var pos = 2
+                    val codes = java.io.ByteArrayOutputStream()
+                    while (pos + 2 <= body.size) {
+                        val tlen = ((body[pos].toInt() and 0xff) shl 8) or (body[pos + 1].toInt() and 0xff)
+                        pos += 2
+                        if (pos + tlen + 1 > body.size) break
+                        val topic = String(body, pos, tlen, Charsets.UTF_8)
+                        pos += tlen
+                        val qos = body[pos].toInt() and 0x03
+                        pos += 1
+                        topics.add(topic)
+                        codes.write(if (qos > 0) 1 else 0)
+                    }
+                    sendMqttBytes(mqttFrame(9, 0, pid + codes.toByteArray()))
+                }
+                10 -> {
+                    if (body.size < 2) return
+                    val pid = body.copyOfRange(0, 2)
+                    var pos = 2
+                    while (pos + 2 <= body.size) {
+                        val tlen = ((body[pos].toInt() and 0xff) shl 8) or (body[pos + 1].toInt() and 0xff)
+                        pos += 2
+                        if (pos + tlen > body.size) break
+                        val topic = String(body, pos, tlen, Charsets.UTF_8)
+                        pos += tlen
+                        topics.remove(topic)
+                    }
+                    sendMqttBytes(mqttFrame(11, 0, pid))
+                }
+                3 -> {
+                    if (body.size < 2) return
+                    val qos = (flags ushr 1) and 0x03
+                    val tlen = ((body[0].toInt() and 0xff) shl 8) or (body[1].toInt() and 0xff)
+                    var pos = 2
+                    if (pos + tlen > body.size) return
+                    val topic = String(body, pos, tlen, Charsets.UTF_8)
+                    pos += tlen
+                    if (qos > 0) {
+                        if (pos + 2 > body.size) return
+                        val pid = body.copyOfRange(pos, pos + 2)
+                        pos += 2
+                        if (qos == 1) sendMqttBytes(byteArrayOf(0x40, 0x02, pid[0], pid[1]))
+                    }
+                    val payload = body.copyOfRange(pos, body.size)
+                    val base = Crypto.topic()
+                    if (topic == "$base/up") {
+                        val plain = String(payload, Charsets.UTF_8)
+                        Crypto.open(plain)?.let { ingestDevice(it) }
+                    } else if (topic == "$base/bin") {
+                        pushBin(payload)
+                        broadcastBinary(payload)
+                    }
+                }
+            }
+        }
     }
 
     inner class Client(

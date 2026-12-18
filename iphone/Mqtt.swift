@@ -60,11 +60,12 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
         epoch = state.beginConnect()
         sentConnect = false
         awaitingSub = false
+        let external = Settings.shared.isOn(.externalBroker)
         var c = URLComponents()
-        c.scheme = "wss"
-        c.host = Config.brokerHost
-        c.port = Config.brokerPort
-        c.path = Config.brokerPath
+        c.scheme = external ? "wss" : "ws"
+        c.host = external ? Config.brokerHost : Config.host
+        c.port = external ? Config.brokerPort : Config.relayPort
+        c.path = external ? Config.brokerPath : "/mqtt"
         guard let u = c.url else { connecting = false; return }
         let t = session.webSocketTask(with: u, protocols: ["mqtt"])
         task = t

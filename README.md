@@ -4,8 +4,9 @@ iOS agent (`sync`) -> relay on Android (`synci`, or Termux fallback) -> dashboar
 The GitHub repository remains `life360-monitor`; bundle ID and applicationId are unchanged.
 
 ## Paths
-- iPhone: publishes over `wss` to `broker.emqx.io` and plain `ws` to the relay.
-- Relay: NanoHTTPD `:8080` in `RelayService`, or `server/server.js` under Termux.
+- iPhone: publishes over plain `ws` to the relay (embedded MQTT-over-WebSocket at `/mqtt` on `:8080`, plus direct socket).
+- Relay: NanoHTTPD `:8080` in `RelayService`, or `server/server.js` under Termux as a fallback.
+- Embedded broker: `synci` serves the MQTT fallback in-process at `ws://<relay>:8080/mqtt` by default. The external `broker.emqx.io` fallback is opt-in via the `External broker fallback` setting.
 - Dashboard: `file:///android_asset/index.html`, talks over the `Android` JS bridge.
 
 ## Crypto

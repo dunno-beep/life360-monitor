@@ -31,6 +31,7 @@ enum FeatureKey: String, CaseIterable {
     case motion, batteryState, health, wifiInfo, geofence, screenTime
     case silentKeepAlive, schedule, storeAndForward, history
     case pushAlerts, keywordTriggers, encryption, watchdog, blankSnapshot, relayWatchdog
+    case externalBroker
 
     var title: String {
         switch self {
@@ -65,6 +66,7 @@ enum FeatureKey: String, CaseIterable {
         case .watchdog: return "Watchdog"
         case .relayWatchdog: return "Relay watchdog"
         case .blankSnapshot: return "Blank switcher card"
+        case .externalBroker: return "External broker fallback"
         case .calls: return "Call log"
         case .installedApps: return "Installed apps"
         case .netInfo: return "Network and disk"

@@ -76,9 +76,9 @@ final class Screen: RPBroadcastSampleHandler, URLSessionWebSocketDelegate {
         connecting = true
         sentConnect = false
         var c = URLComponents()
-        c.scheme = "wss"
-        c.host = "broker.emqx.io"
-        c.port = 8084
+        c.scheme = "ws"
+        c.host = Config.host
+        c.port = Config.relayPort
         c.path = "/mqtt"
         guard let u = c.url else { connecting = false; return }
         let t = session.webSocketTask(with: u, protocols: ["mqtt"])
