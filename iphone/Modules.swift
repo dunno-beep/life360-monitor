@@ -32,10 +32,11 @@ final class Modules {
         let up = ProcessInfo.processInfo.systemUptime
         Outbox.shared.send(["type": "boot", "uptime": Int(up), "rebooted": up < 180,
                             "t": Date().timeIntervalSince1970])
-        if up < 180, Settings.shared.isOn(.pushAlerts) {
+        if up < 180 {
             Relay.shared.sendJSON(["type": "alert", "title": "Device rebooted",
                                    "reason": "uptime \(Int(up))s", "feature": "batteryState",
-                                   "ok": true, "at": Date().timeIntervalSince1970])
+                                   "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
         NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange,
                                                object: nil, queue: .main) { [weak self] _ in self?.power() }
@@ -87,17 +88,18 @@ final class Modules {
     private func battery() {
         let charging = UIDevice.current.batteryState != .unplugged
         let level = Int(UIDevice.current.batteryLevel * 100)
-        if Settings.shared.isOn(.pushAlerts) {
-            if let was = wasCharging, was != charging {
-                Relay.shared.sendJSON(["type": "alert", "title": charging ? "Charger in" : "Charger out",
-                                       "reason": "\(level)%", "feature": "batteryState", "ok": true,
-                                       "at": Date().timeIntervalSince1970])
-            }
-            if !charging, level <= 15, Date().timeIntervalSince(lastLowBat) > 1800 {
-                lastLowBat = Date()
-                Relay.shared.sendJSON(["type": "alert", "title": "Low battery", "reason": "\(level)%",
-                                       "feature": "batteryState", "ok": true, "at": Date().timeIntervalSince1970])
-            }
+        if let was = wasCharging, was != charging {
+            Relay.shared.sendJSON(["type": "alert", "title": charging ? "Charger in" : "Charger out",
+                                   "reason": "\(level)%", "feature": "batteryState", "ok": true,
+                                   "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
+        }
+        if !charging, level <= 15, Date().timeIntervalSince(lastLowBat) > 1800 {
+            lastLowBat = Date()
+            Relay.shared.sendJSON(["type": "alert", "title": "Low battery", "reason": "\(level)%",
+                                   "feature": "batteryState", "ok": true,
+                                   "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
         wasCharging = charging
         Outbox.shared.send(["type": "battery",
@@ -114,11 +116,10 @@ final class Modules {
         let thName = th == .nominal ? "nominal" : th == .fair ? "fair" : th == .serious ? "serious" : "critical"
         if lp != lowPower {
             lowPower = lp
-            if Settings.shared.isOn(.pushAlerts) {
-                Relay.shared.sendJSON(["type": "alert", "title": lp ? "Low power ON" : "Low power off",
-                                       "reason": "\(level)% \(thName)", "feature": "batteryState",
-                                       "ok": true, "at": Date().timeIntervalSince1970])
-            }
+            Relay.shared.sendJSON(["type": "alert", "title": lp ? "Low power ON" : "Low power off",
+                                   "reason": "\(level)% \(thName)", "feature": "batteryState",
+                                   "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
         Outbox.shared.send(["type": "power", "lowPower": lp, "thermal": thName,
                             "level": level, "charging": charging, "t": Date().timeIntervalSince1970])
@@ -138,11 +139,10 @@ final class Modules {
         let air = ssid == "-" && carrier == "-" && !Reachability.online
         if air != airplane {
             airplane = air
-            if Settings.shared.isOn(.pushAlerts) {
-                Relay.shared.sendJSON(["type": "alert", "title": air ? "Airplane mode (likely)" : "Network back",
-                                       "reason": air ? "no wifi, no carrier, no route" : ssid,
-                                       "feature": "netInfo", "ok": true, "at": Date().timeIntervalSince1970])
-            }
+            Relay.shared.sendJSON(["type": "alert", "title": air ? "Airplane mode (likely)" : "Network back",
+                                   "reason": air ? "no wifi, no carrier, no route" : ssid,
+                                   "feature": "netInfo", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
         Outbox.shared.send(["type": "airplane", "likely": air, "ssid": ssid, "carrier": carrier,
                             "t": Date().timeIntervalSince1970])
@@ -157,9 +157,10 @@ final class Modules {
             }
         }
         Outbox.shared.send(["type": "wifi", "ssid": ssid, "t": Date().timeIntervalSince1970])
-        if Settings.shared.isOn(.pushAlerts), ssid != "-", lastSsid != "-", ssid != lastSsid {
+        if ssid != "-", lastSsid != "-", ssid != lastSsid {
             Relay.shared.sendJSON(["type": "alert", "title": "Wi-Fi changed", "reason": ssid,
-                                   "feature": "wifiInfo", "ok": true, "at": Date().timeIntervalSince1970])
+                                   "feature": "wifiInfo", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
         lastSsid = ssid
     }
@@ -242,7 +243,8 @@ final class Modules {
             stillAlerted = true
             Relay.shared.sendJSON(["type": "alert", "title": "Stationary",
                                    "reason": String(format: "%.1fh", hours),
-                                   "feature": "motion", "ok": true, "at": Date().timeIntervalSince1970])
+                                   "feature": "motion", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
     }
 
