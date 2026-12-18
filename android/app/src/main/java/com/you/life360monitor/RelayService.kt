@@ -73,8 +73,8 @@ class RelayService : Service() {
             startForeground(1, notif)
         }
 
-        connect()
         startServer()
+        if (srv?.externalBrokerEnabled() == true) connect()
         h.postDelayed(sweeper, 60_000)
         RelaySupervisor.start(this)
     }
@@ -164,14 +164,31 @@ class RelayService : Service() {
     }
 
     private fun publishDown(plain: String): Boolean {
+        val c = client ?: return false
         val sealed = Crypto.seal(plain, 3) ?: return false
         return try {
-            client?.publish(
+            c.publish(
                 Crypto.topic() + "/down",
                 MqttMessage(sealed.toByteArray()).apply { qos = 1 }
             )
             true
         } catch (e: Exception) { false }
+    }
+
+    private fun applyBrokerMode() {
+        h.post {
+            if (instance === this) {
+                val want = srv?.externalBrokerEnabled() == true
+                val has = client != null
+                if (want && !has) {
+                    connect()
+                } else if (!want && has) {
+                    val old = client
+                    client = null
+                    try { old?.close() } catch (e: Exception) {}
+                }
+            }
+        }
     }
 
     fun send(plain: String) {
@@ -221,7 +238,8 @@ class RelayService : Service() {
         srv = null
         try {
             srv = RelayServer(this).also {
-                it.downFallback = { p -> publishDown(p) }
+                it.downFallback = { p -> if (it.publishEmbeddedDown(p)) true else publishDown(p) }
+                it.onSettingsChanged = { applyBrokerMode() }
                 it.start(30000, false)
             }
             if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }

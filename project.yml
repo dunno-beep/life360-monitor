@@ -72,6 +72,9 @@ targets:
       path: Generated/Screen-Info.plist
       properties:
         CFBundleDisplayName: sync Screen
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "sync Screen sends OCR text to your relay over the tailnet."
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: Screen

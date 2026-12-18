@@ -963,6 +963,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         case .silentKeepAlive:
             if Settings.shared.isOn(.silentKeepAlive) { startKeepAlive() }
             else { silence?.stop(); silence = nil }
+        case .externalBroker:
+            Mqtt.shared.restart()
         default: break
         }
         HealthMon.sweep()
