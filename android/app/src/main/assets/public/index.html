@@ -99,6 +99,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <button id="clear">Clear feed</button>
 <button id="update">Update</button>
 <button id="folder">Folder</button>
+<button id="webDash">Web Dashboard</button>
 </div>
 <h3>Places (geofence)</h3>
 <div id="places"></div>
@@ -409,7 +410,7 @@ while (outq.length && ws && ws.readyState === 1) {
 }
 function enc64(u) { var s = ''; for (var i = 0; i < u.length; i += 8192) s += String.fromCharCode.apply(null, u.subarray(i, i + 8192)); return btoa(s); }
 function stamp() { return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19); }
-function hhmm(t) { var d = new Date(t); return isNaN(d) ? '--' : d.toLocaleTimeString('en-GB', { timeZone: 'America/Denver', hour12: false }); }
+function hhmm(t) { var d = new Date(t); return isNaN(d) ? '--' : d.toLocaleString('en-US', { timeZone: 'America/Denver', year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 function visible(x) { return state.sel === '*' || !x || !x.d || x.d === state.sel; }
 function setStatus(s) { document.getElementById('status').textContent = s || ''; }
@@ -532,7 +533,7 @@ renderDevs();
 }
 function setWhere(text, d) {
 var age = last && last.t ? Math.round((Date.now() - last.t) / 1000) + 's ago' : '';
-document.getElementById('where').textContent = (d ? d + ': ' : '') + text + (age ? '   ' + age : '') + '   ' + new Date().toTimeString().slice(0, 5);
+document.getElementById('where').textContent = (d ? d + ': ' : '') + text + (age ? '   ' + age : '') + '   ' + hhmm(Date.now()) + ' MT';
 }
 function hav(la1, lo1, la2, lo2) {
 var R = 6371000, r = Math.PI / 180;
@@ -609,7 +610,20 @@ trim(); persist(); renderAlerts();
 function addLog(lines, d) {
 if (!lines) return;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
-for (var i = 0; i < arr.length; i++) state.log.push({ t: Date.now(), text: arr[i], d: d || '' });
+var recent = state.log.slice(-400);
+for (var i = 0; i < arr.length; i++) {
+  var text = String(arr[i]);
+  var from = Math.max(0, recent.length - 20);
+  var dup = false;
+  for (var j = from; j < recent.length; j++) {
+    if (recent[j] && recent[j].text === text) { dup = true; break; }
+  }
+  if (dup) continue;
+  var row = { t: Date.now(), text: text, d: d || '' };
+  state.log.push(row);
+  recent.push(row);
+  if (recent.length > 400) recent.shift();
+}
 trim(); persist(); renderLog();
 }
 function addClip(m) { mergeClips([m]); }
@@ -885,8 +899,10 @@ send({ type: 'settings', clipRetentionDays: n });
 setStatus('retention ' + n + 'd');
 };
 document.getElementById('micMode').onchange = function (e) {
-send({ type: 'settings', micMode: e.target.value });
-setStatus('mic mode ' + e.target.value);
+var v = e.target.value;
+lsSet('l360.micMode', v);
+send({ type: 'settings', micMode: v });
+setStatus('mic mode ' + v);
 };
 document.getElementById('devSel').onchange = function (e) {
 state.sel = e.target.value;
@@ -947,6 +963,12 @@ setStatus(v ? 'relay host ' + v : 'relay host cleared');
 if (B.relay) window.__relay(B.relay());
 document.getElementById('folder').onclick = function () {
 if (B && B.openDownloads) B.openDownloads(); else setStatus('no bridge');
+};
+document.getElementById('webDash').onclick = function () {
+var base = location.protocol === 'file:' ? 'http://127.0.0.1:8080' : location.origin;
+var url = base + '/?t=' + encodeURIComponent(TOK || '');
+setStatus('opening web dashboard');
+if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank');
 };
 document.getElementById('update').onclick = function () {
 if (!B || !B.checkUpdate) { setStatus('no updater'); return; }
@@ -1384,7 +1406,7 @@ renderHist();
 <script>
 (function(){
 var TZONE='America/Denver';
-hhmm=function(t){var d=new Date(t);return isNaN(d)?'--':d.toLocaleTimeString('en-GB',{timeZone:TZONE,hour12:false});};
+hhmm=function(t){var d=new Date(t);return isNaN(d)?'--':d.toLocaleString('en-US',{timeZone:TZONE,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true});};
 setWhere=function(text,d){
 var age=last&&last.t?Math.round((Date.now()-last.t)/1000)+'s ago':'';
 document.getElementById('where').textContent=(d?d+': ':'')+text+(age?'   '+age:'')+'   '+hhmm(Date.now())+' MT';

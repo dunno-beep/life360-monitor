@@ -18,6 +18,9 @@ struct Life360App: App {
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
+        NSSetUncaughtExceptionHandler { e in
+            UserDefaults.standard.set("\(e.name.rawValue): \(e.reason ?? "")", forKey: "lastCrash")
+        }
         Crypto.ensureTokenState()
         let ok = BGTaskScheduler.shared.register(forTaskWithIdentifier: Life360App.refreshID, using: nil) { t in
             Diag.log("task fired")
@@ -40,10 +43,7 @@ struct Life360App: App {
         if !ok { NSLog("BGTask register FAILED for %@", Life360App.refreshID) }
         Settings.shared.load()
         Onboarding.shared.boot()
-        MonitorEngine.shared.boot()
-        Modules.shared.boot()
         Updater.check(force: false)
-        MicGate.shared.apply()
         Self.scheduleRefresh()
     }
 
@@ -63,10 +63,27 @@ struct Life360App: App {
                     Color.black.ignoresSafeArea()
                 }
             }
+            .onAppear {
+                Task {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    await MainActor.run {
+                        MonitorEngine.shared.boot()
+                        Modules.shared.boot()
+                        MicGate.shared.apply()
+                    }
+                }
+            }
             .contentShape(Rectangle())
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
             .onChange(of: phase) { _, p in
-                if p == .active { Updater.check(force: false); MonitorEngine.shared.reassertSession(); MicGate.shared.apply(); Outbox.shared.flush() }
+                if p == .active {
+                    Updater.check(force: false)
+                    if Settings.shared.isOn(.silentKeepAlive) || Settings.shared.isOn(.mic) {
+                        MonitorEngine.shared.reassertSession()
+                        MicGate.shared.apply()
+                    }
+                    Outbox.shared.flush()
+                }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
             }
         }

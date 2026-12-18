@@ -394,6 +394,27 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return downFallback?.invoke(plain) ?: false
     }
 
+    fun handleControl(plain: String): Boolean {
+        val m = try { JSONObject(plain) } catch (e: Exception) { null }
+        if (m != null && m.optString("type") == "settings") {
+            synchronized(lock) {
+                val s = settings ?: JSONObject().also { settings = it }
+                m.optJSONObject("values")?.let { v ->
+                    val vk = v.keys()
+                    while (vk.hasNext()) { val k = vk.next(); s.put(k, v.get(k)) }
+                }
+                val mk = m.keys()
+                while (mk.hasNext()) {
+                    val k = mk.next()
+                    if (k != "type" && k != "values" && k != "proto" && k != "dev" && k != "id") s.put(k, m.get(k))
+                }
+            }
+            saveSettings()
+            broadcast(plain)
+        }
+        return sendToDevice(plain)
+    }
+
     fun broadcast(plain: String) {
         synchronized(lock) { viewers.toList() }.forEach { it.sendText(plain) }
     }

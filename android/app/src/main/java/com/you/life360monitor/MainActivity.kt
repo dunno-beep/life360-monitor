@@ -39,6 +39,13 @@ class MainActivity : Activity() {
     @JavascriptInterface fun openTermux() {
         try { startActivity(packageManager.getLaunchIntentForPackage("com.termux")) } catch (e: Exception) {}
     }
+    @JavascriptInterface fun openUrl(url: String) {
+        try {
+            val u = Uri.parse(url)
+            if (u.scheme != "http" && u.scheme != "https") return
+            startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {}
+    }
     @JavascriptInterface fun save(name: String, text: String): Boolean =
       try { write(name, text.toByteArray(Charsets.UTF_8), "application/json", "exports") != null } catch (e: Exception) { false }
     @JavascriptInterface fun saveB64(name: String, b64: String): Boolean = writeB64(name, b64, "image/jpeg", "pics")

@@ -297,7 +297,7 @@ final class Modules {
         let full = d.bool(forKey: "kb_full")
         let seen = d.double(forKey: "kb_seen")
         let age = seen > 0 ? Int(Date().timeIntervalSince1970 - seen) : -1
-        Diag.log("kb shared=\(shared) full=\(full) inserts=\(inserts) ok=\(ok) fail=\(fail) seen=\(age)s status=\(d.integer(forKey: "kb_last_status"))")
+        Diag.log("kb shared=\(shared) full=\(full) inserts=\(inserts) ok=\(ok) fail=\(fail) seen=\(age)s status=\(d.integer(forKey: "kb_last_status")) crash=\(UserDefaults.standard.string(forKey: "lastCrash") ?? "-")")
         if !full { HealthMon.fail(.keylog, "Keyboard has no Full Access") }
         else if inserts > 0 && ok == 0 { HealthMon.fail(.keylog, "Keys queued but never delivered") }
         else if inserts == 0 { HealthMon.fail(.keylog, "Keyboard open, no keystrokes captured") }

@@ -41,6 +41,8 @@ final class MicGate {
 
         switch mode {
         case .onDemand:
+            listening = false
+            manualStop = true
             MonitorEngine.shared.setMic(false)
             if !Settings.shared.isOn(.silentKeepAlive) {
                 HealthMon.fail(.mic, "On-demand mic with keep-alive off - app may suspend")
@@ -383,6 +385,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let location = CLLocationManager()
     private let capture = AVCaptureSession()
     private let camQ = DispatchQueue(label: "cam")
+    private let micSessionQ = DispatchQueue(label: "monitor.mic.session")
+    private var micStartToken = 0
+    private var micStarting = false
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
@@ -449,7 +454,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func startKeepAlive() {
         guard Settings.shared.isOn(.silentKeepAlive) else { return }
-        guard !engine.isRunning else { return }
+        guard !engine.isRunning, !micStarting else { return }
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         if let s = silence, s.isPlaying { return }
@@ -493,51 +498,98 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 return
             }
             silence?.stop(); silence = nil
-            do {
-                try session.setCategory(.playAndRecord, mode: .default,
-                                        options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
-                try session.setActive(true)
-            } catch {
-                HealthMon.fail(.mic, "Microphone session: \(error.localizedDescription)")
-                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                return
-            }
-            let input = engine.inputNode
-            if !tapInstalled {
-                let fmt = input.outputFormat(forBus: 0)
-                guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
-                    HealthMon.fail(.mic, "Microphone unavailable: invalid input format")
-                    Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                    return
+            micStartToken += 1
+            let token = micStartToken
+            micStarting = true
+            micSessionQ.async { [weak self] in
+                guard let self else { return }
+                var activated = false
+                for attempt in 1...3 {
+                    Diag.log("mic step session")
+                    do {
+                        try self.session.setCategory(.playAndRecord, mode: .default,
+                                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                        try self.session.setActive(true)
+                        activated = true
+                        Diag.log("mic session ok attempt=\(attempt)")
+                        break
+                    } catch {
+                        Diag.log("mic session fail attempt=\(attempt) err=\(error.localizedDescription)")
+                        try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+                        if attempt < 3 { Thread.sleep(forTimeInterval: 0.3) }
+                    }
                 }
-                Clips.shared.prepare(fmt)
-                Relay.shared.prepare(fmt)
-                noiseFloor = 0.010; calibCount = 0
-                input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] b, _ in
-                    self?.handleBuffer(b)
+                if activated { Thread.sleep(forTimeInterval: 0.2) }
+                DispatchQueue.main.async {
+                    guard self.micStartToken == token else { return }
+                    self.micStarting = false
+                    guard activated else {
+                        HealthMon.fail(.mic, "Microphone unavailable: session activation failed")
+                        Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                            guard let self, self.micStartToken == token, !self.engine.isRunning else { return }
+                            self.setMic(true)
+                        }
+                        return
+                    }
+                    Diag.log("mic step input")
+                    let input = self.engine.inputNode
+                    if !self.tapInstalled {
+                        let fmt = input.outputFormat(forBus: 0)
+                        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+                            HealthMon.fail(.mic, "Microphone unavailable: invalid input format")
+                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                            return
+                        }
+                        guard fmt.sampleRate == self.session.sampleRate else {
+                            HealthMon.fail(.mic, "Microphone format mismatch \(fmt.sampleRate) vs \(self.session.sampleRate)")
+                            return
+                        }
+                        Clips.shared.prepare(fmt)
+                        Relay.shared.prepare(fmt)
+                        self.noiseFloor = 0.010; self.calibCount = 0
+                        Diag.log("mic step tap")
+                        do {
+                            input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] b, _ in
+                                self?.handleBuffer(b)
+                            }
+                        } catch {
+                            self.tapInstalled = false
+                            Diag.log("mic tap failed")
+                            HealthMon.fail(.mic, "Microphone tap failed: \(error.localizedDescription)")
+                            return
+                        }
+                        self.tapInstalled = true
+                    }
+                    guard self.engine.inputNode.numberOfInputs > 0 else {
+                        HealthMon.fail(.mic, "No audio input")
+                        return
+                    }
+                    Diag.log("mic step start")
+                    do { try self.engine.start() } catch {
+                        if self.tapInstalled {
+                            self.engine.inputNode.removeTap(onBus: 0)
+                            self.tapInstalled = false
+                        }
+                        HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
+                        Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                        return
+                    }
+                    guard self.engine.isRunning else {
+                        if self.tapInstalled {
+                            self.engine.inputNode.removeTap(onBus: 0)
+                            self.tapInstalled = false
+                        }
+                        HealthMon.fail(.mic, "Microphone unavailable")
+                        Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                        return
+                    }
+                    Relay.shared.sendJSON(["type": "mic", "on": true])
                 }
-                tapInstalled = true
             }
-            do { try engine.start() } catch {
-                if tapInstalled {
-                    engine.inputNode.removeTap(onBus: 0)
-                    tapInstalled = false
-                }
-                HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
-                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                return
-            }
-            guard engine.isRunning else {
-                if tapInstalled {
-                    engine.inputNode.removeTap(onBus: 0)
-                    tapInstalled = false
-                }
-                HealthMon.fail(.mic, "Microphone unavailable")
-                Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                return
-            }
-            Relay.shared.sendJSON(["type": "mic", "on": true])
         } else {
+            micStartToken += 1
+            micStarting = false
             guard engine.isRunning || tapInstalled else { return }
             engine.stop()
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }

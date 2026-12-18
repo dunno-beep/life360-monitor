@@ -175,7 +175,11 @@ class RelayService : Service() {
     }
 
     fun send(plain: String) {
-        if (srv?.sendToDevice(plain) == true) return
+        val server = srv
+        if (server != null) {
+            server.handleControl(plain)
+            return
+        }
         publishDown(plain)
     }
 
