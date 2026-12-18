@@ -428,7 +428,7 @@ state.alerts.filter(visible).slice(0, 40).forEach(function (a) {
 var d = document.createElement('div');
 d.className = 'alert' + (a.k ? ' a-' + a.k : '');
 d.textContent = hhmm(a.t) + ' MT  ' + a.text + (a.d ? '  [' + a.d + ']' : '');
-d.onclick = function () { showDetail(a); };
+d.__alert = a;
 box.appendChild(d);
 });
 }
@@ -1037,6 +1037,7 @@ if (!lines.length) { box.innerHTML = '<div class="pl"><b>no lines yet</b><span>w
 lines.forEach(function (o) {
 var d = document.createElement('div'); d.className = 'alert';
 d.textContent = (o.at ? hhmm(o.at * 1000) : '--') + ' MT  ' + o.line;
+d.__alert = o;
 box.appendChild(d);
 });
 }
@@ -1062,7 +1063,16 @@ else if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
 <script>
 var detailText = '';
 function showDetail(a) {
-  detailText = hhmm(a.t) + ' MT' + (a.d ? '  [' + a.d + ']' : '') + '\n\n' + a.text;
+  setStatus('detail open');
+  try {
+  var stamp = a.t !== undefined ? a.t : (a.at !== undefined ? a.at * 1000 : Date.now());
+  if (a.type !== undefined && a.t !== undefined) stamp = a.t * 1000;
+  var txt = '';
+  if (a.text !== undefined) txt = String(a.text);
+  else if (a.type !== undefined || a.reason !== undefined || a.title !== undefined)
+    txt = String(a.type || '?') + (a.reason ? ' - ' + a.reason : '') + (a.title ? ' - ' + a.title : '');
+  else if (a.line !== undefined) txt = String(a.line);
+  detailText = hhmm(stamp) + ' MT' + ((a.d || a.dev) ? '  [' + (a.d || a.dev) + ']' : '') + '\n\n' + txt;
   var body = document.getElementById('detailBody');
   body.textContent = detailText;
   var extra = document.getElementById('detailExtra');
@@ -1070,10 +1080,9 @@ function showDetail(a) {
   extra = document.createElement('div');
   extra.id = 'detailExtra';
   extra.style.marginTop = '12px';
-  var txt = a.text || '';
   var added = false;
   if (/camera|snap|photo|live/i.test(txt) && window.__shot && state.shots.length) {
-    var shot = state.shots.find(function(s){return Math.abs(s.t - a.t) < 30000;});
+    var shot = state.shots.find(function(s){return Math.abs(s.t - stamp) < 30000;});
     if (shot) {
       var img = document.createElement('img');
       img.src = 'data:image/jpeg;base64,' + shot.b64;
@@ -1148,8 +1157,12 @@ function showDetail(a) {
     hint.textContent = a.k === 'err' ? 'Error alert' : 'Info alert';
     extra.append(hint);
   }
-  body.after(extra);
+  body.appendChild(extra);
   document.getElementById('detail').classList.add('on');
+  } catch (err) {
+    setStatus('detail failed: ' + (err && err.message ? err.message : err));
+    addLog('DETAIL ERROR: ' + (err && err.message ? err.message : err));
+  }
 }
 document.getElementById('detailX').onclick = function () { document.getElementById('detail').classList.remove('on'); };
 document.getElementById('detailCopy').onclick = function () {
@@ -1279,7 +1292,7 @@ rows.slice(0,alertShown).forEach(function(a){
 var d=document.createElement('div');
 d.className='alert'+(a.k?' a-'+a.k:'');
 d.textContent=hhmm(a.t)+' MT  '+a.text+(a.d?'  ['+a.d+']':'');
-d.onclick=function(){showDetail(a);};
+d.__alert=a;
 alertsBox.append(d);
 });
 var left=rows.length-alertShown;
@@ -1384,6 +1397,7 @@ if(!histBuf.length){histBox.innerHTML='<div class="pl"><b>no history pulled</b><
 histBuf.slice(-2000).forEach(function(r){
 var d=document.createElement('div');d.className='alert';
 d.textContent=hhmm((r.t||0)*1000)+' '+(r.type||'?')+(r.reason?' - '+r.reason:'')+(r.title?' - '+r.title:'')+(r.dev?' ['+r.dev+']':'');
+d.__alert=r;
 histBox.append(d);
 });
 }
@@ -1447,6 +1461,15 @@ renderDevs=function(){rdPrev();sync();};
 devSel.addEventListener('change',sync);
 sync();
 })();
+</script>
+<script>
+document.addEventListener('click', function (e) {
+  var el = e.target.closest ? e.target.closest('.alert') : null;
+  if (!el) return;
+  var a = el.__alert;
+  if (!a) { setStatus('alert has no data'); return; }
+  showDetail(a);
+});
 </script>
 </body>
 </html>
