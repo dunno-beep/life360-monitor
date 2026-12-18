@@ -1,6 +1,7 @@
-# Life360 Monitor
+# sync / synci
 
-iPhone agent -> relay on Android (or Termux) -> dashboard in a WebView.
+iOS agent (`sync`) -> relay on Android (`synci`, or Termux fallback) -> dashboard in a WebView.
+The GitHub repository remains `life360-monitor`; bundle ID and applicationId are unchanged.
 
 ## Paths
 - iPhone: publishes over `wss` to `broker.emqx.io` and plain `ws` to the relay.
@@ -16,7 +17,9 @@ committed — anyone reading the repo can decrypt. Rotate with `configure.sh`.
 ## Known limits
 - No jailbreak on iOS 17.0.1+, so no SMS, call-log numbers, or other app data.
 - No push. A force-quit app stays dead until opened.
-- Keyboard keylog and screen OCR are source-only; no extension targets are built.
+- Keyboard keylog ships as the `sync Keys` extension and requires user-granted Full Access. Screen OCR ships as the `sync Screen` broadcast extension and must be started manually.
+- Screen Time is gated behind `#if canImport(FamilyControls)` and requires Apple's Family Controls entitlement/approval.
+- v1 transport uses Tailscale-only plain `ws`; in-app TLS pinning is deferred.
 - Clipboard reads fire the paste banner. Interval is 15s.
 - Camera and mic show the green and orange dots.
 
