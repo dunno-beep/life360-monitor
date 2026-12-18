@@ -113,6 +113,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 uri == "/health" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
+                uri == "/files" -> files(tok)
                 else -> asset(uri)
             }
         } catch (e: Exception) {
@@ -282,6 +283,16 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         sweep()
         broadcast(item.toString())
         return status(NanoHTTPD.Response.Status.OK)
+    }
+
+    private fun files(tok: String?): NanoHTTPD.Response {
+        if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        val arr = JSONArray()
+        clipsDir.listFiles()?.filter { it.isFile && it.name.endsWith(".wav") }
+            ?.sortedByDescending { it.lastModified() }?.take(500)?.forEach {
+                arr.put(JSONObject().put("name", it.name).put("bytes", it.length()).put("at", it.lastModified()))
+            }
+        return ok(JSONObject().put("files", arr).toString())
     }
 
     private fun clip(name: String, tok: String?): NanoHTTPD.Response {

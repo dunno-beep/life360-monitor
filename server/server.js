@@ -374,6 +374,17 @@ app.get('/clips/:name', (req, res) => {
   res.type('audio/wav').send(buf);
 });
 
+app.get('/files', (req, res) => {
+  const t = bearer(req) || String(req.query.t || '');
+  if (![VIEWER, CONTROL, DEVICE].includes(t)) return res.status(403).end();
+  let names = [];
+  try { names = fs.readdirSync(CLIP_DIR); } catch {}
+  const files = names.filter(n => n.endsWith('.wav') && clipName(n)).map(n => {
+    try { const st = fs.statSync(path.join(CLIP_DIR, n)); return { name: n, bytes: st.size, at: st.mtimeMs }; } catch { return null; }
+  }).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 500);
+  res.json({ files });
+});
+
 function deliverDown(o) {
   if (device && device.readyState === 1) {
     try { device.send(encDir(1, o)); return true; } catch {}

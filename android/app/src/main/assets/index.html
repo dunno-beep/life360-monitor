@@ -962,7 +962,9 @@ setStatus(v ? 'relay host ' + v : 'relay host cleared');
 };
 if (B.relay) window.__relay(B.relay());
 document.getElementById('folder').onclick = function () {
-if (B && B.openDownloads) B.openDownloads(); else setStatus('no bridge');
+  if (B && B.openDownloads) { B.openDownloads(); return; }
+  window.showPane('files');
+  loadFiles();
 };
 document.getElementById('webDash').onclick = function () {
 var base = location.protocol === 'file:' ? 'http://127.0.0.1:8080' : location.origin;
@@ -971,9 +973,12 @@ setStatus('opening web dashboard');
 if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank');
 };
 document.getElementById('update').onclick = function () {
-if (!B || !B.checkUpdate) { setStatus('no updater'); return; }
-setStatus('checking...');
-B.checkUpdate();
+  if (!B || !B.checkUpdate || B.version() === 'native') {
+    location.href = 'https://dunno-beep.github.io/life360-monitor/';
+    return;
+  }
+  setStatus('checking...');
+  B.checkUpdate();
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
 renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces();
@@ -1470,6 +1475,32 @@ document.addEventListener('click', function (e) {
   if (!a) { setStatus('alert has no data'); return; }
   showDetail(a);
 });
+</script>
+<script>
+(function(){
+  var box = document.createElement('div'); box.id = 'filesbox';
+  var pane = document.createElement('section'); pane.className = 'pane'; pane.id = 'pane-files';
+  pane.append(box); document.getElementById('pane').append(pane);
+  var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'files'; tab.textContent = 'Files';
+  tab.onclick = function(){ window.showPane('files'); };
+  document.getElementById('tabs').append(tab);
+  window.loadFiles = function(){
+    box.textContent = 'loading...';
+    fetch('/files?t=' + encodeURIComponent(TOK)).then(function(r){ return r.json(); }).then(function(j){
+      box.textContent = '';
+      if (!j.files || !j.files.length) { box.textContent = 'no files'; return; }
+      j.files.forEach(function(f){
+        var row = document.createElement('div'); row.className = 'cliprow';
+        var a = document.createElement('audio'); a.controls = true; a.preload = 'none';
+        a.src = '/clips/' + encodeURIComponent(f.name) + '?t=' + encodeURIComponent(TOK);
+        a.style.cssText = 'flex:1;height:32px';
+        var dl = document.createElement('a'); dl.href = a.src; dl.download = f.name; dl.textContent = '\u2193';
+        dl.style.cssText = 'padding:0 6px;text-decoration:none';
+        row.append(a, dl); box.append(row);
+      });
+    }).catch(function(e){ box.textContent = 'fetch failed: ' + e.message; });
+  };
+})();
 </script>
 </body>
 </html>
