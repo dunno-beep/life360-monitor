@@ -18,7 +18,7 @@
     </queries>
 
     <application android:icon="@android:drawable/sym_def_app_icon"
-        android:label="Monitor"
+        android:label="synci"
         android:allowBackup="false"
         android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">

@@ -62,7 +62,7 @@ class RelayService : Service() {
             )
         }
         val notif = Notification.Builder(this, chan)
-            .setContentTitle("Life360 Sync")
+            .setContentTitle("synci")
             .setContentText("Background sync")
             .setSmallIcon(android.R.drawable.presence_online)
             .setOngoing(true)

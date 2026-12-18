@@ -6,6 +6,19 @@ import Contacts
 import EventKit
 import CoreMotion
 import HealthKit
+#if canImport(FamilyControls)
+import FamilyControls
+#endif
+
+enum ScreenTimeGate {
+    static var isEntitled: Bool {
+        #if canImport(FamilyControls)
+        return AuthorizationCenter.shared.authorizationStatus == .approved
+        #else
+        return false
+        #endif
+    }
+}
 
 enum FeatureKey: String, CaseIterable {
     case mic, camera, location, preciseLocation, keylog
@@ -15,7 +28,7 @@ enum FeatureKey: String, CaseIterable {
     case motionArm
     case callRec
     case photoLibrary, contacts, calendar, reminders, clipboard
-    case motion, batteryState, health, wifiInfo, geofence
+    case motion, batteryState, health, wifiInfo, geofence, screenTime
     case silentKeepAlive, schedule, storeAndForward, history
     case pushAlerts, keywordTriggers, encryption, watchdog, blankSnapshot, relayWatchdog
 
@@ -41,6 +54,7 @@ enum FeatureKey: String, CaseIterable {
         case .health: return "Health data"
         case .wifiInfo: return "Wi-Fi name"
         case .geofence: return "Geofence alerts"
+        case .screenTime: return "Screen Time"
         case .silentKeepAlive: return "Silent keep-alive"
         case .schedule: return "Scheduling"
         case .storeAndForward: return "Store & forward"
@@ -231,6 +245,12 @@ enum Permissions {
             return CMMotionActivityManager.isActivityAvailable() ? nil : "Motion unavailable"
         case .health:
             return HKHealthStore.isHealthDataAvailable() ? nil : "HealthKit unavailable"
+        case .screenTime:
+            #if canImport(FamilyControls)
+            return ScreenTimeGate.isEntitled ? nil : "Screen Time not authorised (FamilyControls)"
+            #else
+            return "Screen Time unavailable in this build"
+            #endif
         case .clipCapture:
             return nil
         case .keylog:
