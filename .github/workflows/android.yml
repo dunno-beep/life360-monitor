@@ -3,6 +3,7 @@ name: Build Android APK
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -50,6 +51,7 @@ jobs:
           name: Monitor-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
       - name: publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

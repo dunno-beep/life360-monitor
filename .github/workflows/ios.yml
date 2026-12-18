@@ -3,6 +3,7 @@ name: Build iOS IPA
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -32,7 +33,7 @@ jobs:
       - name: verify invariants
         run: bash verify.sh
       - run: |
-          xcodebuild -project Life360.xcodeproj -scheme Life360 \
+          xcodebuild -project Life360.xcodeproj -scheme sync \
             -sdk iphoneos -configuration Release \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -112,6 +113,7 @@ jobs:
           PLIST
           ls -la Life360-signed.ipa manifest.plist
       - name: publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -119,11 +121,12 @@ jobs:
           gh release delete-asset latest Life360.ipa -y 2>/dev/null || true
           gh release upload latest Life360-signed.ipa manifest.plist --clobber
       - name: upload log
-        if: always()
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload latest sign.log --clobber || true
       - name: publish pages
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
