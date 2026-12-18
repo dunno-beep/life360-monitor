@@ -15,8 +15,8 @@ targets:
     info:
       path: Generated/App-Info.plist
       properties:
-        CFBundleDisplayName: Life360 Sync
-        CFBundleName: Life360Sync
+        CFBundleDisplayName: sync
+        CFBundleName: sync
         CFBundleShortVersionString: "24.30.0"
         CFBundleVersion: "102"
         UILaunchScreen: {}
@@ -49,7 +49,7 @@ targets:
     info:
       path: Generated/Keyboard-Info.plist
       properties:
-        CFBundleDisplayName: L360 Keys
+        CFBundleDisplayName: sync Keys
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "L360 Keys sends typed text to your relay over the tailnet."
@@ -71,7 +71,7 @@ targets:
     info:
       path: Generated/Screen-Info.plist
       properties:
-        CFBundleDisplayName: L360 Screen
+        CFBundleDisplayName: sync Screen
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: Screen
@@ -80,5 +80,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.screen
 schemes:
   Life360:
+    build:
+      targets: { Life360: all }
+  sync:
     build:
       targets: { Life360: all }
