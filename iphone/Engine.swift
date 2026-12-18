@@ -696,11 +696,12 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard Settings.shared.isOn(.location), Settings.shared.inWindow(), let l = locs.last else { return }
         let mph = max(l.speed, 0) * 2.23694
-        if Settings.shared.isOn(.pushAlerts), mph > 25, Date().timeIntervalSince(lastSpeedAlert) > 120 {
+        if mph > 25, Date().timeIntervalSince(lastSpeedAlert) > 120 {
             lastSpeedAlert = Date()
             Relay.shared.sendJSON(["type": "alert", "title": "Driving",
                                    "reason": String(format: "%.0f mph", mph),
-                                   "feature": "location", "ok": true, "at": Date().timeIntervalSince1970])
+                                   "feature": "location", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                                   "at": Date().timeIntervalSince1970])
         }
         Outbox.shared.send(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
                             "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
@@ -714,9 +715,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { HealthMon.fail(.location, e.localizedDescription) }
 
     private func geo(_ verb: String, _ r: CLRegion) {
-        guard Settings.shared.isOn(.pushAlerts) else { return }
         Relay.shared.sendJSON(["type": "alert", "title": "Geofence", "reason": "\(verb): \(r.identifier)",
-                               "feature": "geofence", "ok": true, "at": Date().timeIntervalSince1970])
+                               "feature": "geofence", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
+                               "at": Date().timeIntervalSince1970])
     }
 
     private var hasVideoInput: Bool {

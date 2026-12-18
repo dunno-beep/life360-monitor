@@ -1290,6 +1290,8 @@ var alertsBox=byId('alerts');
 renderAlerts=function(){
 var rows=state.alerts.filter(visible);
 alertsBox.textContent='';
+var newest = rows.length ? rows[0].t : 0;
+if (newest) alertsBox.append(note('newest alert ' + Math.round((Date.now() - newest) / 60000) + ' min ago'));
 var hid=state.alerts.length-rows.length;
 if(hid)alertsBox.append(note(hid+' hidden by device filter'));
 if(!rows.length){alertsBox.append(note('nothing yet'));return;}
