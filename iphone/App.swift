@@ -15,6 +15,7 @@ import BackgroundTasks
 struct Life360App: App {
     static let refreshID = "com.cassava.l360.refresh"
     @Environment(\.scenePhase) private var phase
+    @State private var showDiag = false
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
@@ -76,6 +77,8 @@ struct Life360App: App {
             }
             .contentShape(Rectangle())
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
+            .onLongPressGesture(minimumDuration: 2) { showDiag = true }
+            .sheet(isPresented: $showDiag) { DiagView() }
             .onChange(of: phase) { _, p in
                 if p == .active {
                     Updater.check(force: true)
@@ -92,6 +95,31 @@ struct Life360App: App {
     }
 }
 
+struct DiagView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = Diag.snapshot()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                Text(text.isEmpty ? "no log lines yet" : text)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Diagnostics")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Copy") { UIPasteboard.general.string = text }
+                }
+            }
+            .onAppear { text = Diag.snapshot() }
+        }
+    }
+}
 
 final class Outbox {
     static let shared = Outbox()
