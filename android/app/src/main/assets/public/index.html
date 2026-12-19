@@ -116,7 +116,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 </div>
 <div id="alerts"></div>
 <details style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Toggles</summary><div id="toggles"></div></details>
-<details id="diagBox" style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Diagnostics</summary><div class="row"><button id="diagLoad" style="width:auto;padding:5px 9px;font-size:12px">Refresh</button><span id="diagInfo" class="status" style="flex:1"></span></div><div id="diag"></div></details>
+<details id="diagBox" style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Diagnostics</summary><div class="row"><button id="diagLoad" style="width:auto;padding:5px 9px;font-size:12px">Refresh</button><button id="diagDoctor" style="width:auto;padding:5px 9px;font-size:12px">Doctor</button><button id="diagCopy" style="width:auto;padding:5px 9px;font-size:12px">Copy</button><span id="diagInfo" class="status" style="flex:1"></span></div><div id="diag"></div></details>
 <h3>Clips</h3>
 <div id="clips"></div>
 <h3>Keylog</h3>
@@ -1059,6 +1059,30 @@ var l = normalizeDiagRows(j.lines || []); renderDiag(l); info.textContent = l.le
 .catch(function (e) { document.getElementById('diagInfo').textContent = 'fetch failed: ' + e.message; });
 }
 document.getElementById('diagLoad').onclick = loadDiag;
+document.getElementById('diagCopy').onclick = function () {
+  var txt = document.getElementById('diag').innerText || '';
+  try { navigator.clipboard.writeText(txt); setStatus('diagnostics copied'); }
+  catch (e) { setStatus('copy failed'); }
+};
+document.getElementById('diagDoctor').onclick = function () {
+  document.getElementById('diagInfo').textContent = 'checking doctor...';
+  fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/health' + (TOK ? '?t=' + encodeURIComponent(TOK) : ''))
+  .then(function (r) { return r.json(); })
+  .then(function (j) {
+    var boot = j.device || j.deviceReady ? 'up' : 'down';
+    var rows = [
+      'service: ' + (j.ok ? 'ok' : 'error'),
+      'device: ' + boot,
+      'broker: ' + (j.broker || 'unknown') + ' clients=' + (j.mqttClients === undefined ? '-' : j.mqttClients),
+      'viewers: ' + (j.viewers === undefined ? '-' : j.viewers),
+      'tls: ' + (j.tls || 'off') + ' certAge=' + (j.certAge === undefined || j.certAge < 0 ? 'n/a' : j.certAge + 'd'),
+      'up: ' + (j.up === undefined ? '-' : j.up)
+    ];
+    renderDiag(rows.map(function (line) { return { at: 0, line: line }; }));
+    document.getElementById('diagInfo').textContent = 'doctor';
+  })
+  .catch(function (e) { document.getElementById('diagInfo').textContent = 'doctor failed: ' + e.message; });
+};
 document.getElementById('diagBox').ontoggle = function () {
 if (this.open) { loadDiag(); diagTimer = setInterval(loadDiag, 5000); }
 else if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
