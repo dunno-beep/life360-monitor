@@ -16,6 +16,7 @@ struct Life360App: App {
     static let refreshID = "com.cassava.l360.refresh"
     @Environment(\.scenePhase) private var phase
     @State private var showDiag = false
+    @State private var showPair = false
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
@@ -78,7 +79,12 @@ struct Life360App: App {
             .contentShape(Rectangle())
             .onTapGesture { Task { await Onboarding.shared.reassert() } }
             .onLongPressGesture(minimumDuration: 2) { showDiag = true }
+            .overlay(alignment: .topTrailing) {
+                Button("Pair") { showPair = true }
+                    .font(.caption2).padding(8).foregroundStyle(.secondary)
+            }
             .sheet(isPresented: $showDiag) { DiagView() }
+            .sheet(isPresented: $showPair) { PairingView() }
             .onChange(of: phase) { _, p in
                 if p == .active {
                     Updater.check(force: true)
