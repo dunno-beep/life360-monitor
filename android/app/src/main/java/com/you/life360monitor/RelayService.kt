@@ -74,6 +74,7 @@ class RelayService : Service() {
         }
 
         startServer()
+        Discovery.start(this)
         if (srv?.externalBrokerEnabled() == true) connect()
         h.postDelayed(sweeper, 60_000)
         RelaySupervisor.start(this)
@@ -257,6 +258,7 @@ class RelayService : Service() {
         h.removeCallbacksAndMessages(null)
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
+        Discovery.stop()
         RelaySupervisor.stop()
         val c = client
         client = null
