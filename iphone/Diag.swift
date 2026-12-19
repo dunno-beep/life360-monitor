@@ -4,15 +4,24 @@ enum Diag {
     private static let q = DispatchQueue(label: "diag", qos: .utility)
     private static let lock = NSLock()
     private static var pending = [String]()
+    private static var ring = [String]()
     private static var draining = false
 
     static func log(_ s: String) {
         NSLog("diag: %@", s)
         lock.lock()
         if pending.count >= 50 { pending.removeFirst() }
-        pending.append("\(Int(Date().timeIntervalSince1970)) \(s)")
+        let line = "\(Int(Date().timeIntervalSince1970)) \(s)"
+        pending.append(line)
+        ring.append(line)
+        if ring.count > 500 { ring.removeFirst(ring.count - 500) }
         lock.unlock()
         drain()
+    }
+
+    static func snapshot() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return ring.joined(separator: "\n")
     }
 
     private static func drain() {

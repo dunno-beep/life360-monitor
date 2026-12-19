@@ -230,6 +230,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("up", maxOf(RelayCrypto.seen(), Crypto.seen()).toString())
             .put("settings", synchronized(lock) { settings } ?: JSONObject())
             .put("alerts", synchronized(lock) { alerts.size })
+            .put("broker", if (externalBrokerEnabled()) "external" else "embedded")
+            .put("mqttClients", mqttClients.size)
+            .put("tls", "off")
+            .put("certAge", -1)
             .toString()
     }
 
