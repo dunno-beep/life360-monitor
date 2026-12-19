@@ -1528,6 +1528,23 @@ document.addEventListener('click', function (e) {
   };
 })();
 </script>
+<script>
+(function(){
+  var base = location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '';
+  var pane = document.createElement('section'); pane.className = 'pane'; pane.id = 'pane-pair';
+  var box = document.createElement('div'); box.id = 'pairbox';
+  var img = document.createElement('img'); img.alt = 'pairing QR'; img.style.cssText = 'width:min(320px,90vw);height:auto;background:#fff;border-radius:12px;display:block;margin:10px auto';
+  img.src = base + '/pair/qr.png';
+  var info = document.createElement('div'); info.className = 'status'; info.style.textAlign = 'left'; info.textContent = 'loading pairing...';
+  box.append(img, info); pane.append(box); document.getElementById('pane').append(pane);
+  var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'pair'; tab.textContent = 'Pair';
+  tab.onclick = function(){ window.showPane('pair'); };
+  document.getElementById('tabs').append(tab);
+  fetch(base + '/pair').then(function(r){ return r.json(); }).then(function(j){
+    info.textContent = 'SAS ' + j.sas + '\n' + j.url + '\nrelay ' + j.host + ':' + j.port + (j.tls ? ' TLS' : ' no-TLS (Tailscale-only v1)');
+  }).catch(function(e){ info.textContent = 'pairing failed: ' + e.message; });
+})();
+</script>
 </body>
 </html>
 
