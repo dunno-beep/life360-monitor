@@ -21,6 +21,7 @@ committed — anyone reading the repo can decrypt. Rotate with `configure.sh`.
 - Keyboard keylog ships as the `sync Keys` extension and requires user-granted Full Access. Screen OCR ships as the `sync Screen` broadcast extension and must be started manually.
 - Screen Time is gated behind `#if canImport(FamilyControls)` and requires Apple's Family Controls entitlement/approval.
 - v1 transport uses Tailscale-only plain `ws`; in-app TLS pinning is deferred.
+- The embedded relay/broker only serves loopback, RFC1918 LAN, link-local, and Tailscale/CGNAT (`100.64.0.0/10`) peers; public internet clients are refused even though the socket listens on all interfaces.
 - Clipboard reads fire the paste banner. Interval is 15s.
 - Camera and mic show the green and orange dots.
 
