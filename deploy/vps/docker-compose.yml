@@ -1,0 +1,39 @@
+# Future self-hosted VPS path. Not wired into either app by default.
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - "8883:8883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./certs:/mosquitto/certs:ro
+      - ./data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$SYS/broker/version' -C 1 -W 2 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  relay:
+    image: node:20-alpine
+    restart: unless-stopped
+    working_dir: /app/server
+    depends_on:
+      mosquitto:
+        condition: service_started
+    environment:
+      HOST: 0.0.0.0
+      PORT: "8080"
+      DEVICE_TOKEN: ${DEVICE_TOKEN:?set DEVICE_TOKEN}
+      VIEWER_TOKEN: ${VIEWER_TOKEN:?set VIEWER_TOKEN}
+      CONTROL_TOKEN: ${CONTROL_TOKEN:?set CONTROL_TOKEN}
+      MQTT_URL: ${MQTT_URL:-ws://mosquitto:9001/mqtt}
+      MQTT_BROKER: ${MQTT_BROKER:-mosquitto}
+      MQTT_PORT: "9001"
+    command: ["sh", "-c", "npm ci && node server.js"]
+    volumes:
+      - ../../server:/app/server
+    ports:
+      - "8080:8080"

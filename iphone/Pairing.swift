@@ -94,9 +94,16 @@ final class QRScanner: NSObject, AVCaptureMetadataOutputObjectsDelegate, Observa
               let host = j["host"] as? String, !host.isEmpty else { return }
         lastCode = code
         let sas = (j["sas"] as? String) ?? "------"
+        let lan = (j["lan_host"] as? String) ?? ""
+        let fallback = Settings.shared.isOn(.externalBroker)
+        if !Tailnet.up && !fallback && lan.isEmpty {
+            status = "blocked: install Tailscale or enable external broker fallback"
+            return
+        }
         pairedHost = host
         pairedSAS = sas
         Config.host = host
+        Config.lanHost = lan
         Sock.shared.restart()
         Mqtt.shared.restart()
         status = "paired \(host) - compare SAS \(sas) on synci"

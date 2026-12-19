@@ -66,7 +66,7 @@ enum FeatureKey: String, CaseIterable {
         case .watchdog: return "Watchdog"
         case .relayWatchdog: return "Relay watchdog"
         case .blankSnapshot: return "Blank switcher card"
-        case .externalBroker: return "External broker fallback"
+        case .externalBroker: return "works without Tailscale, third-party broker, slower"
         case .calls: return "Call log"
         case .installedApps: return "Installed apps"
         case .netInfo: return "Network and disk"

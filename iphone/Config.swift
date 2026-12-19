@@ -20,6 +20,15 @@ enum Config {
         }
     }
 
+    static var lanHost: String? {
+        get { UserDefaults(suiteName: appGroup)?.string(forKey: "lanHost") }
+        set {
+            let v = newValue?.trimmingCharacters(in: .whitespaces) ?? ""
+            let d = UserDefaults(suiteName: appGroup)
+            if v.isEmpty { d?.removeObject(forKey: "lanHost") } else { d?.set(v, forKey: "lanHost") }
+        }
+    }
+
     static let brokerHost = "broker.emqx.io"
     static let brokerPort = 8084
     static let brokerPath = "/mqtt"
