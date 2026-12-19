@@ -1,6 +1,36 @@
 import SwiftUI
 import AVFoundation
 import Combine
+import Network
+
+final class RelayDiscovery: ObservableObject {
+    @Published var status = "not browsing"
+    private var browser: NWBrowser?
+
+    func start() {
+        let params = NWParameters.tcp
+        params.includePeerToPeer = true
+        let b = NWBrowser(for: .bonjour(serviceType: "_sync._tcp", domain: "local."), using: params)
+        b.browseResultsChangedHandler = { [weak self] results, _ in
+            DispatchQueue.main.async {
+                self?.status = results.isEmpty ? "searching for synci..." : "discovered \(results.count) relay(s)"
+            }
+        }
+        b.stateUpdateHandler = { [weak self] state in
+            DispatchQueue.main.async {
+                if case .failed = state { self?.status = "relay discovery failed" }
+            }
+        }
+        b.start(queue: .main)
+        browser = b
+    }
+
+    func stop() {
+        browser?.cancel()
+        browser = nil
+        status = "stopped"
+    }
+}
 
 final class QRScanner: NSObject, AVCaptureMetadataOutputObjectsDelegate, ObservableObject {
     let session = AVCaptureSession()
@@ -92,6 +122,7 @@ struct QRPreview: UIViewRepresentable {
 
 struct PairingView: View {
     @StateObject private var scanner = QRScanner()
+    @StateObject private var discovery = RelayDiscovery()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -108,6 +139,9 @@ struct PairingView: View {
                     Text("SAS \(scanner.pairedSAS)")
                         .font(.title2.monospacedDigit())
                 }
+                Text(discovery.status)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
                 Text("relay host \(Config.host)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -119,8 +153,8 @@ struct PairingView: View {
                     Button("Close") { scanner.stop(); dismiss() }
                 }
             }
-            .onAppear { scanner.start() }
-            .onDisappear { scanner.stop() }
+            .onAppear { scanner.start(); discovery.start() }
+            .onDisappear { scanner.stop(); discovery.stop() }
         }
     }
 }
