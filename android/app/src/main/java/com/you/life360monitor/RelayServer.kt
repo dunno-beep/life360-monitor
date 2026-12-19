@@ -390,7 +390,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     fun sweep() {
-        val days = (settings?.optInt("clipRetentionDays", 7) ?: 7).coerceIn(1, 90)
+        val days = (settings?.optInt("clipRetentionDays", 90) ?: 90).coerceIn(1, 90)
         val cut = System.currentTimeMillis() - days * 86_400_000L
         val removed = HashSet<String>()
         clipsDir.listFiles()?.forEach { if (it.isFile && it.lastModified() < cut && it.delete()) removed.add(it.name) }
