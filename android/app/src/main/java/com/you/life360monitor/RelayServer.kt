@@ -129,6 +129,13 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
                 uri == "/files" -> files(tok)
+                uri == "/pair" -> ok(Pairing.payload(ctx).toString())
+                uri == "/pair/qr.png" -> {
+                    val png = Pairing.qrPng(Pairing.payload(ctx).toString())
+                    NanoHTTPD.newFixedLengthResponse(
+                        NanoHTTPD.Response.Status.OK, "image/png",
+                        java.io.ByteArrayInputStream(png), png.size.toLong())
+                }
                 else -> asset(uri)
             }
         } catch (e: Exception) {
