@@ -75,6 +75,7 @@ class RelayService : Service() {
 
         startServer()
         Discovery.start(this)
+        RetentionScheduler.schedule(this)
         if (srv?.externalBrokerEnabled() == true) connect()
         h.postDelayed(sweeper, 60_000)
         RelaySupervisor.start(this)

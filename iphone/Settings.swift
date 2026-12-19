@@ -107,7 +107,7 @@ final class Settings {
     var clipMaxSeconds: Double = 60
     var clipMinSeconds: Double = 1.5
     var clipPreRoll: Double = 1.0
-    var clipRetentionDays: Int = 7
+    var clipRetentionDays: Int = 90
     var micAutoDisarm: Double = 300
 
     func load() {
@@ -125,7 +125,7 @@ final class Settings {
         vadHangover    = store.object(forKey: "vadHang") as? Double ?? 1.5
         vadAlert       = store.object(forKey: "vadAlert") as? Bool ?? true
         micAutoDisarm  = store.object(forKey: "micDisarm") as? Double ?? 300
-        clipRetentionDays = store.object(forKey: "clipRet") as? Int ?? 7
+        clipRetentionDays = store.object(forKey: "clipRet") as? Int ?? 90
         clipMaxSeconds = store.object(forKey: "clipMax") as? Double ?? 60
         clipMinSeconds = store.object(forKey: "clipMin") as? Double ?? 1.5
         clipPreRoll    = store.object(forKey: "clipPre") as? Double ?? 1.0

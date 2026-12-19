@@ -715,7 +715,7 @@ setInterval(() => {
 
 const sweepClips = () => {
   const rawDays = Number(state.settings.clipRetentionDays);
-  const days = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, rawDays)) : 7;
+  const days = Number.isFinite(rawDays) ? Math.min(90, Math.max(1, rawDays)) : 90;
   const cut = Date.now() - days * 86400000;
   const rawCap = Number(state.settings.clipCapMB);
   const capMB = Number.isFinite(rawCap) ? Math.min(4000, Math.max(50, rawCap)) : 500;
