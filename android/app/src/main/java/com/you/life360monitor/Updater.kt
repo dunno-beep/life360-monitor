@@ -119,10 +119,10 @@ class InstallResultReceiver : BroadcastReceiver() {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = if (Build.VERSION.SDK_INT >= 33) {
-                    intent.getParcelableExtra(PackageInstaller.EXTRA_INTENT, Intent::class.java)
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
                 } else {
                     @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(PackageInstaller.EXTRA_INTENT) as? Intent
+                    intent.getParcelableExtra(Intent.EXTRA_INTENT) as? Intent
                 }
                 if (confirm != null) {
                     confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
