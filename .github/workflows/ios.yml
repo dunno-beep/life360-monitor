@@ -141,3 +141,33 @@ jobs:
           git add -A
           git -c user.email=actions@users.noreply.github.com -c user.name=actions commit -qm "pages: ${{ github.sha }}"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:gh-pages
+
+  simulator-smoke:
+    name: simulator-smoke (no background/relaunch)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: node --check tools/mock-agent/index.mjs
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build for iPhone 13 simulator
+        run: |
+          xcodebuild -project Life360.xcodeproj -scheme sync \
+            -sdk iphonesimulator -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 13' \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO build
+      - name: Launch simulator and assert process
+        run: |
+          xcrun simctl boot 'iPhone 13' || true
+          xcrun simctl bootstatus 'iPhone 13' -b
+          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
+          test -n "$APP"
+          xcrun simctl install booted "$APP"
+          PID=$(xcrun simctl launch booted app.cassava9339.ivory1607 | awk '{print $2}')
+          test -n "$PID"
+          sleep 3
+          xcrun simctl spawn booted launchctl print system | grep -q "app.cassava9339.ivory1607"

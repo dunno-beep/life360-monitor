@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { WebSocket, WebSocketServer } from 'ws';
+import { deriveKey, clipKey as clipKeyFor } from './protocol.js';
 
 const DEVICE  = process.env.DEVICE_TOKEN  || '';
 const VIEWER  = process.env.VIEWER_TOKEN  || '';
@@ -210,12 +211,7 @@ const snapshotState = () => ({ ...state, clips: state.clips.map(c => ({ ...c, ur
 const bearer = (req) => { const h = (req.get ? req.get('authorization') : req.headers?.authorization) || ''; return String(h).replace(/^Bearer[ ]+/i, ''); };
 const httpToken = (req) => bearer(req) || String(req.query?.t || '');
 
-const derive = (dir, n) => {
-  const salt = Buffer.alloc(9);
-  salt[0] = dir;
-  salt.writeBigUInt64BE(BigInt(n), 1);
-  return Buffer.from(crypto.hkdfSync('sha256', MASTER, salt, 'l360.v2', 32));
-};
+const derive = (dir, n) => deriveKey(MASTER, dir, n);
 
 const dec = (s) => {
   try {
@@ -245,7 +241,7 @@ const encDir = (dir, o) => {
 };
 const enc = (o) => encDir(1, o);
 
-const clipKey = (name) => Buffer.from(crypto.hkdfSync('sha256', MASTER, Buffer.from('clip:' + name), 'l360.clip', 32));
+const clipKey = (name) => clipKeyFor(MASTER, name);
 
 function push(title, body, prio = 'default') {
   if (!NTFY) return;
