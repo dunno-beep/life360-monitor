@@ -1,17 +1,20 @@
 package com.you.life360monitor
 
 import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
-import android.net.Uri
-import androidx.core.content.FileProvider
+import android.content.pm.PackageInstaller
+import android.os.Build
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
 object Updater {
+    const val ACTION_INSTALL_RESULT = "com.you.life360monitor.INSTALL_RESULT"
     private const val REL = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
     private const val APK_CAP = 60 * 1024 * 1024
     private val busy = AtomicBoolean(false)
@@ -46,6 +49,12 @@ object Updater {
         say(ctx, "got ${bytes.size / 1024}k - confirm install")
     }
 
+    fun sayText(msg: String) {
+        if (msg.isEmpty()) return
+        val w = RelayService.webView ?: return
+        w.post { w.evaluateJavascript("window.__upd && window.__upd(" + JSONObject.quote(msg) + ")", null) }
+    }
+
     private fun fetch(url: String, cap: Int): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 15_000
@@ -74,20 +83,57 @@ object Updater {
     }
 
     private fun install(ctx: Activity, bytes: ByteArray) {
-        val dir = File(ctx.filesDir, "upd").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val f = File(dir, "monitor.apk")
-        f.writeBytes(bytes)
-        val uri: Uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        ctx.startActivity(Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val installer = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+        params.setSize(bytes.size.toLong())
+        val sessionId = installer.createSession(params)
+        val session = installer.openSession(sessionId)
+        try {
+            session.openWrite("base.apk", 0, bytes.size.toLong()).use { out ->
+                out.write(bytes)
+                out.flush()
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
+            val resultIntent = Intent(ctx, InstallResultReceiver::class.java)
+                .setAction(ACTION_INSTALL_RESULT)
+            val pending = PendingIntent.getBroadcast(ctx, sessionId, resultIntent, flags)
+            session.commit(pending.intentSender)
+        } catch (e: Exception) {
+            try { session.abandon() } catch (x: Exception) {}
+            throw e
+        } finally {
+            try { session.close() } catch (e: Exception) {}
+        }
     }
 
     private fun say(ctx: Activity, msg: String) {
-        if (msg.isEmpty()) return
-        val w = RelayService.webView ?: return
-        w.post { w.evaluateJavascript("window.__upd && window.__upd(" + JSONObject.quote(msg) + ")", null) }
+        sayText(msg)
+    }
+}
+
+class InstallResultReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action != Updater.ACTION_INSTALL_RESULT) return
+        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+        when (status) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                val confirm = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(PackageInstaller.EXTRA_INTENT, Intent::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(PackageInstaller.EXTRA_INTENT) as? Intent
+                }
+                if (confirm != null) {
+                    confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    try { ctx.startActivity(confirm) } catch (e: Exception) {}
+                }
+            }
+            PackageInstaller.STATUS_SUCCESS -> Updater.sayText("update installed")
+            else -> {
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: status.toString()
+                Updater.sayText("install failed: $msg")
+            }
+        }
     }
 }
