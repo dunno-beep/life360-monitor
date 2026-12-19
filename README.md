@@ -24,3 +24,15 @@ committed — anyone reading the repo can decrypt. Rotate with `configure.sh`.
 `server/public/index.html`, `android/app/src/main/assets/index.html`, and
 `android/app/src/main/assets/public/index.html` are three copies of the same
 dashboard. `verify.sh` fails if they differ.
+
+## Venice API smoke test
+Copy `server/.env.example` to `server/.env`, set `VENICE_API_KEY` there, then
+run `cd server && npm run test:venice`. The local `.env` is gitignored. The
+smoke test sends a short chat completion request to Venice using GLM 5.2.
+
+## OpenCode
+Install the OpenCode CLI with `npm install --global opencode-ai`, then run
+`node tools/opencode.mjs` from this checkout.
+It loads `VENICE_API_KEY` from `server/.env`, starts OpenCode at the repository
+root, and uses the Venice GLM 5.2 provider in `opencode.json`. File edits and
+shell commands are allowed.

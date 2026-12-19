@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=18" },
+  "scripts": {
+    "test:venice": "node venice-test.js"
+  },
   "dependencies": {
     "express": "^4.21.2",
     "ws": "^8.18.0"
