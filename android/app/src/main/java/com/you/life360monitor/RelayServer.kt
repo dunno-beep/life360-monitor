@@ -105,6 +105,15 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private fun httpToken(s: NanoHTTPD.IHTTPSession): String? =
         bearer(s) ?: s.parameters["t"]?.firstOrNull() ?: s.parameters["token"]?.firstOrNull()
 
+    private fun tailnetOrLoopback(addr: String?): Boolean {
+        val raw = addr?.trim()?.removePrefix("::ffff:") ?: return false
+        if (raw == "::1" || raw == "127.0.0.1" || raw.startsWith("127.")) return true
+        if (raw.contains(':')) return raw.startsWith("fe80:") || raw.startsWith("fc") || raw.startsWith("fd")
+        val p = raw.split('.').mapNotNull { it.toIntOrNull() }
+        if (p.size != 4 || p.any { it !in 0..255 }) return false
+        return p[0] == 100 && p[1] in 64..127
+    }
+
     private fun localOrTailnet(addr: String?): Boolean {
         val raw = addr?.trim()?.removePrefix("::ffff:") ?: return false
         if (raw == "::1" || raw == "127.0.0.1" || raw.startsWith("127.")) return true
@@ -653,7 +662,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     override fun openWebSocket(handshake: NanoHTTPD.IHTTPSession): WebSocket {
         if (!localOrTailnet(handshake.remoteIpAddress)) return Client(handshake, false, false, false)
-        if (handshake.uri == "/mqtt") return MqttClient(handshake)
+        if (handshake.uri == "/mqtt") {
+            if (!tailnetOrLoopback(handshake.remoteIpAddress)) return Client(handshake, false, false, false)
+            return MqttClient(handshake)
+        }
         val tok = handshake.parameters["token"]?.firstOrNull() ?: handshake.parameters["t"]?.firstOrNull() ?: bearer(handshake)
         if (tok == null) return Client(handshake, false, false, false)
         val isDevice = constEq(tok, BuildConfig.TOKEN)

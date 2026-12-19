@@ -30,10 +30,11 @@ object Pairing {
         return v
     }
 
-    fun host(): String {
+    private fun addresses(): Pair<String, String> {
+        var tail = ""
+        var lan = ""
         try {
             val ifs = NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList()
-            var lan = ""
             for (nif in ifs) {
                 if (!nif.isUp || nif.isLoopback) continue
                 for (addr in nif.inetAddresses.toList()) {
@@ -42,19 +43,33 @@ object Pairing {
                     val a = b[0].toInt() and 0xff
                     val c = b[1].toInt() and 0xff
                     val ip = addr.hostAddress ?: continue
-                    if (a == 100 && c in 64..127) return ip
-                    if (a == 10 || (a == 192 && c == 168) || (a == 172 && c in 16..31)) lan = ip
+                    if (a == 100 && c in 64..127) { if (tail.isEmpty()) tail = ip }
+                    else if (a == 10 || (a == 192 && c == 168) || (a == 172 && c in 16..31)) { if (lan.isEmpty()) lan = ip }
                 }
             }
-            if (lan.isNotEmpty()) return lan
         } catch (e: Exception) {}
-        return "127.0.0.1"
+        return Pair(tail, lan)
     }
 
+    fun magicDns(ip: String): String = try {
+        val name = java.net.InetAddress.getByName(ip).canonicalHostName
+        if (name != ip && name.contains(".")) name else ip
+    } catch (e: Exception) { ip }
+
     fun payload(ctx: Context): JSONObject {
-        val host = host()
+        val pair = addresses()
+        val tail = pair.first
+        val lan = pair.second
+        val host = when {
+            tail.isNotEmpty() -> magicDns(tail)
+            lan.isNotEmpty() -> lan
+            else -> "127.0.0.1"
+        }
         return JSONObject()
             .put("host", host)
+            .put("magic_dns", if (tail.isNotEmpty()) host else "")
+            .put("tailscale_host", tail)
+            .put("lan_host", lan)
             .put("port", 8080)
             .put("tls", false)
             .put("enrollment_token", enrollmentToken(ctx))

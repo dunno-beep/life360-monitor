@@ -3,10 +3,17 @@
 iOS agent (`sync`) -> relay on Android (`synci`, or Termux fallback) -> dashboard in a WebView.
 The GitHub repository remains `life360-monitor`; bundle ID and applicationId are unchanged.
 
+## Transport order
+1. **Tailscale (primary):** embedded broker on `synci` accepts tailnet + loopback peers; the pairing QR carries the Tailscale MagicDNS name.
+2. **External broker fallback:** `broker.emqx.io` over `wss`, opt-in via the setting labelled **"works without Tailscale, third-party broker, slower"**.
+3. **LAN same-room:** direct to `RelayService` when discovered via NSD (`_sync._tcp`).
+4. **No Tailscale and fallback off:** onboarding blocks with a message instead of pairing into a dead setup (unless a same-room LAN relay is present in the QR).
+5. **Future VPS:** `deploy/vps/` contains a documented Mosquitto + relay compose scaffold; it is not wired into the apps.
+
 ## Paths
 - iPhone: publishes over plain `ws` to the relay (embedded MQTT-over-WebSocket at `/mqtt` on `:8080`, plus direct socket).
 - Relay: NanoHTTPD `:8080` in `RelayService`, or `server/server.js` under Termux as a fallback.
-- Embedded broker: `synci` serves the MQTT fallback in-process at `ws://<relay>:8080/mqtt` by default. The external `broker.emqx.io` fallback is opt-in via the `External broker fallback` setting.
+- Embedded broker: `synci` serves the MQTT fallback in-process at `ws://<relay>:8080/mqtt` by default. The external `broker.emqx.io` fallback is opt-in via the settings toggle.
 - Dashboard: `file:///android_asset/index.html`, talks over the `Android` JS bridge.
 
 ## Crypto
