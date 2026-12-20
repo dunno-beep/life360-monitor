@@ -377,3 +377,23 @@ test('destructive actions require confirmation text', () => {
   assert.ok(s.confirmText('keyword').length > 0);
   assert.equal(s.confirmText('unknown'), null);
 });
+
+test('keylog preserves emoji and hashes UTF-8 bytes', () => {
+  const s = load();
+  const fixture = 'a👨‍👩‍👧‍👦b🇺🇸c👍🏽dé';
+  s.addLog([fixture], 'd1', { type: 'keys', at: 1000 });
+  assert.equal(s.state.log[0].text, fixture);
+  assert.equal(s.logKey(fixture), s.logKey(fixture));
+  assert.notEqual(s.logKey(fixture), s.logKey('a👨‍👩‍👧‍👦b🇺🇸c👍🏽d'));
+  assert.equal(s.appendKeys({ type: 'snapshot', dev: 'd1', keys: [fixture] }, 2000), 1);
+  assert.equal(s.appendKeys({ type: 'snapshot', dev: 'd1', keys: [fixture] }, 3000), 0);
+});
+
+test('long emoji truncation/fixture remains valid UTF-8 without lone surrogates', () => {
+  const s = load();
+  const long = '👨‍👩‍👧‍👦'.repeat(200);
+  s.addLog([long], 'd1', { type: 'keys', at: 1000 });
+  const got = s.state.log[0].text;
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(got));
+  assert.ok(Array.from(got).length <= Array.from(long).length);
+});

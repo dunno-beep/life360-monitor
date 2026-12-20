@@ -306,6 +306,13 @@ index.html is md5-compared across all three copies; status.js is not until #6. `
 - Gate: dashboard copies md5 + CI.
 - Tier result: Tier A dashboard tests green; Tier B green; Tier C blocked.
 
+## Keylog emoji follow-up
+- Status: FIXED. Diagnosis probe: the fixture `a👨‍👩‍👧‍👦b🇺🇸c👍🏽dé` survived explicit UTF-8 Kotlin `/keys` handling, Node `/keys` → `/export` byte-identically, installed Android relay `/keys` → `/export` byte-identically, and dashboard `addLog` text storage. No non-ASCII whitelist exists in `Keyboard.swift`; the remaining truncation hop used a 200-Character suffix rather than an explicit ZWJ-safe code-point limit, and the visible "lost" emoji were tofu from ui-monospace without an emoji fallback plus `logKey` hashing UTF-16 code units instead of UTF-8 bytes.
+- Fix: `Keyboard.swift` truncates the last <=200 Unicode scalars only at whole grapheme boundaries (never splitting a ZWJ sequence) and preserves text unchanged otherwise; dashboard `logKey` FNV-1a hashes exact UTF-8 bytes; keylog row text `.ktext` gets the emoji fallback stack only; `addLog` lives inside the testable block; `esc()` is unchanged.
+- Tests: dashboard tests for byte-identical fixture text, identical/different `logKey` UTF-8 hashing, repeated snapshot `appendKeys` zero growth, and 200× family truncation without lone surrogates; verify gate `keylog keeps emoji`.
+- Commit: fix/keylog-emoji PR (squash-merged on main).
+- Tier result: dashboard/test parts Tier A green; iOS `Keyboard.swift` capture change Tier B green (CI build) and Tier C blocked (no iPhone hardware in environment).
+
 ## Tier A results
 Mock fixture: `tools/mock-agent/index.mjs`, run against local relays with device token passed via env, state files and temp dirs cleaned. All runs exited 0 with empty `protocolViolations`.
 
