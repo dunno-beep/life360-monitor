@@ -324,5 +324,6 @@ ck "clip close guarded" "grep -q 'if #available(iOS 18.0, \*) { try? file?.close
 ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift"
 ck "keyboard single capture path" "grep -q 'func insertText(_ text: String)' iphone/Keyboard.swift"
 ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
+ck "keylog full 2000 chars" "grep -q 'white-space:pre-wrap' server/public/index.html && ! grep -q 'text-overflow:ellipsis' <(sed -n '/Keylog tab lists/,$p' server/public/index.html 2>/dev/null) && grep -q 'keyList' server/public/index.html"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

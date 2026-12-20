@@ -607,7 +607,7 @@ if (dup) return;
 state.alerts.unshift(a);
 trim(); persist(); renderAlerts();
 }
-function addLog(lines, d) {
+function addLog(lines, d, meta) {
 if (!lines) return;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
 var recent = state.log.slice(-400);
@@ -620,6 +620,7 @@ for (var i = 0; i < arr.length; i++) {
   }
   if (dup) continue;
   var row = { t: Date.now(), text: text, d: d || '' };
+  if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
   state.log.push(row);
   recent.push(row);
   if (recent.length > 400) recent.shift();
@@ -690,7 +691,7 @@ if (Array.isArray(m.hist)) {
 if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;
 }
-if (m.type === 'keys') { addLog(m.lines, m.dev); return; }
+if (m.type === 'keys') { addLog(m.lines, m.dev, m); return; }
 if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0, { session: m.session, feature: m.feature, id: m.id }); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
@@ -1543,6 +1544,89 @@ document.addEventListener('click', function (e) {
   fetch(base + '/pair').then(function(r){ return r.json(); }).then(function(j){
     info.textContent = 'SAS ' + j.sas + '\n' + j.url + '\nrelay ' + j.host + ':' + j.port + (j.tls ? ' TLS' : ' no-TLS (Tailscale-only v1)');
   }).catch(function(e){ info.textContent = 'pairing failed: ' + e.message; });
+})();
+</script>
+<script>
+(function(){
+  // Bottom tab bar: Map, Timeline, Keylog, Media, Settings.
+  var style = document.createElement('style');
+  style.textContent = '#tabs .tab{display:none}#tabs .tab[data-p="live"],#tabs .tab[data-p="alerts"],#tabs .tab[data-p="keylog"],#tabs .tab[data-p="clips"],#tabs .tab[data-p="config"]{display:block}#tabs{padding-bottom:calc(4px + env(safe-area-inset-bottom));padding-left:calc(4px + env(safe-area-inset-left));padding-right:calc(4px + env(safe-area-inset-right));}#pane-keylog{display:flex;flex-direction:column}#keyControls{position:sticky;top:0;z-index:2;background:#0b0f17;padding:6px 0;display:flex;gap:6px;flex-wrap:wrap}#keyList{display:flex;flex-direction:column;gap:8px}.kentry{background:#131a22;border-radius:8px;padding:8px}.khead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:10px;opacity:.75;font-family:ui-monospace,monospace}.ktext{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace;font-size:12px;line-height:1.45;margin-top:6px}.kentry button{margin-left:auto;width:auto;padding:2px 7px;font-size:10px}#keySummary{cursor:pointer;margin-top:6px}';
+  document.head.appendChild(style);
+  var labels = { live: 'Map', alerts: 'Timeline', keylog: 'Keylog', clips: 'Media', config: 'Settings' };
+  var tabsEl = document.getElementById('tabs');
+  Array.prototype.forEach.call(tabsEl.querySelectorAll('.tab'), function(b){ var k=b.dataset.p; if (labels[k]) b.textContent = labels[k]; });
+  var pane = document.getElementById('pane-keylog');
+  pane.innerHTML = '';
+  var controls = document.createElement('div'); controls.id = 'keyControls';
+  var search = document.createElement('input'); search.id = 'keySearch'; search.placeholder = 'search keylog...'; search.style.flex = '1';
+  var appSel = document.createElement('select'); appSel.id = 'keyApp'; appSel.style.width = 'auto';
+  controls.append(search, appSel);
+  var list = document.createElement('div'); list.id = 'keyList';
+  var countEl = document.createElement('div'); countEl.className = 'status'; countEl.style.textAlign = 'left';
+  pane.append(controls, countEl, list);
+  var shown = 200;
+  var summary = document.createElement('div'); summary.id = 'keySummary'; summary.className = 'alert'; summary.style.fontSize = '12px';
+  var hdr = document.getElementById('hdr') || document.body;
+  hdr.appendChild(summary);
+  summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
+  function entries() {
+    var out = state.log.slice().reverse();
+    var q = (search.value || '').toLowerCase();
+    var app = appSel.value || '*';
+    return out.filter(function(e){
+      var txt = String(e && e.text || '');
+      if (q && txt.toLowerCase().indexOf(q) < 0) return false;
+      var a = String(e && (e.app || e.bundle) || '-');
+      if (app !== '*' && a !== app) return false;
+      return true;
+    });
+  }
+  function refreshApps() {
+    var cur = appSel.value || '*';
+    var apps = {};
+    state.log.forEach(function(e){ var a=String(e && (e.app || e.bundle) || '-'); apps[a]=1; });
+    appSel.textContent = '';
+    var all = document.createElement('option'); all.value='*'; all.textContent='all apps'; appSel.appendChild(all);
+    Object.keys(apps).sort().forEach(function(a){ var o=document.createElement('option'); o.value=a; o.textContent=a; appSel.appendChild(o); });
+    appSel.value = apps[cur] ? cur : '*';
+  }
+  function entryNode(e) {
+    var row = document.createElement('div'); row.className = 'kentry';
+    var head = document.createElement('div'); head.className = 'khead';
+    var ts = document.createElement('span'); ts.textContent = hhmm(e.t);
+    var app = document.createElement('span'); app.textContent = 'app: ' + (e.app || e.bundle || '-');
+    var sess = document.createElement('span'); sess.textContent = 'session: ' + (e.session || '-');
+    var copy = document.createElement('button'); copy.textContent = 'Copy'; copy.onclick = function(ev){ ev.stopPropagation(); try { navigator.clipboard.writeText(String(e.text || '')); setStatus('keylog entry copied'); } catch (err) { setStatus('copy failed'); } };
+    head.append(ts, app, sess, copy);
+    var body = document.createElement('div'); body.className = 'ktext'; body.textContent = String(e.text || '');
+    row.append(head, body);
+    return row;
+  }
+  function appendPage() {
+    var rows = entries();
+    var end = Math.min(rows.length, shown);
+    for (var i = list.childElementCount; i < end; i++) list.appendChild(entryNode(rows[i]));
+    countEl.textContent = rows.length + ' entries' + (rows.length > shown ? (' · showing ' + Math.min(shown, rows.length)) : '');
+  }
+  function render(reset) {
+    refreshApps();
+    if (reset !== false) { shown = 200; list.textContent = ''; }
+    if (!state.log.length) {
+      var empty = document.createElement('div'); empty.className = 'status'; empty.style.textAlign = 'left'; empty.textContent = 'No keylog entries yet — likely accessibility permission off or keyboard Full Access is not enabled (Settings > General > Keyboard > Keyboards > sync Keys > Allow Full Access).';
+      list.appendChild(empty); countEl.textContent = '0 entries';
+    } else {
+      appendPage();
+    }
+    var newest = state.log.length ? state.log[state.log.length - 1] : null;
+    summary.textContent = 'Keylog: ' + state.log.length + ' entries' + (newest ? ' · newest: ' + String(newest.text || '') : '');
+    summary.title = 'Open Keylog tab';
+  }
+  renderLog = function(){ render(true); };
+  search.addEventListener('input', function(){ render(true); });
+  appSel.addEventListener('change', function(){ render(true); });
+  pane.addEventListener('scroll', function(){ if (pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 120) { shown += 200; appendPage(); } });
+  if (window.showPane && (location.hash || '').slice(1) === 'keylog') window.showPane('keylog');
+  render(true);
 })();
 </script>
 </body>
