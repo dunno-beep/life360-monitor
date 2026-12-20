@@ -434,3 +434,10 @@ test('mic state machine covers sent acked live timeout and denied', () => {
   assert.match(s.micLabel(denied), /permission denied/);
   assert.notEqual(s.micLabel(denied), s.micLabel(s.micNext(sent, 'timeout', 10000)));
 });
+
+test('saveResult renders Downloads success and error string', () => {
+  const s = load();
+  assert.equal(s.saveResult(true, 'ignored'), 'saved to Downloads');
+  assert.equal(s.saveResult(false, 'EACCES: permission denied'), 'EACCES: permission denied');
+  assert.equal(s.saveResult(false, ''), 'save failed');
+});
