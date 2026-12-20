@@ -416,3 +416,21 @@ test('where line stale and no-fix boundaries', () => {
   assert.equal(s.noFix(600), false);
   assert.equal(s.noFix(601), true);
 });
+
+test('mic state machine covers sent acked live timeout and denied', () => {
+  const s = load();
+  let st = s.micNext({}, 'send', 0);
+  assert.equal(st.phase, 'sent');
+  st = s.micNext(st, { type: 'ack', id: st.id }, 100);
+  assert.equal(st.phase, 'acked');
+  st = s.micNext(st, 'live', 200);
+  assert.equal(st.phase, 'live');
+  const sent = s.micNext({}, { type: 'send', id: 'mic-1' }, 0);
+  assert.equal(s.micNext(sent, 'timeout', 9999).phase, 'sent');
+  assert.equal(s.micNext(sent, 'timeout', 10000).phase, 'timeout');
+  const denied = s.micNext(sent, { type: 'denied', reason: 'permission denied' }, 100);
+  assert.equal(denied.phase, 'denied');
+  assert.notEqual(denied.phase, s.micNext(sent, 'timeout', 10000).phase);
+  assert.match(s.micLabel(denied), /permission denied/);
+  assert.notEqual(s.micLabel(denied), s.micLabel(s.micNext(sent, 'timeout', 10000)));
+});
