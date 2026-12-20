@@ -45,31 +45,58 @@ jobs:
           path: build/Build/Products/Release-iphoneos/*.app
   simulator-smoke:
     name: simulator-smoke (no background/relaunch)
-    continue-on-error: true
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - run: node --check tools/mock-agent/index.mjs
+      - name: Select newest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+          VER=$(xcodebuild -version | awk '/^Xcode /{print $2}')
+          test "$(printf '%s\n26.6\n' "$VER" | sort -V | head -1)" = "26.6" || { echo "Xcode $VER is older than 26.6"; exit 1; }
       - run: brew install xcodegen
       - run: xcodegen generate
-      - name: Build for iPhone 13 simulator
+      - name: Ensure iOS simulator runtime
+        run: |
+          has_runtime() {
+            xcrun simctl list runtimes -j | python3 -c 'import sys,json; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("platform")=="iOS"]; sys.exit(0 if rs else 1)'
+          }
+          if ! has_runtime; then
+            timeout 900 sudo xcodebuild -downloadPlatform iOS || true
+            xcrun simctl list runtimes
+          fi
+          has_runtime || { echo "No available iOS simulator runtime on this runner"; exit 1; }
+      - name: Create newest simulator and print summary
+        run: |
+          OUT=$(python3 tools/create_sim.py)
+          RUNTIME=$(printf '%s\n' "$OUT" | sed -n 's/^runtime=//p')
+          UDID=$(printf '%s\n' "$OUT" | sed -n 's/^udid=//p')
+          test -n "$UDID"
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          {
+            echo "### iOS simulator smoke"
+            xcodebuild -version
+            echo "Chosen runtime: $RUNTIME"
+          } >> "$GITHUB_STEP_SUMMARY"
+          xcrun simctl boot "$UDID" || true
+      - name: Build for newest simulator
         run: |
           xcodebuild -project Life360.xcodeproj -scheme sync \
             -sdk iphonesimulator -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 13' \
+            -destination "platform=iOS Simulator,id=${{ env.SIM_UDID }}" \
             -derivedDataPath build-sim \
             CODE_SIGNING_ALLOWED=NO build
       - name: Launch simulator and assert process
         run: |
-          xcrun simctl boot 'iPhone 13' || true
-          xcrun simctl bootstatus 'iPhone 13' -b
+          xcrun simctl bootstatus "$SIM_UDID" -b
           APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
           test -n "$APP"
-          xcrun simctl install booted "$APP"
-          PID=$(xcrun simctl launch booted app.cassava9339.ivory1607 | awk '{print $2}')
+          xcrun simctl install "$SIM_UDID" "$APP"
+          PID=$(xcrun simctl launch "$SIM_UDID" app.cassava9339.ivory1607 | awk '{print $2}')
           test -n "$PID"
           sleep 3
-          xcrun simctl spawn booted launchctl print system | grep -q "app.cassava9339.ivory1607"
+          xcrun simctl spawn "$SIM_UDID" launchctl print system | grep -q "app.cassava9339.ivory1607"
