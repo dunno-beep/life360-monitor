@@ -202,7 +202,7 @@ struct SilentSettingsView: View {
 }
 
 struct SilentStatus {
-    let tailnet = Tailnet.up
+    let tailnet: Bool = RelayHealth.shared.state == "up"
     let relay = Sock.shared.isUp || Mqtt.shared.isReady || RelayHealth.shared.state == "up"
     let queue: Int = Outbox.shared.queueDepth
     let lastSync: String = {
