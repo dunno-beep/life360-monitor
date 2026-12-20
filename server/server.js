@@ -155,7 +155,23 @@ const saveDown = () => {
     fs.renameSync(tmp, STATE_FILE);
   } catch { try { fs.unlinkSync(tmp); } catch {} }
 };
-const bumpSave = () => { saveDown(); };
+let saveTimer = null;
+let savePending = false;
+const scheduleSave = () => {
+  savePending = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    if (!savePending) return;
+    savePending = false;
+    saveDown();
+  }, 150);
+};
+const flushSave = () => {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  if (savePending) { savePending = false; saveDown(); }
+};
+const bumpSave = () => { scheduleSave(); };
 const bumpDown = () => { downCount += 1n; saveDown(); };
 const firstSeen = (id) => {
   if (!id) return true;
@@ -226,7 +242,7 @@ const dec = (s) => {
     d.setAuthTag(tag);
     const json = JSON.parse(Buffer.concat([d.update(ct), d.final()]).toString());
     last[dir] = n > last[dir] ? n : last[dir];
-    saveDown();
+    scheduleSave();
     return { dir, json };
   } catch { return null; }
 };
@@ -449,7 +465,7 @@ function processDeviceMessage(m) {
     dirty = true;
     if (m.push !== false) push(m.title || 'Alert', `${m.feature || ''} - ${m.reason || ''}`, m.ok === false ? 'high' : 'default');
   }
-  if (dirty) saveDown(); else if (!rejected) bumpSave();
+  if (dirty || !rejected) scheduleSave();
   if (rejected) {
     const err = { type: 'media-error', media: 'photo', reason: rejected, at: Date.now() };
     viewers.forEach(v => v.readyState === 1 && v.send(JSON.stringify(err)));
@@ -747,7 +763,7 @@ const sweepClips = () => {
 sweepClips();
 setInterval(sweepClips, 3600000);
 
-const shutdown = () => { mqttTeardown(false); saveDown(); process.exit(0); };
+const shutdown = () => { mqttTeardown(false); flushSave(); saveDown(); process.exit(0); };
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 

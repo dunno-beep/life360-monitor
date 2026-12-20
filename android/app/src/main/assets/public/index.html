@@ -205,6 +205,44 @@ function logKey(text, dev, at) {
   }
   return (h >>> 0).toString(16) + ':' + raw.length;
 }
+function ageLabel(seconds) {
+  var s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s <= 90) return s + 's ago';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  return Math.floor(s / 86400) + 'd ago';
+}
+function statusNote(m) {
+  if (!m || m.type !== 'status') return null;
+  if (m.online) return 'device connected';
+  return 'no device connected' + (m.note ? ' - ' + m.note : '');
+}
+function safeHandle(fn, m, onErr) {
+  try { fn(m); return true; }
+  catch (e) {
+    var msg = e && e.message ? e.message : String(e);
+    if (typeof onErr === 'function') onErr(msg);
+    return false;
+  }
+}
+function coordKey(lat, lng) {
+  var a = Number(lat), b = Number(lng);
+  if (!isFinite(a) || !isFinite(b)) return null;
+  return a.toFixed(4) + ',' + b.toFixed(4);
+}
+function bootLine(m) {
+  var n = m && m.uptime != null ? m.uptime : '?';
+  return 'boot uptime=' + n + 's' + (m && m.rebooted ? '  REBOOTED' : '');
+}
+function bootLines(msgs) {
+  if (!Array.isArray(msgs)) return [];
+  return msgs.filter(function (m) { return m && m.type === 'boot'; }).map(bootLine);
+}
+function histNewestFirst(rows) {
+  var out = Array.isArray(rows) ? rows.slice() : [];
+  out.sort(function (a, b) { return ((b && b.t) || 0) - ((a && a.t) || 0); });
+  return out;
+}
 function appendKeys(snapshot, now) {
   if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
   var t = typeof now === 'number' ? now : Date.now();
@@ -609,7 +647,7 @@ lsSet('l360.devs', state.devs);
 renderDevs();
 }
 function setWhere(text, d) {
-var age = last && last.t ? Math.round((Date.now() - last.t) / 1000) + 's ago' : '';
+var age = last && last.t ? ageLabel((Date.now() - last.t) / 1000) : '';
 document.getElementById('where').textContent = (d ? d + ': ' : '') + text + (age ? '   ' + age : '') + '   ' + hhmm(Date.now()) + ' MT';
 }
 function hav(la1, lo1, la2, lo2) {
@@ -635,12 +673,15 @@ if (flip) { lsSet('l360.places', places); renderPlaces(); }
 }
 var geolast = 0;
 function geocode(lat, lng, cb) {
-var key = lat.toFixed(4) + ',' + lng.toFixed(4);
+var key = coordKey(lat, lng);
+if (!key) return;
+var latN = Number(lat), lngN = Number(lng);
+if (!isFinite(latN) || !isFinite(lngN)) return;
 if (addrcache[key]) { cb(addrcache[key]); return; }
 var wait = Math.max(0, 1100 - (Date.now() - geolast));
 setTimeout(function () {
 geolast = Date.now();
-fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/geo?lat=' + lat + '&lon=' + lng + (TOK ? '&t=' + encodeURIComponent(TOK) : ''))
+fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/geo?lat=' + latN + '&lon=' + lngN + (TOK ? '&t=' + encodeURIComponent(TOK) : ''))
 .then(function (r) { return r.json(); })
 .then(function (j) {
 var a = j.display_name || '';
@@ -732,8 +773,28 @@ row.appendChild(img); row.appendChild(lab); row.appendChild(dl);
 box.appendChild(row);
 });
 }
+function handleLoc(m) {
+var lat = Number(m.lat);
+var rawLng = m.lng !== undefined ? m.lng : m.lon;
+var lng = Number(rawLng);
+if (!isFinite(lat) || !isFinite(lng)) return;
+last = { lat: lat, lng: lng, dev: m.dev || '', t: Date.now() };
+var ll = [lat, lng];
+if (map) {
+if (!window.__centred) { map.setView(ll, 16); window.__centred = 1; } else if (map.distance(ll, map.getCenter()) > 400) { map.panTo(ll); }
+if (marker === null) marker = L.circleMarker(ll, { radius: 6, color: '#93c5fd', fillColor: '#93c5fd', fillOpacity: 1, weight: 2 }).addTo(map);
+else marker.setLatLng(ll);
+if (trail === null) trail = L.polyline([ll], { color: '#93c5fd', weight: 3, opacity: .8 }).addTo(map);
+else if (trail.getLatLngs().length > 600) trail.setLatLngs([ll]);
+else trail.addLatLng(ll);
+}
+if (m.addr) setWhere(m.addr, m.dev);
+else geocode(lat, lng, function (a) { if (a) setWhere(a, m.dev); });
+fences(lat, lng, m.dev);
+}
 function handle(m) {
 if (m.dev) addDev(m.dev);
+if (m.type === 'status') { var deviceNote = statusNote(m); if (deviceNote) setStatus(deviceNote); return; }
 if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true))); return; }
 if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.saveB64('snap-' + stamp() + '.jpg', m.b64); } catch (e) {} } return; }
 if (m.type === 'jpeg') { __frame(m.b64); return; }
@@ -771,22 +832,7 @@ if (m.type === 'keys') { addLog(m.lines, m.dev, m); return; }
 if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0, { session: m.session, feature: m.feature, id: m.id }); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
-if (m.lat === undefined) return;
-var lng = m.lng !== undefined ? m.lng : m.lon;
-if (lng === undefined) return;
-last = { lat: m.lat, lng: lng, dev: m.dev || '', t: Date.now() };
-var ll = [m.lat, lng];
-if (map) {
-if (!window.__centred) { map.setView(ll, 16); window.__centred = 1; } else if (map.distance(ll, map.getCenter()) > 400) { map.panTo(ll); }
-if (marker === null) marker = L.circleMarker(ll, { radius: 6, color: '#93c5fd', fillColor: '#93c5fd', fillOpacity: 1, weight: 2 }).addTo(map);
-else marker.setLatLng(ll);
-if (trail === null) trail = L.polyline([ll], { color: '#93c5fd', weight: 3, opacity: .8 }).addTo(map);
-else if (trail.getLatLngs().length > 600) trail.setLatLngs([ll]);
-else trail.addLatLng(ll);
-}
-if (m.addr) setWhere(m.addr, m.dev);
-else geocode(m.lat, lng, function (a) { if (a) setWhere(a, m.dev); });
-fences(m.lat, lng, m.dev);
+safeHandle(handleLoc, m, function (err) { if (typeof showErrorStrip === 'function') showErrorStrip('loc: ' + err); });
 return;
 }
 if (m.type === 'session') {
@@ -800,7 +846,10 @@ return;
 }
 if (m.type === 'boot') {
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
-if (m.keys) addLog(m.keys, m.dev);
+if (m.keys) appendKeys(m, Date.now());
+bootLines([m]).forEach(function (line) { addLog(line, m.dev, m); });
+if (m.rebooted) addAlert('Device rebooted - uptime ' + m.uptime + 's', m.dev);
+return;
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
 if (m.type === 'relayStatus') {
@@ -816,7 +865,6 @@ if (m.type === 'photoLoc') { addLog('photo at ' + (+m.lat).toFixed(4) + ',' + (+
 if (m.type === 'battery') { addLog('battery ' + m.level + '%' + (m.charging ? ' charging' : ''), m.dev); return; }
 if (m.type === 'power') { addLog('power low=' + (m.lowPower ? 'ON' : 'off') + ' thermal=' + m.thermal + ' ' + m.level + '%' + (m.charging ? ' charging' : ''), m.dev); return; }
 if (m.type === 'airplane') { addLog('net airplane=' + (m.likely ? 'LIKELY' : 'no') + ' ssid=' + m.ssid + ' carrier=' + m.carrier, m.dev); return; }
-if (m.type === 'boot') { addLog('boot uptime=' + m.uptime + 's' + (m.rebooted ? '  REBOOTED' : ''), m.dev); if (m.rebooted) addAlert('Device rebooted - uptime ' + m.uptime + 's', m.dev); return; }
 if (m.type === 'wifi') { addLog('wifi ' + m.ssid, m.dev); return; }
 if (m.type === 'clipboard') { addLog('clip ' + m.text, m.dev); return; }
 if (m.type === 'motion') { addLog('motion ' + m.activity, m.dev); return; }
@@ -834,7 +882,7 @@ if (pcm) playPcm(pcm); return;
 }
 var m;
 try { m = JSON.parse(e.data); } catch (err) { return; }
-handle(m);
+safeHandle(handle, m, function (err) { if (typeof showErrorStrip === 'function') showErrorStrip(String(err)); });
 }
 ws.onmessage = onmessage;
 var closes = parseInt(sessionStorage.getItem('l360.closes') || '0', 10) || 0;
@@ -854,9 +902,9 @@ if (m.__bin) {
   return;
 }
 if (m.__hello) { if (m.dev) addDev(m.dev); if (m.devs) m.devs.forEach(addDev); return; }
-if (m.type === 'pcm') { handle(m); return; }
+if (m.type === 'pcm') { safeHandle(handle, m, function (err) { if (typeof showErrorStrip === 'function') showErrorStrip(String(err)); }); return; }
 if (m.__status) { setStatus(m.state || m.status || ''); return; }
-handle(m);
+safeHandle(handle, m, function (err) { if (typeof showErrorStrip === 'function') showErrorStrip(String(err)); });
 }
 function __msg(j) { onmessage({ data: typeof j === 'string' ? j : JSON.stringify(j) }); }
 function __bin(s) { onmessage({ data: b64(s) }); }
@@ -1060,13 +1108,17 @@ var url = base + '/?t=' + encodeURIComponent(TOK || '');
 setStatus('opening web dashboard');
 if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank');
 };
+var platform = /iPad|iPhone|iPod/.test(navigator.userAgent || '') ? 'ios' : (/Android/i.test(navigator.userAgent || '') ? 'android' : 'web');
+var updateBtn = document.getElementById('update');
+if (updateBtn) updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
 document.getElementById('update').onclick = function () {
-  if (!B || !B.checkUpdate || B.version() === 'native') {
-    location.href = 'https://dunno-beep.github.io/life360-monitor/';
+  if (B && B.checkUpdate) {
+    setStatus('checking...');
+    try { B.checkUpdate(); } catch (e) { setStatus('update failed: ' + (e && e.message ? e.message : e)); }
     return;
   }
-  setStatus('checking...');
-  B.checkUpdate();
+  if (platform === 'android') location.href = 'https://github.com/dunno-beep/life360-monitor/releases/latest';
+  else location.href = 'https://dunno-beep.github.io/life360-monitor/';
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
 renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces();
@@ -1544,14 +1596,18 @@ tab.onclick=function(){window.showPane('history');};
 tabs.append(tab);
 var histBuf=[];
 function renderHist(){
+var sc=document.getElementById('pane');
+var top=sc?sc.scrollTop:0;
+var before=histBox.scrollHeight;
 histBox.textContent='';
 if(!histBuf.length){histBox.innerHTML='<div class="pl"><b>no history pulled</b><span>press History in Config</span></div>';return;}
-histBuf.slice(-2000).forEach(function(r){
+histNewestFirst(histBuf).slice(0,2000).forEach(function(r){
 var d=document.createElement('div');d.className='alert';
 d.textContent=hhmm((r.t||0)*1000)+' '+(r.type||'?')+(r.reason?' - '+r.reason:'')+(r.title?' - '+r.title:'')+(r.dev?' ['+r.dev+']':'');
 d.__alert=r;
 histBox.append(d);
 });
+if(sc && top>0){sc.scrollTop=top+Math.max(0,histBox.scrollHeight-before);}
 }
 var histPrev=handle;
 handle=function(m){
@@ -1574,7 +1630,7 @@ renderHist();
 var TZONE='America/Denver';
 hhmm=function(t){var d=new Date(t);return isNaN(d)?'--':d.toLocaleString('en-US',{timeZone:TZONE,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true});};
 setWhere=function(text,d){
-var age=last&&last.t?Math.round((Date.now()-last.t)/1000)+'s ago':'';
+var age=last&&last.t?ageLabel((Date.now()-last.t)/1000):'';
 document.getElementById('where').textContent=(d?d+': ':'')+text+(age?'   '+age:'')+'   '+hhmm(Date.now())+' MT';
 };
 })();
