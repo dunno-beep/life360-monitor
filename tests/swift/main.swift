@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 var passed = 0
 func check(_ cond: @autoclosure () -> Bool, _ msg: String) {
@@ -228,6 +229,29 @@ final class FakeProber: TransportProber {
     init(_ seq: [Bool]) { self.seq = seq }
     func probe() async -> Bool { seq.isEmpty ? false : seq.removeFirst() }
 }
+
+final class SpyTransportConnection: TransportConnection {
+    var stateUpdateHandler: ((NWConnection.State) -> Void)?
+    var started = false
+    var cancelled = false
+    func start(queue: DispatchQueue) { started = true }
+    func cancel() { cancelled = true }
+}
+
+final class CountingProber: TransportProber {
+    var calls = 0
+    var result = true
+    func probe() async -> Bool { calls += 1; return result }
+}
+
+struct DelayedProber: TransportProber {
+    let delay: TimeInterval
+    func probe() async -> Bool {
+        let ns = UInt64(max(delay, 0) * 1_000_000_000)
+        try? await Task.sleep(nanoseconds: ns)
+        return true
+    }
+}
 let sem = DispatchSemaphore(value: 0)
 Task {
     let p1 = FakeProber([false, false])
@@ -246,6 +270,66 @@ Task {
     let p4 = FakeProber([false]); let s4 = TransportState(clock: { 0.0 })
     let f4 = await p4.probe(); _ = s4.recordProbe(ok: f4, at: 1)
     check(s4.recordProbe(ok: false, at: 2)?.to == .publicFallback, "timeout failures degrade")
+
+    // Gap 1 corrections: injectable timeout, invalid port rejection, socket cancellation,
+    // scheduler lifecycle, and lastProbe as the single status source.
+    let defaultProbe = NWTransportProber(host: "127.0.0.1", port: 8080)
+    check(defaultProbe.timeout == 5, "probe timeout defaults to 5s")
+    let badPortConn = SpyTransportConnection()
+    let badPortProbe = NWTransportProber(host: "127.0.0.1", port: 0, timeout: 0.05,
+                                          connectionFactory: { _, _ in badPortConn })
+    let badPortResult = await badPortProbe.probe()
+    check(!badPortResult && !badPortConn.started, "invalid port fails probe without connecting")
+
+    let readyConn = SpyTransportConnection()
+    let readyProbe = NWTransportProber(host: "127.0.0.1", port: 1, timeout: 1,
+                                       connectionFactory: { _, _ in readyConn })
+    let readyTask = Task { await readyProbe.probe() }
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    readyConn.stateUpdateHandler?(.ready)
+    let readyResult = await readyTask.value
+    check(readyResult && readyConn.cancelled, "socket cancelled after successful probe")
+
+    let timedOutConn = SpyTransportConnection()
+    let timedOutProbe = NWTransportProber(host: "127.0.0.1", port: 1, timeout: 0.05,
+                                          connectionFactory: { _, _ in timedOutConn })
+    let timedOutResult = await timedOutProbe.probe()
+    check(!timedOutResult && timedOutConn.cancelled, "socket cancelled after timed out probe")
+
+    let delayedState = TransportState(clock: { 0 })
+    let delayedScheduler = TransportProbeScheduler(prober: DelayedProber(delay: 6),
+                                                   state: delayedState, timeout: 5)
+    await delayedScheduler.foreground()
+    check(delayedState.lastProbe == false, "fake 6s probe counts as failure")
+    delayedScheduler.background()
+
+    let counting = CountingProber()
+    let countState = TransportState(clock: { 0 })
+    let countScheduler = TransportProbeScheduler(prober: counting, state: countState, timeout: 1)
+    await countScheduler.foreground()
+    check(counting.calls == 1, "foreground triggers exactly one immediate probe")
+    check(countState.lastProbe == true, "status source reflects successful probe")
+    countScheduler.background()
+    let probesAfterBackground = counting.calls
+    _ = await countScheduler.probeNow()
+    check(counting.calls == probesAfterBackground, "no probe while suspended")
+    counting.result = false
+    await countScheduler.foreground()
+    check(counting.calls == probesAfterBackground + 1 && countState.lastProbe == false,
+          "status source reflects failed probe")
+    countScheduler.background()
+
+    let loopProber = CountingProber()
+    let loopState = TransportState(clock: { 0 })
+    let loopScheduler = TransportProbeScheduler(prober: loopProber, state: loopState, timeout: 1)
+    await loopScheduler.foreground()
+    check(loopScheduler.isScheduled && loopScheduler.scheduledInterval == 300,
+          "foreground schedules next healthy probe")
+    _ = loopState.switchNow()
+    check(loopScheduler.scheduledInterval == 60, "mode change restarts probe interval")
+    loopScheduler.background()
+    check(!loopScheduler.isScheduled && loopScheduler.scheduledInterval == nil,
+          "background cancels probe timer")
     sem.signal()
 }
 sem.wait()

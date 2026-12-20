@@ -338,6 +338,8 @@ final class TransportState {
     private var successes = 0
     private var lastTransitionAt = -1e12
     private(set) var outboxCount = 0
+    private(set) var lastProbe: Bool?
+    var onTransition: ((TransportTransition) -> Void)?
 
     init(initial: TransportMode = .tailnet, fallbackEnabled: Bool = true,
          policy: TransportPolicy = TransportPolicy(), clock: @escaping () -> Double,
@@ -359,6 +361,7 @@ final class TransportState {
     func recordProbe(ok: Bool, publicOk: Bool = true, latencyMs: Double? = nil,
                      at now: Double? = nil) -> TransportTransition? {
         let t = now ?? clock()
+        lastProbe = ok
         if !fallbackEnabled { return activeTransition(to: .localOnly, at: t, latency: latencyMs) }
         if !ok && !publicOk { return activeTransition(to: .localOnly, at: t, latency: latencyMs) }
         if ok {
@@ -412,7 +415,9 @@ final class TransportState {
         failures.removeAll()
         successes = 0
         persist?(target)
-        return TransportTransition(from: from, to: target, at: t, latencyMs: latency)
+        let transition = TransportTransition(from: from, to: target, at: t, latencyMs: latency)
+        onTransition?(transition)
+        return transition
     }
 }
 
@@ -458,16 +463,37 @@ protocol TransportProber {
     func probe() async -> Bool
 }
 
+protocol TransportConnection: AnyObject {
+    var stateUpdateHandler: ((NWConnection.State) -> Void)? { get set }
+    func start(queue: DispatchQueue)
+    func cancel()
+}
+
+extension NWConnection: TransportConnection {}
+
 struct NWTransportProber: TransportProber {
     let host: String
     let port: UInt16
-    let timeout: TimeInterval = 5
+    let timeout: TimeInterval
+    private let connectionFactory: (String, UInt16) -> TransportConnection?
+
+    init(host: String, port: UInt16, timeout: TimeInterval = 5,
+         connectionFactory: ((String, UInt16) -> TransportConnection?)? = nil) {
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self.connectionFactory = connectionFactory ?? NWTransportProber.defaultConnection
+    }
+
+    private static func defaultConnection(_ host: String, _ port: UInt16) -> TransportConnection? {
+        guard port != 0, let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+        return NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: .tcp)
+    }
 
     func probe() async -> Bool {
-        await withCheckedContinuation { cont in
-            let conn = NWConnection(host: NWEndpoint.Host(host),
-                                    port: NWEndpoint.Port(rawValue: port) ?? .any,
-                                    using: .tcp)
+        guard port != 0, NWEndpoint.Port(rawValue: port) != nil,
+              let conn = connectionFactory(host, port) else { return false }
+        return await withCheckedContinuation { cont in
             let lock = NSLock()
             var finished = false
             func finish(_ ok: Bool) {
@@ -488,5 +514,114 @@ struct NWTransportProber: TransportProber {
             conn.start(queue: .global(qos: .utility))
             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { finish(false) }
         }
+    }
+}
+
+struct TimeoutTransportProber: TransportProber {
+    let inner: TransportProber
+    let timeout: TimeInterval
+
+    init(inner: TransportProber, timeout: TimeInterval = 5) {
+        self.inner = inner
+        self.timeout = timeout
+    }
+
+    func probe() async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await inner.probe() }
+            group.addTask {
+                let ns = UInt64(max(timeout, 0) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: ns)
+                return false
+            }
+            let result = await group.next() ?? false
+            group.cancelAll()
+            return result
+        }
+    }
+}
+
+final class TransportProbeScheduler {
+    let state: TransportState
+    let timeout: TimeInterval
+    private let prober: TransportProber
+    private let autoTimer: Bool
+    private var timer: Timer?
+    private var probeTask: Task<Bool, Never>?
+    private var generation = 0
+    private(set) var active = false
+    private(set) var scheduledInterval: TimeInterval?
+    var isScheduled: Bool { timer != nil }
+
+    init(prober: TransportProber, state: TransportState, timeout: TimeInterval = 5, autoTimer: Bool = true) {
+        self.prober = prober
+        self.state = state
+        self.timeout = timeout
+        self.autoTimer = autoTimer
+        state.onTransition = { [weak self] _ in self?.reschedule() }
+    }
+
+    deinit { timer?.invalidate() }
+
+    func foreground() async {
+        if active {
+            if let probeTask { _ = await probeTask.value }
+            return
+        }
+        active = true
+        await startProbe()
+    }
+
+    func background() {
+        active = false
+        generation += 1
+        probeTask?.cancel()
+        probeTask = nil
+        timer?.invalidate()
+        timer = nil
+        scheduledInterval = nil
+    }
+
+    @discardableResult
+    func probeNow() async -> Bool {
+        guard active else { return false }
+        if let probeTask { return await probeTask.value }
+        return await startProbe()
+    }
+
+    private func startProbe() async -> Bool {
+        generation += 1
+        let gen = generation
+        let wrapped = TimeoutTransportProber(inner: prober, timeout: timeout)
+        let task = Task { await wrapped.probe() }
+        probeTask = task
+        let ok = await task.value
+        guard gen == generation else { return ok }
+        probeTask = nil
+        _ = state.recordProbe(ok: ok)
+        if active {
+            reschedule()
+        } else {
+            timer?.invalidate()
+            timer = nil
+            scheduledInterval = nil
+        }
+        return ok
+    }
+
+    private func reschedule() {
+        timer?.invalidate()
+        timer = nil
+        scheduledInterval = nil
+        guard active, autoTimer else { return }
+        let interval = state.probeInterval
+        scheduledInterval = interval
+        let next = Timer.scheduledTimer(withTimeInterval: interval, repeats: false) { [weak self] _ in
+            guard let self, self.active else { return }
+            self.timer = nil
+            self.scheduledInterval = nil
+            Task { _ = await self.probeNow() }
+        }
+        timer = next
     }
 }

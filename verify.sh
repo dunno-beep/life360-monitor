@@ -2,8 +2,8 @@
 cd "$(dirname "$0")"
 grep -q 'tok == null || (tok != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
-grep -q 'Config.host):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
-echo "PASS watchdog host"
+grep -q 'TransportRuntime.shared.state.lastProbe' iphone/RelayHealth.swift || { echo "FAIL watchdog prober result"; exit 1; }
+echo "PASS watchdog prober result"
 test -f iphone/Diag.swift || { echo "FAIL diag.swift"; exit 1; }
 grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite"; exit 1; }
 echo "PASS diag callsites"
@@ -41,8 +41,11 @@ ck "publish url fixed"         "grep -q browserDownloadUrl publish-ipa.sh"
 ck "configure handles secrets" "grep -q 'VIEW=' configure.sh"
 ck "no stray root ipa"         "[ ! -e Life360-signed.ipa ]"
 ck "no stray version-ios.txt"  "[ ! -e version-ios.txt ]"
-ck "probe transport"      "grep -q 'NWTransportProber' iphone/TransportCore.swift"
-ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
+ck "probe timeout default" "grep -q 'init(host: String, port: UInt16, timeout: TimeInterval = 5' iphone/TransportCore.swift"
+ck "probe scheduler loop"  "grep -q 'final class TransportProbeScheduler' iphone/TransportCore.swift && grep -q 'Timer.scheduledTimer' iphone/TransportCore.swift && grep -q 'func background()' iphone/TransportCore.swift"
+ck "App active probes"     "grep -A12 'if p == .active' iphone/App.swift | grep -q 'scheduler.foreground()'"
+ck "silent status probe"   "grep -q 'state.lastProbe' iphone/App.swift"
+ck "watchdog single source" "grep -q 'state.lastProbe' iphone/RelayHealth.swift && ! grep -q '/health' iphone/RelayHealth.swift"
 ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
 ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
@@ -106,7 +109,7 @@ ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com
 ck "mountain tz"        "grep -q America/Denver server/public/index.html"
 ck "shot strip"         "grep -q renderShots server/public/index.html"
 
-ck "relay probe authed" "grep -q Config.viewer iphone/RelayHealth.swift"
+ck "relay probe no HTTP" "! grep -q 'URLSession' iphone/RelayHealth.swift"
 
 ck "relay keys route" "grep -q '/keys' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 

@@ -6,7 +6,6 @@ final class RelayHealth {
     private var timer: Timer?
     private var fails = 0
     private var asked = Date(timeIntervalSince1970: 0)
-    private var saidTailnet = Date(timeIntervalSince1970: 0)
     var state = "unknown"
 
     func start() {
@@ -19,36 +18,21 @@ final class RelayHealth {
 
     func check() {
         guard Settings.shared.isOn(.relayWatchdog) else { state = "off"; return }
-        probe { [weak self] ok in
-            guard let self else { return }
-            if ok {
-                self.fails = 0
-                if self.state != "up" { self.state = "up"; HealthMon.ok(.relayWatchdog) }
-                return
-            }
-            self.fails += 1
-            self.state = "down \(self.fails)"
-            if self.fails == 1 || self.fails % 10 == 0 {
-                HealthMon.fail(.relayWatchdog, "Relay not answering (\(self.fails))")
-            }
-            guard self.fails >= 2, Date().timeIntervalSince(self.asked) > 60 else { return }
-            self.asked = Date()
-            Relay.shared.sendJSON(["type": "cmd", "cmd": "relayUp",
-                                   "feature": "relayWatchdog", "fails": self.fails,
-                                   "at": Date().timeIntervalSince1970], log: false)
+        guard let ok = TransportRuntime.shared.state.lastProbe else { state = "unknown"; return }
+        if ok {
+            fails = 0
+            if state != "up" { state = "up"; HealthMon.ok(.relayWatchdog) }
+            return
         }
-    }
-
-    private func probe(_ done: @escaping (Bool) -> Void) {
-        guard let u = URL(string: "http://\(Config.host):\(Config.relayPort)/health") else { done(false); return }
-        var r = URLRequest(url: u)
-        r.timeoutInterval = 3
-        r.setValue("Bearer \(Config.viewer)", forHTTPHeaderField: "Authorization")
-        r.cachePolicy = .reloadIgnoringLocalCacheData
-        URLSession.shared.dataTask(with: r) { _, resp, err in
-            let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
-            Diag.log("probe " + Config.host + " -> " + (ok ? "ok" : "fail"))
-            DispatchQueue.main.async { done(ok) }
-        }.resume()
+        fails += 1
+        state = "down \(fails)"
+        if fails == 1 || fails % 10 == 0 {
+            HealthMon.fail(.relayWatchdog, "Relay not answering (\(fails))")
+        }
+        guard fails >= 2, Date().timeIntervalSince(asked) > 60 else { return }
+        asked = Date()
+        Relay.shared.sendJSON(["type": "cmd", "cmd": "relayUp",
+                               "feature": "relayWatchdog", "fails": fails,
+                               "at": Date().timeIntervalSince1970], log: false)
     }
 }
