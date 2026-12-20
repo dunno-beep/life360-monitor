@@ -726,6 +726,7 @@ wss.on('connection', (ws, req) => {
     viewers.add(ws);
     ws.on('close', () => viewers.delete(ws));
     ws.send(JSON.stringify({ type: 'snapshot', ...snapshotState() }));
+    ws.send(JSON.stringify({ type: 'relayStatus', state: 'up' }));
   }
 
   ws.on('message', (data, isBinary) => {

@@ -397,3 +397,14 @@ test('long emoji truncation/fixture remains valid UTF-8 without lone surrogates'
   assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(got));
   assert.ok(Array.from(got).length <= Array.from(long).length);
 });
+
+test('relay status derives from socket readiness and last status', () => {
+  const s = load();
+  assert.equal(s.relayStateFrom(1, 'up'), 'connected');
+  assert.equal(s.relayStateFrom(1, 'connected'), 'connected');
+  assert.equal(s.relayStateFrom(3, 'up'), 'down');
+  assert.equal(s.relayStateFrom(1, ''), 'connecting');
+  assert.equal(s.relayStateFrom(0, ''), 'down');
+  const values = [s.relayStateFrom(0, ''), s.relayStateFrom(1, ''), s.relayStateFrom(1, 'up'), s.relayStateFrom(3, 'up')];
+  assert.ok(values.every(v => v !== 'unknown'));
+});
