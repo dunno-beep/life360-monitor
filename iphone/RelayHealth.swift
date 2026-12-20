@@ -19,14 +19,6 @@ final class RelayHealth {
 
     func check() {
         guard Settings.shared.isOn(.relayWatchdog) else { state = "off"; return }
-        guard Tailnet.up else {
-            state = "no tailnet"
-            if Date().timeIntervalSince(saidTailnet) > 300 {
-                saidTailnet = Date()
-                HealthMon.fail(.relayWatchdog, "Tailscale is not connected")
-            }
-            return
-        }
         probe { [weak self] ok in
             guard let self else { return }
             if ok {

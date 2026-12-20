@@ -222,4 +222,40 @@ let chk = TransportState(fallbackEnabled: true, clock: { now })
 check(chk.recordProbe(ok: false, publicOk: false, at: 100)?.to == .localOnly, "both paths failing enters localOnly")
 check(TransportPolicy().chunkBytes == 32768 && TransportPolicy().commandTimeout == 45, "policy constants match ladder")
 
+// Fake-prober scripted checks (no network).
+final class FakeProber: TransportProber {
+    private var seq: [Bool]
+    init(_ seq: [Bool]) { self.seq = seq }
+    func probe() async -> Bool { seq.isEmpty ? false : seq.removeFirst() }
+}
+let sem = DispatchSemaphore(value: 0)
+Task {
+    let p1 = FakeProber([false, false])
+    let s1 = TransportState(clock: { 0.0 })
+    if await p1.probe() { check(false, "fake prober first failure expected") }
+    now = 1
+    _ = s1.recordProbe(ok: await p1.probe(), at: 1)
+    now = 2
+    check(s1.recordProbe(ok: await p1.probe(), at: 2)?.to == .publicFallback, "fake prober 2 failures degrade")
+    let p2 = FakeProber([false])
+    let s2 = TransportState(clock: { 0.0 })
+    now = 1
+    check(s2.recordProbe(ok: await p2.probe(), at: 1) == nil, "fake prober 1 failure stays")
+    let p3 = FakeProber([true, true, true])
+    let s3 = TransportState(initial: .publicFallback, clock: { 0.0 })
+    now = 1
+    check(s3.recordProbe(ok: await p3.probe(), at: 1) == nil, "fake prober 1 success stays")
+    now = 2
+    check(s3.recordProbe(ok: await p3.probe(), at: 2) == nil, "fake prober 2 successes stay")
+    now = 20
+    check(s3.recordProbe(ok: await p3.probe(), at: 20)?.to == .tailnet, "fake prober 3 successes promote")
+    let p4 = FakeProber([false])
+    let s4 = TransportState(clock: { 0.0 })
+    now = 1
+    _ = s4.recordProbe(ok: await p4.probe(), at: 1) // simulated 6s timeout result false
+    now = 2
+    check(s4.recordProbe(ok: false, at: 2)?.to == .publicFallback, "timeout failures degrade")
+    sem.signal()
+}
+sem.wait()
 print("swift transport tests passed: \(passed) checks")

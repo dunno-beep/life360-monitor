@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 enum MediaValidation {
     static func isJPEG(_ d: Data) -> Bool {
@@ -450,4 +451,42 @@ struct RateLimitBackoff {
         return v
     }
     mutating func reset() { idx = 0 }
+}
+
+
+protocol TransportProber {
+    func probe() async -> Bool
+}
+
+struct NWTransportProber: TransportProber {
+    let host: String
+    let port: UInt16
+    let timeout: TimeInterval = 5
+
+    func probe() async -> Bool {
+        await withCheckedContinuation { cont in
+            let conn = NWConnection(host: NWEndpoint.Host(host),
+                                    port: NWEndpoint.Port(rawValue: port) ?? .any,
+                                    using: .tcp)
+            let lock = NSLock()
+            var finished = false
+            func finish(_ ok: Bool) {
+                lock.lock()
+                if finished { lock.unlock(); return }
+                finished = true
+                lock.unlock()
+                conn.cancel()
+                cont.resume(returning: ok)
+            }
+            conn.stateUpdateHandler = { state in
+                switch state {
+                case .ready: finish(true)
+                case .failed, .cancelled, .waiting: finish(false)
+                default: break
+                }
+            }
+            conn.start(queue: .global(qos: .utility))
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) { finish(false) }
+        }
+    }
 }
