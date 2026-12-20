@@ -43,7 +43,7 @@ dashboard. `verify.sh` fails if they differ.
 
 - Primary: TestFlight internal testers. External review is skipped; TestFlight builds expire after 90 days.
 - Fallback: sideload with a free Apple ID via AltStore/SideStore (7-day re-sign), or a paid Apple ID if the refresh cadence is inconvenient.
-- CI keeps the unsigned archive as the merge gate. `.github/workflows/ios-signed.yml` is a separate optional Lemoncert Ad Hoc signed-IPA workflow; it skips cleanly when `SIGN_P12_B64`, `SIGN_P12_PASS`, or `SIGN_PROVISION_B64` repo secrets are absent.
+- CI keeps the unsigned archive as the merge gate. `.github/workflows/ios-signed.yml` is a separate optional Lemoncert Ad Hoc signed-IPA workflow; it is **manual-dispatch only** (never burns macOS minutes on push) and skips cleanly when `SIGN_P12_B64`, `SIGN_P12_PASS`, or `SIGN_PROVISION_B64` repo secrets are absent.
 - Signing secrets live only in GitHub repository secrets (never committed). Rotation: update the three secrets in repository settings and re-run the signed workflow. One-command rebuild: `gh workflow run ios-signed.yml`.
 - Record the Lemoncert certificate/profile expiry dates here before relying on sideloading:
   - cert expiry: TBD
