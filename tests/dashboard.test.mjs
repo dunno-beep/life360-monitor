@@ -323,3 +323,49 @@ test('log rows are tagged with a kind and keystrokes are key', () => {
   assert.equal(s.logKind({ type: 'boot' }), 'boot');
   assert.equal(s.logKind({}), 'event');
 });
+
+test('ages format as seconds, minutes, hours and days', () => {
+  const s = load();
+  assert.equal(s.ageLabel(5), '5s ago');
+  assert.equal(s.ageLabel(90), '90s ago');
+  assert.equal(s.ageLabel(91), '1m ago');
+  assert.equal(s.ageLabel(3600), '1h ago');
+  assert.equal(s.ageLabel(90000), '1d ago');
+});
+
+test('device status notes render for offline devices', () => {
+  const s = load();
+  assert.equal(s.statusNote({ type: 'status', online: false, note: 'device asleep' }), 'no device connected - device asleep');
+  assert.equal(s.statusNote({ type: 'status', online: false }), 'no device connected');
+  assert.equal(s.statusNote({ type: 'status', online: true }), 'device connected');
+  assert.equal(s.statusNote({ type: 'alert' }), null);
+});
+
+test('a throwing handler is caught and surfaced instead of dropping the frame', () => {
+  const s = load();
+  const errs = [];
+  assert.equal(s.safeHandle(() => { throw new Error('bad lat'); }, { type: 'loc' }, (m) => errs.push(m)), false);
+  assert.deepEqual(errs, ['bad lat']);
+  assert.equal(s.safeHandle(() => 1, {}, (m) => errs.push(m)), true);
+});
+
+test('coordinate keys survive string and null input', () => {
+  const s = load();
+  assert.equal(s.coordKey('40.123456', '-105.98765'), '40.1235,-105.9877');
+  assert.equal(s.coordKey(1, 2), '1.0000,2.0000');
+  assert.equal(s.coordKey('x', undefined), null);
+});
+
+test('a boot frame yields exactly one log line', () => {
+  const s = load();
+  assert.equal(s.bootLine({ uptime: 12, rebooted: true }), 'boot uptime=12s  REBOOTED');
+  assert.equal(s.bootLine({ uptime: 3 }), 'boot uptime=3s');
+  assert.equal(s.bootLines([{ type: 'boot', uptime: 9 }]).length, 1);
+});
+
+test('history rows render newest first', () => {
+  const s = load();
+  const rows = [{ t: 1 }, { t: 3 }, { t: 2 }];
+  assert.deepEqual(Array.from(s.histNewestFirst(rows).map(r => r.t)), [3, 2, 1]);
+  assert.deepEqual(rows.map(r => r.t), [1, 3, 2]);
+});

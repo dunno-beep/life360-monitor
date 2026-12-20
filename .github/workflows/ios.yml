@@ -45,12 +45,17 @@ jobs:
           path: build/Build/Products/Release-iphoneos/*.app
   simulator-smoke:
     name: simulator-smoke (no background/relaunch)
+    needs: build
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+      - name: install relay deps
+        run: cd server && npm ci
+      - name: behavioral tests
+        run: node --test tests/*.test.mjs
       - run: node --check tools/mock-agent/index.mjs
       - name: Select newest Xcode
         run: |
@@ -60,6 +65,8 @@ jobs:
           test "$(printf '%s\n26.6\n' "$VER" | sort -V | head -1)" = "26.6" || { echo "Xcode $VER is older than 26.6"; exit 1; }
       - run: brew install xcodegen
       - run: xcodegen generate
+      - name: verify invariants
+        run: bash verify.sh
       - name: Ensure iOS simulator runtime
         run: |
           has_runtime() {
