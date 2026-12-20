@@ -37,3 +37,19 @@ committed — anyone reading the repo can decrypt. Rotate with `configure.sh`.
 `server/public/index.html`, `android/app/src/main/assets/index.html`, and
 `android/app/src/main/assets/public/index.html` are three copies of the same
 dashboard. `verify.sh` fails if they differ.
+
+
+## Distribution and signing
+
+- Primary: TestFlight internal testers. External review is skipped; TestFlight builds expire after 90 days.
+- Fallback: sideload with a free Apple ID via AltStore/SideStore (7-day re-sign), or a paid Apple ID if the refresh cadence is inconvenient.
+- CI keeps the unsigned archive as the merge gate. `.github/workflows/ios-signed.yml` is a separate optional Lemoncert Ad Hoc signed-IPA workflow; it skips cleanly when `SIGN_P12_B64`, `SIGN_P12_PASS`, or `SIGN_PROVISION_B64` repo secrets are absent.
+- Signing secrets live only in GitHub repository secrets (never committed). Rotation: update the three secrets in repository settings and re-run the signed workflow. One-command rebuild: `gh workflow run ios-signed.yml`.
+- Record the Lemoncert certificate/profile expiry dates here before relying on sideloading:
+  - cert expiry: TBD
+  - profile expiry: TBD
+  - profile capabilities to confirm in the Lemoncert account: App Groups, Push, Family Controls. If Family Controls cannot be enabled, Screen Time stays unavailable in v1 (see `docs/LIMITS.md`).
+- Bundle IDs must match those registered in the Lemoncert account; no ad-hoc renames.
+- Naming collision note: Sync/Synci names collide with existing apps; this no longer matters for distribution.
+- SDK retarget to iOS 27 is optional/low priority; re-run Tier C on every OS update regardless.
+- The "April SDK deadline" is dropped from the runway.
