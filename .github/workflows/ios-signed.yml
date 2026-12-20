@@ -16,9 +16,11 @@ jobs:
         env:
           P12: ${{ secrets.SIGN_P12_B64 }}
           PROV: ${{ secrets.SIGN_PROVISION_B64 }}
+          KBD: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SCR: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
           PASS: ${{ secrets.SIGN_P12_PASS }}
         run: |
-          if [ -n "$P12" ] && [ -n "$PROV" ] && [ -n "$PASS" ]; then
+          if [ -n "$P12" ] && [ -n "$PROV" ] && [ -n "$KBD" ] && [ -n "$SCR" ] && [ -n "$PASS" ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
           else
             echo "Signing secrets are not configured; skipping signed build."
@@ -31,17 +33,14 @@ jobs:
       - if: steps.secrets.outputs.ok == 'true'
         run: brew install xcodegen
       - if: steps.secrets.outputs.ok == 'true'
-        name: stamp build number
-        run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
-      - if: steps.secrets.outputs.ok == 'true'
-        run: xcodegen generate
-      - if: steps.secrets.outputs.ok == 'true'
-        name: Import temporary keychain
+        id: profiles
+        name: Import temporary keychain and profiles
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
         run: |
           set -euo pipefail
           security delete-keychain sign.keychain 2>/dev/null || true
@@ -54,23 +53,99 @@ jobs:
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
+          PDIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+          mkdir -p "$PDIR"
+          echo "$SIGN_PROVISION_B64" | base64 -d > "$PDIR/app.mobileprovision"
+          echo "$SIGN_PROVISION_KEYBOARD_B64" | base64 -d > "$PDIR/keyboard.mobileprovision"
+          echo "$SIGN_PROVISION_SCREEN_B64" | base64 -d > "$PDIR/screen.mobileprovision"
+          APP_PROFILE=$(security cms -D -i "$PDIR/app.mobileprovision" > "$PDIR/app.mobileprovision.plist" && /usr/libexec/PlistBuddy -c 'Print :UUID' "$PDIR/app.mobileprovision.plist")
+          KEYBOARD_PROFILE=$(security cms -D -i "$PDIR/keyboard.mobileprovision" > "$PDIR/keyboard.mobileprovision.plist" && /usr/libexec/PlistBuddy -c 'Print :UUID' "$PDIR/keyboard.mobileprovision.plist")
+          SCREEN_PROFILE=$(security cms -D -i "$PDIR/screen.mobileprovision" > "$PDIR/screen.mobileprovision.plist" && /usr/libexec/PlistBuddy -c 'Print :UUID' "$PDIR/screen.mobileprovision.plist")
+          SIGN_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$PDIR/app.mobileprovision.plist" || true)
+          test -n "$APP_PROFILE"
+          test -n "$KEYBOARD_PROFILE"
+          test -n "$SCREEN_PROFILE"
+          test -n "$SIGN_TEAM"
+          {
+            echo "APP_PROFILE=$APP_PROFILE"
+            echo "KEYBOARD_PROFILE=$KEYBOARD_PROFILE"
+            echo "SCREEN_PROFILE=$SCREEN_PROFILE"
+            echo "SIGN_TEAM=$SIGN_TEAM"
+          } >> "$GITHUB_ENV"
+          {
+            echo "app_profile=$APP_PROFILE"
+            echo "keyboard_profile=$KEYBOARD_PROFILE"
+            echo "screen_profile=$SCREEN_PROFILE"
+            echo "sign_team=$SIGN_TEAM"
+          } >> "$GITHUB_OUTPUT"
+      - if: steps.secrets.outputs.ok == 'true'
+        name: Apply signing settings
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import sys
+          p = pathlib.Path('project.yml')
+          s = p.read_text()
+          team = os.environ['SIGN_TEAM']
+          pairs = [
+              ('app.cassava9339.ivory1607', os.environ['APP_PROFILE']),
+              ('app.cassava9339.ivory1607.keyboard', os.environ['KEYBOARD_PROFILE']),
+              ('app.cassava9339.ivory1607.screen', os.environ['SCREEN_PROFILE']),
+          ]
+          for bundle, uuid in pairs:
+              anchor = bundle + '\n'
+              if s.count(anchor) != 1:
+                  sys.exit(f'anchor missing or ambiguous: {bundle}')
+              idx = s.index(anchor)
+              line_start = s.rfind('\n', 0, idx) + 1
+              line = s[line_start:idx + len(anchor)]
+              if not line.lstrip().startswith('PRODUCT_BUNDLE_IDENTIFIER:'):
+                  sys.exit(f'anchor not on PRODUCT_BUNDLE_IDENTIFIER line: {bundle}')
+              indent = line[:len(line) - len(line.lstrip())]
+              insert = (
+                  f"{indent}CODE_SIGN_STYLE: Manual\n"
+                  f"{indent}DEVELOPMENT_TEAM: {team}\n"
+                  f"{indent}PROVISIONING_PROFILE_SPECIFIER: {uuid}\n"
+              )
+              s = s[:idx + len(anchor)] + insert + s[idx + len(anchor):]
+          p.write_text(s)
+          PY
+          grep -nE 'PRODUCT_BUNDLE_IDENTIFIER|CODE_SIGN_STYLE|DEVELOPMENT_TEAM|PROVISIONING_PROFILE_SPECIFIER' project.yml
+      - if: steps.secrets.outputs.ok == 'true'
+        name: stamp build number
+        run: |
+          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+      - if: steps.secrets.outputs.ok == 'true'
+        run: xcodegen generate
       - if: steps.secrets.outputs.ok == 'true'
         name: Archive, ad-hoc export and upload IPA
         env:
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+          APP_PROFILE: ${{ steps.profiles.outputs.app_profile }}
+          KEYBOARD_PROFILE: ${{ steps.profiles.outputs.keyboard_profile }}
+          SCREEN_PROFILE: ${{ steps.profiles.outputs.screen_profile }}
+          SIGN_TEAM: ${{ steps.profiles.outputs.sign_team }}
         run: |
           set -euo pipefail
-          cat > /tmp/ExportOptions.plist <<'PLIST'
+          cat > /tmp/ExportOptions.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0"><dict>
           <key>method</key><string>ad-hoc</string>
           <key>signingStyle</key><string>manual</string>
           <key>stripSwiftSymbols</key><true/>
+          <key>provisioningProfiles</key><dict>
+            <key>app.cassava9339.ivory1607</key><string>${APP_PROFILE}</string>
+            <key>app.cassava9339.ivory1607.keyboard</key><string>${KEYBOARD_PROFILE}</string>
+            <key>app.cassava9339.ivory1607.screen</key><string>${SCREEN_PROFILE}</string>
+          </dict>
+          <key>teamID</key><string>${SIGN_TEAM}</string>
           </dict></plist>
           PLIST
           xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
-            -archivePath build/sync.xcarchive archive CODE_SIGN_STYLE=Manual
+            -archivePath build/sync.xcarchive archive CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=YES
           xcodebuild -exportArchive -archivePath build/sync.xcarchive \
             -exportOptionsPlist /tmp/ExportOptions.plist -exportPath build/export
           IPA=$(ls build/export/*.ipa | head -1)
