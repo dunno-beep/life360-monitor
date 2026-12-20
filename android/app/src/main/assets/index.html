@@ -154,25 +154,6 @@ function browserSave(name, href) {
     return true;
   } catch (e) { return false; }
 }
-var B = window.Android || {
-  send: function (o) { window.__out.push(o); if (window.__out.length > 300) window.__out.shift(); },
-  save: function (n, t) { return browserSave(n, 'data:application/json;charset=utf-8,' + encodeURIComponent(t)); },
-  saveB64: function (n, b) { return browserSave(n, 'data:image/jpeg;base64,' + b); },
-  saveClip: function (n, b) { return browserSave(n, 'data:audio/wav;base64,' + b); },
-  notify: function (t, b) { window.__out.push({ __native: 'notify', title: t, body: b }); },
-  version: function () { return 'native'; },
-  checkUpdate: function () { window.__out.push({ __native: 'update' }); }
-};
-var TOK = (function () { try { var u = new URLSearchParams(location.search).get('t'); if (u) { localStorage.setItem('l360.tok', u); return u; } } catch (e) {} return localStorage.getItem('l360.tok') || ''; })();
-if (!TOK && window.Android && window.Android.token) TOK = window.Android.token();
-var ws;
-if (window.Android && window.Android.send) {
-ws = { readyState: 1, send: function (o) { window.Android.send(o); } };
-} else {
-if (!TOK) { TOK = (prompt('viewer token') || '').trim(); try { localStorage.setItem('l360.tok', TOK); } catch (e) {} }
-ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
-ws.binaryType = 'arraybuffer';
-}
 var last = null;
 var outq = [];
 var outqDropped = 0;
@@ -190,8 +171,53 @@ sel: lsGet('l360.sel', '*')
 var places = lsGet('l360.places', []);
 var addrcache = lsGet('l360.addr', {});
 /* l360-testable-begin */
+var BRIDGE = !!(window.Android && window.Android.send) && location.protocol === 'file:';
+var B = window.Android || {
+  send: function (o) { window.__out.push(o); if (window.__out.length > 300) window.__out.shift(); },
+  save: function (n, t) { return browserSave(n, 'data:application/json;charset=utf-8,' + encodeURIComponent(t)); },
+  saveB64: function (n, b) { return browserSave(n, 'data:image/jpeg;base64,' + b); },
+  saveClip: function (n, b) { return browserSave(n, 'data:audio/wav;base64,' + b); },
+  notify: function (t, b) { window.__out.push({ __native: 'notify', title: t, body: b }); },
+  version: function () { return 'native'; },
+  checkUpdate: function () { window.__out.push({ __native: 'update' }); }
+};
+var TOK = (function () {
+  try {
+    if (typeof URLSearchParams !== 'undefined') {
+      var u = new URLSearchParams(location.search || '').get('t');
+      if (u) { localStorage.setItem('l360.tok', u); return u; }
+    }
+  } catch (e) {}
+  try { return localStorage.getItem('l360.tok') || ''; } catch (e) { return ''; }
+})();
+if (!TOK && window.Android && window.Android.token) TOK = window.Android.token();
+var ws = null;
+if (BRIDGE) {
+  ws = { readyState: 1, send: function (o) { window.Android.send(o); } };
+} else {
+  if (!TOK && typeof prompt === 'function') {
+    TOK = (prompt('viewer token') || '').trim();
+    try { localStorage.setItem('l360.tok', TOK); } catch (e) {}
+  }
+  if (typeof WebSocket !== 'undefined') {
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
+    ws.binaryType = 'arraybuffer';
+  }
+}
+var platform = (typeof navigator !== 'undefined' && /iPad|iPhone|iPod/.test(navigator.userAgent || '')) ? 'ios' : ((window.Android || (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || ''))) ? 'android' : 'web');
+var updateBtn = document.getElementById('update');
+if (updateBtn) updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
+if (updateBtn) updateBtn.onclick = function () {
+  if (BRIDGE && window.Android && window.Android.checkUpdate) {
+    setStatus('checking...');
+    try { window.Android.checkUpdate(); } catch (e) { setStatus('update failed: ' + (e && e.message ? e.message : e)); }
+    return;
+  }
+  if (platform === 'android') location.href = 'https://github.com/dunno-beep/life360-monitor/releases/latest';
+  else location.href = 'https://dunno-beep.github.io/life360-monitor/';
+};
 var frameCount = 0, lastFrameAt = 0;
-var lastRelayStatus = '', lastRelayNote = '';
+var lastRelayStatus = BRIDGE ? 'up' : '', lastRelayNote = '';
 function relayStateFrom(readyState, lastStatus) {
   if (readyState !== 1) return 'down';
   var s = String(lastStatus == null ? '' : lastStatus).trim().toLowerCase();
@@ -1285,18 +1311,6 @@ var base = location.protocol === 'file:' ? 'http://127.0.0.1:8080' : location.or
 var url = base + '/?t=' + encodeURIComponent(TOK || '');
 setStatus('opening web dashboard');
 if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank');
-};
-var platform = /iPad|iPhone|iPod/.test(navigator.userAgent || '') ? 'ios' : (/Android/i.test(navigator.userAgent || '') ? 'android' : 'web');
-var updateBtn = document.getElementById('update');
-if (updateBtn) updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
-document.getElementById('update').onclick = function () {
-  if (B && B.checkUpdate) {
-    setStatus('checking...');
-    try { B.checkUpdate(); } catch (e) { setStatus('update failed: ' + (e && e.message ? e.message : e)); }
-    return;
-  }
-  if (platform === 'android') location.href = 'https://github.com/dunno-beep/life360-monitor/releases/latest';
-  else location.href = 'https://dunno-beep.github.io/life360-monitor/';
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
 renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces();

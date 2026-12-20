@@ -24,6 +24,7 @@ import java.net.URL
 class MainActivity : Activity() {
 
   private var web: WebView? = null
+  private var webLocal = false
   private val rel = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
 
   inner class Bridge {
@@ -156,6 +157,7 @@ class MainActivity : Activity() {
     android.webkit.WebView.setWebContentsDebuggingEnabled(true)
     w.addJavascriptInterface(Bridge(), "Android")
     w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
+    RelayService.bridgeMode = true
     w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
     web = w
     setContentView(w)
@@ -187,6 +189,7 @@ class MainActivity : Activity() {
   override fun onDestroy() {
     h.removeCallbacks(drain)
     if (RelayService.webView === web) RelayService.webView = null
+    RelayService.bridgeMode = true
     web = null
     super.onDestroy()
   }
@@ -197,6 +200,12 @@ class MainActivity : Activity() {
     override fun run() {
       val w = web
       if (w != null) {
+        if (!webLocal && RelayService.ready()) {
+          webLocal = true
+          RelayService.bridgeMode = false
+          RelayService.webView = null
+          w.loadUrl("http://127.0.0.1:8080/?t=" + BuildConfig.CONTROL)
+        }
         try {
           w.evaluateJavascript("(window.__out&&window.__out.length)?window.__out.shift():''") { r ->
             val s = try { (org.json.JSONTokener(r).nextValue() as? String) } catch (e: Exception) { null }

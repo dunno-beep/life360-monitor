@@ -23,6 +23,10 @@ import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONObject
 import java.util.UUID
 
+object WebViewDelivery {
+    fun shouldPush(bridgeMode: Boolean, pushFlag: Boolean): Boolean = bridgeMode
+}
+
 class RelayService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
@@ -214,11 +218,13 @@ class RelayService : Service() {
     } catch (e: Exception) { false }
 
     private fun pushText(json: String) {
+        if (!WebViewDelivery.shouldPush(bridgeMode, true)) return
         val w = webView ?: return
         w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }
     }
 
     private fun pushBin(d: ByteArray) {
+        if (!WebViewDelivery.shouldPush(bridgeMode, true)) return
         val w = webView ?: return
         if (d.isEmpty()) return
         if (d[0] == 0x01.toByte()) {
@@ -274,6 +280,9 @@ class RelayService : Service() {
     companion object {
         @Volatile var instance: RelayService? = null
         @Volatile var webView: WebView? = null
+        @Volatile var bridgeMode = true
+
+        fun ready(): Boolean = instance?.srv?.isAlive == true
 
         fun pushRelay(status: String) {
             val p = status.substringBefore('|')
