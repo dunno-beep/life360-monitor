@@ -59,9 +59,23 @@ jobs:
           test -n "$ID" || { echo "NO IDENTITY"; exit 1; }
           echo "$ID" > identity.txt
       - if: steps.secrets.outputs.ok == 'true'
+        name: resolve version
+        run: |
+          set -euo pipefail
+          CUR=$(curl -fsS "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/version-ios.txt?cb=${{ github.run_number }}" || echo 0)
+          CUR=$(printf '%s' "$CUR" | tr -cd '0-9')
+          CUR=${CUR:-0}
+          VERSION_TXT=$(curl -fsS "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/version.txt?cb=${{ github.run_number }}" || echo 0)
+          VERSION_TXT=$(printf '%s' "$VERSION_TXT" | tr -cd '0-9')
+          VERSION_TXT=${VERSION_TXT:-0}
+          N=$(( CUR > ${{ github.run_number }} ? CUR + 1 : ${{ github.run_number }} + 1 ))
+          if [ "$N" -le "$VERSION_TXT" ]; then N=$(( VERSION_TXT + 1 )); fi
+          echo "VERSION=$N (cur=$CUR version_txt=$VERSION_TXT run=${{ github.run_number }})"
+          echo "VERSION=$N" >> "$GITHUB_ENV"
+      - if: steps.secrets.outputs.ok == 'true'
         name: stamp build number
         run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"$VERSION\"/" project.yml
       - if: steps.secrets.outputs.ok == 'true'
         run: xcodegen generate
       - if: steps.secrets.outputs.ok == 'true'
@@ -141,11 +155,11 @@ jobs:
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMP"
           cp Life360-signed.ipa "$TMP/Life360-signed.ipa"
           cp manifest.plist "$TMP/manifest.plist"
-          echo "${{ github.run_number }}" > "$TMP/version-ios.txt"
-          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>${{ github.run_number }}</string>#" "$TMP/manifest.plist"
+          echo "$VERSION" > "$TMP/version-ios.txt"
+          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>$VERSION</string>#" "$TMP/manifest.plist"
           cd "$TMP"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Life360-signed.ipa version-ios.txt manifest.plist
-          git diff --cached --quiet || git commit -m "ios: publish signed build ${{ github.run_number }}"
+          git diff --cached --quiet || git commit -m "ios: publish signed build $VERSION"
           git push
