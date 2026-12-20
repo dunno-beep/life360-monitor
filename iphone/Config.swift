@@ -25,6 +25,12 @@ enum Config {
         }
     }
 
+    static var hasStoredCredential: Bool {
+        let d = UserDefaults(suiteName: appGroup)
+        return !(d?.string(forKey: "relayHost") ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+            || !(d?.string(forKey: "enrollmentToken") ?? "").isEmpty
+    }
+
     static var lanHost: String? {
         get { UserDefaults(suiteName: appGroup)?.string(forKey: "lanHost") }
         set {
