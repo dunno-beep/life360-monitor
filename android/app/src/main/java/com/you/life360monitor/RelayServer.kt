@@ -138,6 +138,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
                 uri == "/files" -> files(tok)
+                uri == "/export" -> exportKeys(tok)
                 uri == "/pair" -> ok(Pairing.payload(ctx).toString())
                 uri == "/pair/qr.png" -> {
                     val png = Pairing.qrPng(Pairing.payload(ctx).toString())
@@ -318,6 +319,13 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         sweep()
         broadcast(item.toString())
         return status(NanoHTTPD.Response.Status.OK)
+    }
+
+    private fun exportKeys(tok: String?): NanoHTTPD.Response {
+        if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        val arr = JSONArray()
+        synchronized(lock) { keysList.forEach { arr.put(it) } }
+        return ok(arr.toString())
     }
 
     private fun files(tok: String?): NanoHTTPD.Response {

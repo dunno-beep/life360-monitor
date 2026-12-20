@@ -10,4 +10,4 @@
 
 ## Stored mojibake repair
 
-`tools/repair-mojibake.mjs` is a best-effort one-off repair for already-stored keylog rows that were corrupted by the earlier charset/UTF-8 issue. It dry-runs by default (row count, before/after samples, changed count) and only writes with `--apply`. A row is changed only when `Buffer.from(text, 'latin1').toString('utf8')` is valid UTF-8 and strictly reduces its U+FFFD count; all other rows are left untouched.
+`tools/repair-mojibake.mjs` is a best-effort one-off repair for already-stored keylog rows that were corrupted by the earlier charset/UTF-8 issue. It requires an explicit `--file <path>` (or JSON on stdin) and dry-runs by default (row count, before/after samples, changed count), writing only with `--apply` on a file. Pull the live Android store with `curl "http://127.0.0.1:8080/export?t=<token>" -o keylog.json`. A row is changed only when `Buffer.from(text, 'latin1').toString('utf8')` is valid UTF-8 and strictly reduces its U+FFFD count; all other rows are left untouched.

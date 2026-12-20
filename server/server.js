@@ -328,6 +328,12 @@ app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
   }
 });
 
+app.get('/export', (req, res) => {
+  const t = bearer(req) || String(req.query.t || '');
+  if (![VIEWER, CONTROL, DEVICE].includes(t)) return res.status(403).end();
+  res.json(state.keys);
+});
+
 app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
   if (httpToken(req) !== DEVICE) return res.status(403).end();
   const rawLines = Array.isArray(req.body?.lines) ? req.body.lines.map(String).slice(0, 50) : [];
