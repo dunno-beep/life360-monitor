@@ -173,9 +173,24 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     private fun keys(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         if (httpToken(s) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
-        val body = HashMap<String, String>()
-        try { s.parseBody(body) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
-        val o = try { JSONObject(body["postData"] ?: "") } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+        val declared = s.headers["content-length"]?.toIntOrNull() ?: -1
+        val postData = if (declared in 0..262144) {
+            try {
+                val buf = ByteArray(declared)
+                var off = 0
+                while (off < declared) {
+                    val r = s.inputStream.read(buf, off, declared - off)
+                    if (r < 0) break
+                    off += r
+                }
+                String(buf, 0, off, Charsets.UTF_8)
+            } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+        } else {
+            val body = HashMap<String, String>()
+            try { s.parseBody(body) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
+            body["postData"] ?: ""
+        }
+        val o = try { JSONObject(postData) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
         val arr = o.optJSONArray("lines") ?: return status(NanoHTTPD.Response.Status.NO_CONTENT)
         val raw = (0 until minOf(arr.length(), 50)).map { arr.optString(it) }
         if (raw.none { it.isNotEmpty() }) return status(NanoHTTPD.Response.Status.NO_CONTENT)
