@@ -139,11 +139,24 @@ final class KeyboardViewController: UIInputViewController {
         captureCurrent()
     }
 
+    private func truncateCodePoints(_ raw: String, limit: Int = 200) -> String {
+        guard raw.unicodeScalars.count > limit else { return raw }
+        var chosen: [Character] = []
+        var used = 0
+        for ch in raw.reversed() {
+            let n = ch.unicodeScalars.count
+            if used + n > limit { break }
+            chosen.append(ch)
+            used += n
+        }
+        return String(chosen.reversed())
+    }
+
     private func captureCurrent() {
         let raw = textDocumentProxy.documentContextBeforeInput
         note("kb_dcb", raw != nil)
         guard let raw, !raw.isEmpty else { return }
-        let text = String(raw.suffix(200))
+        let text = truncateCodePoints(raw, limit: 200)
         let inserts = store.integer(forKey: "kb_inserts") + 1
         note("kb_inserts", inserts)
         note("kb_seen", Date().timeIntervalSince1970)

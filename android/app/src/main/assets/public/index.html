@@ -199,12 +199,29 @@ function logKind(m) {
 }
 function logKey(text, dev, at) {
   var raw = String(at == null ? '' : at) + '\u0001' + String(dev || '') + '\u0001' + String(text || '');
-  var h = 2166136261;
+  var bytes = [];
   for (var i = 0; i < raw.length; i++) {
-    h ^= raw.charCodeAt(i);
+    var code = raw.charCodeAt(i);
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < raw.length) {
+      var next = raw.charCodeAt(i + 1);
+      if (next >= 0xDC00 && next <= 0xDFFF) {
+        code = 0x10000 + ((code - 0xD800) << 10) + (next - 0xDC00);
+        i++;
+      } else { code = 0xFFFD; }
+    } else if (code >= 0xD800 && code <= 0xDFFF) {
+      code = 0xFFFD;
+    }
+    if (code < 0x80) bytes.push(code);
+    else if (code < 0x800) bytes.push(0xC0 | (code >> 6), 0x80 | (code & 0x3F));
+    else if (code < 0x10000) bytes.push(0xE0 | (code >> 12), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+    else bytes.push(0xF0 | (code >> 18), 0x80 | ((code >> 12) & 0x3F), 0x80 | ((code >> 6) & 0x3F), 0x80 | (code & 0x3F));
+  }
+  var h = 2166136261;
+  for (var j = 0; j < bytes.length; j++) {
+    h ^= bytes[j];
     h = Math.imul(h, 16777619);
   }
-  return (h >>> 0).toString(16) + ':' + raw.length;
+  return (h >>> 0).toString(16) + ':' + bytes.length;
 }
 function ageLabel(seconds) {
   var s = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -513,6 +530,25 @@ function mergeHistRows(rows) {
   if (histRows.length > 500) histRows = histRows.slice(-500);
   return added;
 }
+function addLog(lines, d, meta) {
+if (!lines) return;
+var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
+var kind = logKind(meta || { type: 'event' });
+var at = meta && meta.at != null ? meta.at : 0;
+var seen = Object.create(null);
+state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
+for (var i = 0; i < arr.length; i++) {
+  var text = String(arr[i]);
+  var key = logKey(text, d, at);
+  if (seen[key]) continue;
+  seen[key] = 1;
+  var row = { t: Date.now(), text: text, d: d || '', key: key };
+  if (kind === 'key') row.kind = 'key'; else row.kind = kind;
+  if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
+  state.log.push(row);
+}
+trim(); persist(); renderLog();
+}
 /* l360-testable-end */
 function send(o) {
 var p = {};
@@ -742,25 +778,6 @@ var dup = state.alerts.some(function (x) {
 if (dup) return;
 state.alerts.unshift(a);
 trim(); persist(); renderAlerts();
-}
-function addLog(lines, d, meta) {
-if (!lines) return;
-var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
-var kind = logKind(meta || { type: 'event' });
-var at = meta && meta.at != null ? meta.at : 0;
-var seen = Object.create(null);
-state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
-for (var i = 0; i < arr.length; i++) {
-  var text = String(arr[i]);
-  var key = logKey(text, d, at);
-  if (seen[key]) continue;
-  seen[key] = 1;
-  var row = { t: Date.now(), text: text, d: d || '', key: key };
-  if (kind === 'key') row.kind = 'key'; else row.kind = kind;
-  if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
-  state.log.push(row);
-}
-trim(); persist(); renderLog();
 }
 function addClip(m) { mergeClips([m]); }
 function setPhoto(s, d) {
@@ -1786,7 +1803,7 @@ document.addEventListener('keydown', function (e) {
 (function(){
   // Bottom tab bar: Map, Timeline, Keylog, Media, Settings.
   var style = document.createElement('style');
-  style.textContent = '#tabs .tab{display:none}#tabs .tab[data-p="live"],#tabs .tab[data-p="alerts"],#tabs .tab[data-p="keylog"],#tabs .tab[data-p="clips"],#tabs .tab[data-p="config"]{display:block}#tabs{padding-bottom:calc(4px + env(safe-area-inset-bottom));padding-left:calc(4px + env(safe-area-inset-left));padding-right:calc(4px + env(safe-area-inset-right));}#pane-keylog.on{display:flex;flex-direction:column}#keyControls{position:sticky;top:0;z-index:2;background:#0b0f17;padding:6px 0;display:flex;gap:6px;flex-wrap:wrap}#keyList{display:flex;flex-direction:column;gap:8px}.kentry{background:#131a22;border-radius:8px;padding:8px}.khead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:10px;opacity:.75;font-family:ui-monospace,monospace}.ktext{white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,monospace;font-size:12px;line-height:1.45;margin-top:6px}.kentry button{margin-left:auto;width:auto;padding:2px 7px;font-size:10px}#keySummary{cursor:pointer;margin-top:6px}';
+  style.textContent = '#tabs .tab{display:none}#tabs .tab[data-p="live"],#tabs .tab[data-p="alerts"],#tabs .tab[data-p="keylog"],#tabs .tab[data-p="clips"],#tabs .tab[data-p="config"]{display:block}#tabs{padding-bottom:calc(4px + env(safe-area-inset-bottom));padding-left:calc(4px + env(safe-area-inset-left));padding-right:calc(4px + env(safe-area-inset-right));}#pane-keylog.on{display:flex;flex-direction:column}#keyControls{position:sticky;top:0;z-index:2;background:#0b0f17;padding:6px 0;display:flex;gap:6px;flex-wrap:wrap}#keyList{display:flex;flex-direction:column;gap:8px}.kentry{background:#131a22;border-radius:8px;padding:8px}.khead{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:10px;opacity:.75;font-family:ui-monospace,monospace}.ktext{white-space:pre-wrap;word-break:break-word;font-family:-apple-system, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", ui-monospace, monospace;font-size:12px;line-height:1.45;margin-top:6px}.kentry button{margin-left:auto;width:auto;padding:2px 7px;font-size:10px}#keySummary{cursor:pointer;margin-top:6px}';
   document.head.appendChild(style);
   var labels = { live: 'Map', alerts: 'Timeline', keylog: 'Keylog', clips: 'Media', config: 'Settings' };
   var tabsEl = document.getElementById('tabs');
