@@ -279,6 +279,9 @@ function confirmText(kind) {
   if (kind === 'keyword') return 'Delete this keyword?';
   return null;
 }
+function saveResult(ok, error) {
+  return ok ? 'saved to Downloads' : (error || 'save failed');
+}
 function appendKeys(snapshot, now) {
   if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
   var t = typeof now === 'number' ? now : Date.now();
@@ -687,8 +690,8 @@ if (src) {
     if (src.indexOf('data:') === 0) {
       try {
         var ok = B.saveClip(c.name || 'clip.wav', src.slice(src.indexOf(',') + 1));
-        setStatus(ok === false ? 'save failed: ' + (c.name || 'clip') : 'saved ' + (c.name || 'clip'));
-      } catch (err) { setStatus('save failed: ' + (err && err.message ? err.message : err)); }
+        setStatus(saveResult(ok === true, 'save failed: ' + (c.name || 'clip')));
+      } catch (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed: ' + (c.name || 'clip'))); }
       return;
     }
     setStatus('saving clip...');
@@ -697,9 +700,9 @@ if (src) {
         var u = new Uint8Array(ab), s = '';
         for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
         var ok = B.saveClip(c.name || 'clip.wav', btoa(s));
-        if (ok === false) throw new Error('save failed');
-        setStatus('saved ' + (c.name || 'clip'));
-      }).catch(function (err) { setStatus('save failed: ' + err.message); });
+        if (ok !== true) throw new Error('save failed');
+        setStatus(saveResult(true));
+      }).catch(function (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed')); });
   };
   row.appendChild(dl);
 }
@@ -926,7 +929,19 @@ if (m.type === 'ack') {
 }
 if (m.type === 'status') { var deviceNote = statusNote(m); if (deviceNote) setStatus(deviceNote); return; }
 if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true))); return; }
-if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.saveB64('snap-' + stamp() + '.jpg', m.b64); } catch (e) {} } return; }
+if (m.type === 'photo') {
+  setPhoto(m.b64, m.dev);
+  if (B && B.saveB64) {
+    var autoName = 'snap-' + stamp() + '.jpg';
+    try {
+      var autoOk = B.saveB64(autoName, m.b64);
+      setStatus(saveResult(autoOk === true, 'save failed: ' + autoName));
+    } catch (e) {
+      setStatus(saveResult(false, e && e.message ? e.message : 'save failed: ' + autoName));
+    }
+  }
+  return;
+}
 if (m.type === 'jpeg') { __frame(m.b64); return; }
 if (m.type === 'mic') { onSession(m); return; }
 if (m.type === 'camera') {
@@ -1225,8 +1240,15 @@ exportT = setTimeout(flushExport, 8000);
 document.getElementById('saveSnap').onclick = function () {
 if (!window.__shot) { setStatus('no snapshot yet'); return; }
 var name = 'life360-snap-' + stamp() + '.jpg';
-if (B && B.saveB64) { var ok = B.saveB64(name, window.__shot); setStatus(ok === false ? 'save failed: ' + name : 'saved ' + name); }
-else { var a = document.createElement('a'); a.href = 'data:image/jpeg;base64,' + window.__shot; a.download = name; a.click(); }
+if (B && B.saveB64) {
+  try {
+    var ok = B.saveB64(name, window.__shot);
+    setStatus(saveResult(ok === true, 'save failed: ' + name));
+  } catch (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed: ' + name)); }
+} else {
+  var a = document.createElement('a'); a.href = 'data:image/jpeg;base64,' + window.__shot; a.download = name; a.click();
+  setStatus(saveResult(true));
+}
 };
 document.getElementById('clear').onclick = function () {
 if (!confirm(confirmText('clear'))) return;
