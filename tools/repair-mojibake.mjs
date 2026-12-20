@@ -9,7 +9,7 @@ const apply = args.includes('--apply');
 const fileArgIdx = args.indexOf('--file');
 const file = fileArgIdx >= 0 && args[fileArgIdx + 1]
   ? args[fileArgIdx + 1]
-  : args.find(a => !a.startsWith('--')) || path.join('server', '.relay-state.json');
+  : args.find(a => !a.startsWith('--')) || '';
 
 const badCount = (s) => (String(s).match(/\uFFFD/g) || []).length;
 function repair(text) {
@@ -22,13 +22,20 @@ function repair(text) {
     : { text, changed: false };
 }
 
-let data;
-try {
-  data = JSON.parse(fs.readFileSync(file, 'utf8'));
-} catch (e) {
-  console.error(`Cannot read JSON file ${file}: ${e.message}`);
+let raw;
+if (file) {
+  try { raw = fs.readFileSync(file, 'utf8'); }
+  catch (e) { console.error(`Cannot read JSON file ${file}: ${e.message}`); process.exit(1); }
+} else if (!process.stdin.isTTY) {
+  if (apply) { console.error('--apply requires --file <path>; stdin is read-only'); process.exit(1); }
+  raw = fs.readFileSync(0, 'utf8');
+} else {
+  console.error('Usage: node tools/repair-mojibake.mjs [--apply] --file <path>  (or pipe JSON on stdin)');
   process.exit(1);
 }
+let data;
+try { data = JSON.parse(raw); }
+catch (e) { console.error(`Invalid JSON: ${e.message}`); process.exit(1); }
 
 let rowCount = 0;
 let changed = 0;
@@ -60,7 +67,7 @@ if (Array.isArray(data)) {
 
 console.log(JSON.stringify({
   mode: apply ? 'apply' : 'dry-run',
-  file,
+  file: file || '<stdin>',
   rows: rowCount,
   changed,
   samples
