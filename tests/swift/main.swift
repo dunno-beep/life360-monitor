@@ -232,28 +232,19 @@ let sem = DispatchSemaphore(value: 0)
 Task {
     let p1 = FakeProber([false, false])
     let s1 = TransportState(clock: { 0.0 })
-    if await p1.probe() { check(false, "fake prober first failure expected") }
-    now = 1
-    _ = s1.recordProbe(ok: await p1.probe(), at: 1)
-    now = 2
-    check(s1.recordProbe(ok: await p1.probe(), at: 2)?.to == .publicFallback, "fake prober 2 failures degrade")
-    let p2 = FakeProber([false])
-    let s2 = TransportState(clock: { 0.0 })
-    now = 1
-    check(s2.recordProbe(ok: await p2.probe(), at: 1) == nil, "fake prober 1 failure stays")
-    let p3 = FakeProber([true, true, true])
-    let s3 = TransportState(initial: .publicFallback, clock: { 0.0 })
-    now = 1
-    check(s3.recordProbe(ok: await p3.probe(), at: 1) == nil, "fake prober 1 success stays")
-    now = 2
-    check(s3.recordProbe(ok: await p3.probe(), at: 2) == nil, "fake prober 2 successes stay")
-    now = 20
-    check(s3.recordProbe(ok: await p3.probe(), at: 20)?.to == .tailnet, "fake prober 3 successes promote")
-    let p4 = FakeProber([false])
-    let s4 = TransportState(clock: { 0.0 })
-    now = 1
-    _ = s4.recordProbe(ok: await p4.probe(), at: 1) // simulated 6s timeout result false
-    now = 2
+    let f1 = await p1.probe(); check(!f1, "fake prober first failure expected")
+    now = 1; _ = s1.recordProbe(ok: f1, at: 1)
+    now = 2; let f2 = await p1.probe()
+    check(s1.recordProbe(ok: f2, at: 2)?.to == .publicFallback, "fake prober 2 failures degrade")
+    let p2 = FakeProber([false]); let s2 = TransportState(clock: { 0.0 })
+    let f3 = await p2.probe()
+    check(s2.recordProbe(ok: f3, at: 1) == nil, "fake prober 1 failure stays")
+    let p3 = FakeProber([true, true, true]); let s3 = TransportState(initial: .publicFallback, clock: { 0.0 })
+    let t1 = await p3.probe(); check(s3.recordProbe(ok: t1, at: 1) == nil, "fake prober 1 success stays")
+    let t2 = await p3.probe(); check(s3.recordProbe(ok: t2, at: 2) == nil, "fake prober 2 successes stay")
+    let t3 = await p3.probe(); check(s3.recordProbe(ok: t3, at: 20)?.to == .tailnet, "fake prober 3 successes promote")
+    let p4 = FakeProber([false]); let s4 = TransportState(clock: { 0.0 })
+    let f4 = await p4.probe(); _ = s4.recordProbe(ok: f4, at: 1)
     check(s4.recordProbe(ok: false, at: 2)?.to == .publicFallback, "timeout failures degrade")
     sem.signal()
 }
