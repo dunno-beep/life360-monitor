@@ -36,7 +36,7 @@ final class KeyboardViewController: UIInputViewController {
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.timeoutInterval = 6
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         r.setValue("Bearer " + Config.token, forHTTPHeaderField: "Authorization")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["line": String(line.prefix(200))])
         URLSession.shared.dataTask(with: r).resume()
@@ -199,7 +199,7 @@ final class KeyboardViewController: UIInputViewController {
         var r = URLRequest(url: u)
         r.httpMethod = "POST"
         r.timeoutInterval = 8
-        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         r.setValue("Bearer " + Config.token, forHTTPHeaderField: "Authorization")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["id": UUID().uuidString, "lines": lines, "lineIds": ids] as [String: Any])
         sending = true
