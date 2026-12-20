@@ -374,7 +374,7 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         loc.delegate = self
         if bootTask == nil {
             bootTask = Task {
-                if !hasRun { await runOnce() }
+                if !Config.hasStoredCredential && !hasRun { await runOnce() }
             }
         }
     }
