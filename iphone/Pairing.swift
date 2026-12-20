@@ -10,7 +10,7 @@ final class RelayDiscovery: ObservableObject {
     func start() {
         let params = NWParameters.tcp
         params.includePeerToPeer = true
-        let b = NWBrowser(for: .bonjour(serviceType: "_sync._tcp", domain: "local."), using: params)
+        let b = NWBrowser(for: .bonjour(type: "_sync._tcp", domain: "local."), using: params)
         b.browseResultsChangedHandler = { [weak self] results, _ in
             DispatchQueue.main.async {
                 self?.status = results.isEmpty ? "searching for synci..." : "discovered \(results.count) relay(s)"
