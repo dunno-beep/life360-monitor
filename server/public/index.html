@@ -50,8 +50,8 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="status" id="status" aria-live="polite">connecting</div>
 <div class="status" id="relay">relay: unknown</div>
 <div class="top" id="relaybar">
-<button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Termux</button>
-<button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Tailscale</button>
+<button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Open Termux</button>
+<button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Open Tailscale</button>
 <input id="relayHost" placeholder="relay 100.x.y.z" style="flex:1">
 <button id="hostSave" style="width:auto;padding:5px 9px;font-size:12px">Set</button>
 </div>
@@ -63,9 +63,9 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <button id="mute" style="width:auto;padding:4px 10px;font-size:12px">Mute</button>
 <div id="hi" style="font-size:11px;opacity:.6">headphone</div>
 </div>
-<img id="photo" alt="">
+<img id="photo" role="button" tabindex="0" aria-label="Open camera snapshot" alt="camera snapshot">
 <div id="photocap" class="status"></div>
-<div id="full"><img id="fullimg" alt=""></div>
+<div id="full"><img id="fullimg" alt="snapshot preview"></div>
 <div id="shots" class="clips"></div>
 <div class="row" id="actionBar">
 <button id="listen">Listen</button>
@@ -175,6 +175,7 @@ ws.binaryType = 'arraybuffer';
 }
 var last = null;
 var outq = [];
+var outqDropped = 0;
 function lsGet(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
 function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 var CAP = { alerts: 200, clips: 40, log: 400 };
@@ -242,6 +243,12 @@ function histNewestFirst(rows) {
   var out = Array.isArray(rows) ? rows.slice() : [];
   out.sort(function (a, b) { return ((b && b.t) || 0) - ((a && a.t) || 0); });
   return out;
+}
+function confirmText(kind) {
+  if (kind === 'clear') return 'Clear all alerts, clips, keylog, snapshots and saved browser data?';
+  if (kind === 'place') return 'Delete this place?';
+  if (kind === 'keyword') return 'Delete this keyword?';
+  return null;
 }
 function appendKeys(snapshot, now) {
   if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
@@ -516,7 +523,14 @@ if (ws && ws.readyState === 1) {
   try { ws.send(text); return; } catch (e) {}
 }
 outq.push(text);
-if (outq.length > 300) outq.shift();
+if (outq.length > 300) {
+  outq.shift();
+  outqDropped += 1;
+  if (outqDropped === 1 || outqDropped % 10 === 0) {
+    addLog('send queue dropped ' + outqDropped + ' oldest message(s)');
+    setStatus('send queue dropped ' + outqDropped);
+  }
+}
 }
 function flushSendQueue() {
 while (outq.length && ws && ws.readyState === 1) {
@@ -542,6 +556,7 @@ if (!state.alerts.filter(visible).length) { box.innerHTML = '<div class="alert" 
 state.alerts.filter(visible).slice(0, 40).forEach(function (a) {
 var d = document.createElement('div');
 d.className = 'alert' + (a.k ? ' a-' + a.k : '');
+d.setAttribute('role','button'); d.tabIndex = 0;
 d.textContent = hhmm(a.t) + ' MT  ' + a.text + (a.d ? '  [' + a.d + ']' : '');
 d.__alert = a;
 box.appendChild(d);
@@ -612,7 +627,10 @@ var s = document.createElement('span');
 s.textContent = p.r + 'm ' + (p.inside ? 'INSIDE' : 'out');
 var x = document.createElement('button');
 x.textContent = 'x';
-x.onclick = function () { places.splice(i, 1); lsSet('l360.places', places); renderPlaces(); pushFences(); };
+x.onclick = function () {
+  if (!confirm(confirmText('place'))) return;
+  places.splice(i, 1); lsSet('l360.places', places); renderPlaces(); pushFences();
+};
 row.appendChild(b);
 row.appendChild(s);
 row.appendChild(x);
@@ -762,6 +780,7 @@ var row = document.createElement('div');
 row.className = 'cliprow';
 var img = document.createElement('img');
 img.src = 'data:image/jpeg;base64,' + x.b64;
+img.alt = 'snapshot ' + hhmm(x.t) + (x.d ? ' from ' + x.d : '');
 img.style.cssText = 'width:56px;height:56px;object-fit:cover;border-radius:6px';
 var lab = document.createElement('div');
 lab.style.flex = '1';
@@ -1010,10 +1029,14 @@ setStatus(holding ? 'holding' : 'released');
 document.getElementById('snap').onclick = function () { act('snap', { type: 'cmd', cmd: 'snap' }); };
 document.getElementById('flip').onclick = function () { act('flip', { type: 'cmd', cmd: 'front' }); };
 var liveCam = false;
-document.getElementById('photo').onclick = function () {
+var photoBtn = document.getElementById('photo');
+photoBtn.onclick = function () {
 if (!this.src) return;
 document.getElementById('fullimg').src = this.src;
 document.getElementById('full').classList.add('on');
+};
+photoBtn.onkeydown = function (e) {
+if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); this.click(); }
 };
 document.getElementById('full').onclick = function () { this.classList.remove('on'); };
 document.getElementById('liveCam').onclick = function () {
@@ -1029,7 +1052,7 @@ send({ type: 'settings', clipCapMB: n });
 setStatus('clip cap ' + n + 'MB');
 };
 document.getElementById('retDays').onchange = function () {
-var n = Math.min(Math.max(parseInt(this.value, 10) || 7, 1), 90);
+var n = Math.min(Math.max(parseInt(this.value, 10) || 90, 1), 90);
 this.value = n;
 send({ type: 'settings', clipRetentionDays: n });
 setStatus('retention ' + n + 'd');
@@ -1076,6 +1099,7 @@ if (B && B.saveB64) { var ok = B.saveB64(name, window.__shot); setStatus(ok === 
 else { var a = document.createElement('a'); a.href = 'data:image/jpeg;base64,' + window.__shot; a.download = name; a.click(); }
 };
 document.getElementById('clear').onclick = function () {
+if (!confirm(confirmText('clear'))) return;
 state.alerts = []; state.clips = []; state.log = []; if (trail) trail.setLatLngs([]);
 persist(); renderAlerts(); renderLog(); renderClips();
 setStatus('feed cleared');
@@ -1142,7 +1166,10 @@ kwList.forEach(function (k, i) {
 var row = document.createElement('div'); row.className = 'pl';
 var b = document.createElement('b'); b.textContent = k;
 var x = document.createElement('button'); x.textContent = 'x';
-x.onclick = function () { kwList.splice(i, 1); lsSet('l360.kws', kwList); renderKws(); pushKws(); };
+x.onclick = function () {
+  if (!confirm(confirmText('keyword'))) return;
+  kwList.splice(i, 1); lsSet('l360.kws', kwList); renderKws(); pushKws();
+};
 row.appendChild(b); row.appendChild(x); box.appendChild(row);
 });
 }
@@ -1181,6 +1208,7 @@ var box = document.getElementById('diag'); box.innerHTML = '';
 if (!lines.length) { box.innerHTML = '<div class="pl"><b>no lines yet</b><span>waiting for a launch</span></div>'; return; }
 lines.forEach(function (o) {
 var d = document.createElement('div'); d.className = 'alert';
+d.setAttribute('role','button'); d.tabIndex = 0;
 d.textContent = (o.at ? hhmm(o.at * 1000) : '--') + ' MT  ' + o.line;
 d.__alert = o;
 box.appendChild(d);
@@ -1228,7 +1256,7 @@ if (this.open) { loadDiag(); diagTimer = setInterval(loadDiag, 5000); }
 else if (diagTimer) { clearInterval(diagTimer); diagTimer = null; }
 };
 </script>
-<div id="detail"><div class="row"><button id="detailX" style="width:auto;padding:6px 12px">Close</button><button id="detailCopy" style="width:auto;padding:6px 12px">Copy</button></div><div id="detailBody" style="white-space:pre-wrap;font-size:14px;margin-top:10px"></div></div>
+<div id="detail" role="dialog" aria-modal="true" aria-label="Alert detail"><div class="row"><button id="detailX" style="width:auto;padding:6px 12px">Close</button><button id="detailCopy" style="width:auto;padding:6px 12px">Copy</button></div><div id="detailBody" style="white-space:pre-wrap;font-size:14px;margin-top:10px"></div></div>
 <script>
 var detailText = '';
 function showDetail(a) {
@@ -1255,6 +1283,7 @@ function showDetail(a) {
     if (shot) {
       var img = document.createElement('img');
       img.src = 'data:image/jpeg;base64,' + shot.b64;
+      img.alt = 'alert snapshot';
       img.style.cssText = 'width:100%;max-height:50vh;object-fit:contain;border-radius:12px;margin:8px 0';
       extra.append(img);
       added = true;
@@ -1328,6 +1357,7 @@ function showDetail(a) {
   }
   body.appendChild(extra);
   document.getElementById('detail').classList.add('on');
+  var closeBtn = document.getElementById('detailX'); if (closeBtn) closeBtn.focus();
   } catch (err) {
     setStatus('detail failed: ' + (err && err.message ? err.message : err));
     addLog('DETAIL ERROR: ' + (err && err.message ? err.message : err));
@@ -1337,6 +1367,21 @@ document.getElementById('detailX').onclick = function () { document.getElementBy
 document.getElementById('detailCopy').onclick = function () {
 try { navigator.clipboard.writeText(detailText); setStatus('copied'); } catch (e) { setStatus('copy failed'); }
 };
+(function () {
+  var dlg = document.getElementById('detail');
+  if (!dlg) return;
+  dlg.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { dlg.classList.remove('on'); return; }
+    if (e.key !== 'Tab') return;
+    var f = Array.prototype.filter.call(dlg.querySelectorAll('button,a[href],input,select,textarea,[tabindex]:not([tabindex="-1"])'), function (x) {
+      return !x.disabled && x.offsetParent !== null;
+    });
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+})();
 </script>
 <style id="shell">
 :root{--bg:#0b0f17;--fg:#e5e7eb;--dim:#8b98a9;--line:#1e2734}
@@ -1365,7 +1410,7 @@ var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return ({'&'
 window.esc=esc;
 var byId=function(i){return document.getElementById(i);};
 var hdr=document.createElement('div');hdr.id='hdr';
-var tabs=document.createElement('nav');tabs.id='tabs';
+var tabs=document.createElement('nav');tabs.id='tabs';tabs.setAttribute('role','tablist');
 var pane=document.createElement('main');pane.id='pane';
 var head=document.createElement('header');head.id='head';
 var arrivalHead=document.createElement('div');arrivalHead.id='arrivalHead';
@@ -1393,11 +1438,12 @@ var s=document.createElement('section');s.className='pane';s.id='pane-'+p[0];
 p[2]().forEach(function(n){if(n)s.append(n);});
 pane.append(s);
 var b=document.createElement('button');b.className='tab';b.dataset.p=p[0];b.textContent=p[1];
+b.setAttribute('role','tab');b.setAttribute('aria-selected','false');b.setAttribute('aria-controls','pane-'+p[0]);
 b.onclick=function(){show(p[0]);};tabs.append(b);
 });
 function show(id){
 document.querySelectorAll('.pane').forEach(function(x){x.classList.toggle('on',x.id==='pane-'+id);});
-document.querySelectorAll('.tab').forEach(function(x){x.classList.toggle('on',x.dataset.p===id);});
+document.querySelectorAll('.tab').forEach(function(x){var on=x.dataset.p===id;x.classList.toggle('on',on);x.setAttribute('aria-selected',on?'true':'false');});
 var sc=byId('pane');if(sc)sc.scrollTop=0;
 if(id==='live'&&map)setTimeout(function(){map.invalidateSize();},30);
 try{history.replaceState(null,'','#'+id);}catch(e){}
@@ -1495,6 +1541,7 @@ if(!rows.length){alertsBox.append(note('nothing yet'));return;}
 rows.slice(0,alertShown).forEach(function(a){
 var d=document.createElement('div');
 d.className='alert'+(a.k?' a-'+a.k:'');
+d.setAttribute('role','button'); d.tabIndex=0;
 d.textContent=hhmm(a.t)+' MT  '+a.text+(a.d?'  ['+a.d+']':'');
 d.__alert=a;
 alertsBox.append(d);
@@ -1549,6 +1596,7 @@ if(state.shots.length>50)state.shots.length=50;
 persist();renderShots();
 };
 byId('clear').onclick=function(){
+if(!confirm(confirmText('clear')))return;
 state.alerts=[];state.clips=[];state.log=[];state.shots=[];
 if(trail)trail.setLatLngs([]);
 ['log','alerts','clips','shots'].forEach(function(s){IDB.clear(s).catch(function(){});});
@@ -1591,7 +1639,7 @@ histPane.className='pane';histPane.id='pane-history';
 var histBox=document.createElement('div');histBox.id='histbox';
 histPane.append(histBox);pane.append(histPane);
 var tab=document.createElement('button');
-tab.className='tab';tab.dataset.p='history';tab.textContent='History';
+tab.className='tab';tab.dataset.p='history';tab.textContent='History';tab.setAttribute('role','tab');tab.setAttribute('aria-selected','false');tab.setAttribute('aria-controls','pane-history');
 tab.onclick=function(){window.showPane('history');};
 tabs.append(tab);
 var histBuf=[];
@@ -1603,6 +1651,7 @@ histBox.textContent='';
 if(!histBuf.length){histBox.innerHTML='<div class="pl"><b>no history pulled</b><span>press History in Config</span></div>';return;}
 histNewestFirst(histBuf).slice(0,2000).forEach(function(r){
 var d=document.createElement('div');d.className='alert';
+d.setAttribute('role','button'); d.tabIndex = 0;
 d.textContent=hhmm((r.t||0)*1000)+' '+(r.type||'?')+(r.reason?' - '+r.reason:'')+(r.title?' - '+r.title:'')+(r.dev?' ['+r.dev+']':'');
 d.__alert=r;
 histBox.append(d);
@@ -1682,13 +1731,20 @@ document.addEventListener('click', function (e) {
   if (!a) { setStatus('alert has no data'); return; }
   showDetail(a);
 });
+document.addEventListener('keydown', function (e) {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  var el = e.target && e.target.classList && e.target.classList.contains('alert') ? e.target : null;
+  if (!el) return;
+  e.preventDefault();
+  if (typeof el.click === 'function') el.click();
+});
 </script>
 <script>
 (function(){
   var box = document.createElement('div'); box.id = 'filesbox';
   var pane = document.createElement('section'); pane.className = 'pane'; pane.id = 'pane-files';
   pane.append(box); document.getElementById('pane').append(pane);
-  var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'files'; tab.textContent = 'Files';
+  var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'files'; tab.textContent = 'Files'; tab.setAttribute('role','tab'); tab.setAttribute('aria-selected','false'); tab.setAttribute('aria-controls','pane-files');
   tab.onclick = function(){ window.showPane('files'); };
   document.getElementById('tabs').append(tab);
   window.loadFiles = function(){
@@ -1715,13 +1771,13 @@ document.addEventListener('click', function (e) {
   var pane = document.createElement('section'); pane.className = 'pane'; pane.id = 'pane-pair';
   var box = document.createElement('div'); box.id = 'pairbox';
   var img = document.createElement('img'); img.alt = 'pairing QR'; img.style.cssText = 'width:min(320px,90vw);height:auto;background:#fff;border-radius:12px;display:block;margin:10px auto';
-  img.src = base + '/pair/qr.png';
+  img.src = base + '/pair/qr.png?t=' + encodeURIComponent(TOK);
   var info = document.createElement('div'); info.className = 'status'; info.style.textAlign = 'left'; info.textContent = 'loading pairing...';
   box.append(img, info); pane.append(box); document.getElementById('pane').append(pane);
-  var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'pair'; tab.textContent = 'Pair';
+  var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'pair'; tab.textContent = 'Pair'; tab.setAttribute('role','tab'); tab.setAttribute('aria-selected','false'); tab.setAttribute('aria-controls','pane-pair');
   tab.onclick = function(){ window.showPane('pair'); };
   document.getElementById('tabs').append(tab);
-  fetch(base + '/pair').then(function(r){ return r.json(); }).then(function(j){
+  fetch(base + '/pair?t=' + encodeURIComponent(TOK)).then(function(r){ return r.json(); }).then(function(j){
     info.textContent = 'SAS ' + j.sas + '\n' + j.url + '\nrelay ' + j.host + ':' + j.port + (j.tls ? ' TLS' : ' no-TLS (Tailscale-only v1)');
   }).catch(function(e){ info.textContent = 'pairing failed: ' + e.message; });
 })();
@@ -1749,7 +1805,7 @@ document.addEventListener('click', function (e) {
   var countEl = document.createElement('div'); countEl.className = 'status'; countEl.style.textAlign = 'left';
   pane.append(controls, countEl, list);
   var shown = 200;
-  var summary = document.createElement('div'); summary.id = 'keySummary'; summary.className = 'alert'; summary.style.fontSize = '12px';
+  var summary = document.createElement('div'); summary.id = 'keySummary'; summary.className = 'alert'; summary.style.fontSize = '12px'; summary.setAttribute('role','button'); summary.tabIndex = 0;
   var hdr = document.getElementById('hdr') || document.body;
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };

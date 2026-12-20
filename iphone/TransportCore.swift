@@ -49,6 +49,12 @@ final class OutboxCore {
 
     private enum Phase { case idle, sending, waitingAck }
 
+    private static let persistLock = NSLock()
+    private static var pendingSnapshots: [String: (URL, [String])] = [:]
+    private static var scheduledKeys: Set<String> = []
+    private static let persistQueue = DispatchQueue(label: "outbox.persist.batch", qos: .utility)
+    static private(set) var batchWrites = 0
+
     let fileURL: URL
     let maxBytes: Int
     private(set) var pendingLines: [String] = []
@@ -69,6 +75,7 @@ final class OutboxCore {
     var overCap: Bool { totalBytes > maxBytes }
 
     func load() {
+        OutboxCore.flushPending(for: fileURL)
         if let text = try? String(contentsOf: fileURL, encoding: .utf8), !text.isEmpty {
             pendingLines = text.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
         } else {
@@ -76,11 +83,43 @@ final class OutboxCore {
         }
     }
 
-    private func persist() {
-        let text = pendingLines.isEmpty ? "" : pendingLines.joined(separator: "\n") + "\n"
+    private static func writeSnapshot(_ lines: [String], to fileURL: URL) {
+        let text = lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
         let dir = fileURL.deletingLastPathComponent()
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? text.write(to: fileURL, atomically: true, encoding: .utf8)
+        persistLock.lock()
+        batchWrites += 1
+        persistLock.unlock()
+    }
+
+    private static func flushKey(_ key: String) {
+        persistLock.lock()
+        let item = pendingSnapshots.removeValue(forKey: key)
+        scheduledKeys.remove(key)
+        persistLock.unlock()
+        guard let item else { return }
+        writeSnapshot(item.1, to: item.0)
+    }
+
+    static func flushPending(for fileURL: URL) {
+        flushKey(fileURL.standardizedFileURL.path)
+    }
+
+    func flush() { OutboxCore.flushPending(for: fileURL) }
+
+    private func persist() {
+        let key = fileURL.standardizedFileURL.path
+        OutboxCore.persistLock.lock()
+        OutboxCore.pendingSnapshots[key] = (fileURL, pendingLines)
+        let shouldSchedule = !OutboxCore.scheduledKeys.contains(key)
+        if shouldSchedule { OutboxCore.scheduledKeys.insert(key) }
+        OutboxCore.persistLock.unlock()
+        if shouldSchedule {
+            OutboxCore.persistQueue.asyncAfter(deadline: .now() + 0.1) {
+                OutboxCore.flushKey(key)
+            }
+        }
     }
 
     private static func parse(_ line: String) -> [String: Any]? {
