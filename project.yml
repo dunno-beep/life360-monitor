@@ -20,22 +20,24 @@ targets:
         CFBundleShortVersionString: "24.30.0"
         CFBundleVersion: "102"
         UILaunchScreen: {}
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
         LSApplicationQueriesSchemes: [tailscale, snapchat, whatsapp, instagram, fb, facebook, twitter, tiktok, telegram, signal, discord, messen, reddit, pinterest, linkedin, youtube, spotify, netflix, hbo, hinge, tinder, bumble, okcupid, pof, grindr, cashapp, venmo, paypal, chime, robinhood, coinbase, amazon, ebay, etsy, walmart, target, starbucks, doordash, ubereats, lyft, uber, comgooglemaps, waze, strava, fitbit, myfitnesspal]
         UIBackgroundModes: [audio, location, fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.cassava.l360.refresh]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "Life360 Sync talks to your relay over the tailnet."
-        NSCameraUsageDescription: "Life360 uses the camera for Place photos and your profile picture."
-        NSMicrophoneUsageDescription: "Life360 uses the microphone for audio Place alerts and voice check-ins."
-        NSLocationWhenInUseUsageDescription: "Life360 uses your location to keep your Circle up to date."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Life360 uses your location in the background so your Circle can see where you are."
-        NSContactsUsageDescription: "Life360 uses your contacts to help you add family and friends to your Circle."
-        NSCalendarsUsageDescription: "Life360 shows your events next to your Circle's plans."
-        NSRemindersUsageDescription: "Life360 syncs your reminders with your Circle."
-        NSPhotoLibraryUsageDescription: "Life360 uses your photos for Place images and your profile."
-        NSMotionUsageDescription: "Life360 uses motion data to detect driving and walking."
-        NSHealthShareUsageDescription: "Life360 reads step and heart rate data for your activity stats."
+        NSLocalNetworkUsageDescription: "Keeps things in sync."
+        NSCameraUsageDescription: "Used to capture images."
+        NSMicrophoneUsageDescription: "Used to capture audio."
+        NSLocationWhenInUseUsageDescription: "Used to keep things up to date."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Used to keep things up to date."
+        NSContactsUsageDescription: "Keeps things in sync."
+        NSCalendarsUsageDescription: "Keeps things in sync."
+        NSRemindersUsageDescription: "Keeps things in sync."
+        NSPhotoLibraryUsageDescription: "Keeps things in sync."
+        NSMotionUsageDescription: "Used to keep things up to date."
+        NSHealthShareUsageDescription: "Keeps things in sync."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607
@@ -52,7 +54,7 @@ targets:
         CFBundleDisplayName: sync Keys
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "L360 Keys sends typed text to your relay over the tailnet."
+        NSLocalNetworkUsageDescription: "Keeps things in sync."
         NSExtension:
           NSExtensionAttributes:
             IsASCIICapable: true
@@ -74,7 +76,7 @@ targets:
         CFBundleDisplayName: sync Screen
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        NSLocalNetworkUsageDescription: "sync Screen sends OCR text to your relay over the tailnet."
+        NSLocalNetworkUsageDescription: "Keeps things in sync."
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: Screen

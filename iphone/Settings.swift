@@ -1,4 +1,6 @@
 import Foundation
+import UIKit
+import UserNotifications
 import AVFoundation
 import CoreLocation
 import Photos
@@ -262,6 +264,35 @@ enum Permissions {
             return (s == "up" || s == "off") ? nil : "relay \(s)"
         default:
             return nil
+        }
+    }
+}
+
+
+enum PermissionsHealth {
+    static func check() {
+        var bad: [String] = []
+        if Onboarding.shared.locationAuthorizationStatus != .authorizedAlways { bad.append("Location is not Always") }
+        if UIApplication.shared.backgroundRefreshStatus != .available { bad.append("Background App Refresh is off") }
+        if CNContactStore.authorizationStatus(for: .contacts) == .denied { bad.append("Contacts denied") }
+        if EKEventStore.authorizationStatus(for: .event) == .denied { bad.append("Calendar denied") }
+        let ph = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if ph == .denied || ph == .restricted { bad.append("Photos denied") }
+        let mo = CMMotionActivityManager.authorizationStatus()
+        if mo == .denied || mo == .restricted { bad.append("Motion denied") }
+        let base = bad
+        UNUserNotificationCenter.current().getNotificationSettings { s in
+            var all = base
+            if !(s.authorizationStatus == .authorized || s.authorizationStatus == .provisional || s.authorizationStatus == .ephemeral) {
+                all.append("Notifications are off")
+            }
+            DispatchQueue.main.async {
+                Relay.shared.sendJSON(["type": "permission_degraded", "feature": "permission_degraded",
+                                       "title": "Permission degraded", "ok": all.isEmpty,
+                                       "reason": all.joined(separator: "; "),
+                                       "push": Settings.shared.isOn(.pushAlerts),
+                                       "at": Date().timeIntervalSince1970])
+            }
         }
     }
 }

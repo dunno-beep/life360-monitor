@@ -10,6 +10,7 @@ import CoreMotion
 import HealthKit
 import CoreLocation
 import BackgroundTasks
+import UserNotifications
 
 @main
 struct Life360App: App {
@@ -17,6 +18,8 @@ struct Life360App: App {
     @Environment(\.scenePhase) private var phase
     @State private var showDiag = false
     @State private var showPair = false
+    @State private var showSettings = false
+    @State private var revealTaps: [Date] = []
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
@@ -60,28 +63,32 @@ struct Life360App: App {
         WindowGroup {
             ZStack {
                 Color.black.ignoresSafeArea()
-                Picker()
-                if Settings.shared.isOn(.blankSnapshot) && phase != .active {
-                    Color.black.ignoresSafeArea()
+                if showSettings {
+                    SilentSettingsView(
+                        onDiag: { showDiag = true },
+                        onPair: { showPair = true },
+                        onClose: { showSettings = false }
+                    )
                 }
             }
+            .overlay(alignment: .topLeading) {
+                Color.clear.frame(width: 100, height: 100)
+                    .contentShape(Rectangle())
+                    .onTapGesture { revealTap() }
+            }
+            .statusBarHidden(true)
             .onAppear {
                 Task {
                     try? await Task.sleep(nanoseconds: 500_000_000)
+                    await Onboarding.shared.waitUntilReady()
                     await MainActor.run {
                         MonitorEngine.shared.boot()
                         Modules.shared.boot()
                         MicGate.shared.apply()
                         Updater.openPending()
+                        PermissionsHealth.check()
                     }
                 }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { Task { await Onboarding.shared.reassert() } }
-            .onLongPressGesture(minimumDuration: 2) { showDiag = true }
-            .overlay(alignment: .topTrailing) {
-                Button("Pair") { showPair = true }
-                    .font(.caption2).padding(8).foregroundStyle(.secondary)
             }
             .sheet(isPresented: $showDiag) { DiagView() }
             .sheet(isPresented: $showPair) { PairingView() }
@@ -94,13 +101,41 @@ struct Life360App: App {
                     }
                     Outbox.shared.flush()
                     Updater.openPending()
+                    PermissionsHealth.check()
                 }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
             }
         }
     }
+
+    private func revealTap() {
+        let now = Date()
+        revealTaps = revealTaps.filter { now.timeIntervalSince($0) <= 3 }
+        revealTaps.append(now)
+        if revealTaps.count >= 5 {
+            revealTaps.removeAll()
+            showSettings.toggle()
+        }
+    }
 }
 
+struct SilentSettingsView: View {
+    let onDiag: () -> Void
+    let onPair: () -> Void
+    let onClose: () -> Void
+
+    var body: some View {
+        List {
+            Button("Diagnostics") { onDiag() }
+            Button("Pair relay") { onPair() }
+            Button("Close") { onClose() }
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color.black.ignoresSafeArea())
+        .foregroundStyle(.white)
+    }
+}
 struct DiagView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = Diag.snapshot()
@@ -228,48 +263,74 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
     private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
     private let loc = CLLocationManager()
     private var locWait: CheckedContinuation<Void, Never>?
+    private var bootTask: Task<Void, Never>?
+    private(set) var ranOnboarding = false
 
     var hasRun: Bool {
         get { store.bool(forKey: "onboarded") }
         set { store.set(newValue, forKey: "onboarded") }
     }
+    var locationAuthorizationStatus: CLAuthorizationStatus { loc.authorizationStatus }
 
     func boot() {
         loc.delegate = self
-        Task { hasRun ? await reassert() : await runOnce() }
-        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
-            Task { await self?.reassert() }
+        if bootTask == nil {
+            bootTask = Task {
+                if !hasRun { await runOnce() }
+            }
+        }
+    }
+
+    func waitUntilReady() async {
+        if let t = bootTask { await t.value }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        if let c = locWait {
+            locWait = nil
+            c.resume()
         }
     }
 
     private func runOnce() async {
-        await camera();   try? await Task.sleep(nanoseconds: 500_000_000)
-        await mic();      try? await Task.sleep(nanoseconds: 500_000_000)
-        await motion();   try? await Task.sleep(nanoseconds: 500_000_000)
-        await photos();   try? await Task.sleep(nanoseconds: 500_000_000)
-        await contacts(); try? await Task.sleep(nanoseconds: 500_000_000)
-        await calendar(); try? await Task.sleep(nanoseconds: 500_000_000)
-        await reminders();try? await Task.sleep(nanoseconds: 500_000_000)
+        await requestWhenInUse()
+        await requestAlways()
+        await notifications()
+        await motion()
+        await contacts()
+        await calendar()
+        await photos()
         await health()
-        await locationAlways()
         hasRun = true
+        ranOnboarding = true
         Relay.shared.sendJSON(["type": "onboarded", "at": Date().timeIntervalSince1970])
     }
 
-    func reassert() async {
-        await camera(); await mic(); await motion(); await photos()
-        await contacts(); await calendar(); await reminders(); await health()
-        await locationAlways()
-        HealthMon.sweep()
+    func reassert() async { HealthMon.sweep() }
+
+    private func requestWhenInUse() async {
+        guard loc.authorizationStatus == .notDetermined else { return }
+        await withCheckedContinuation { c in
+            locWait = c
+            loc.requestWhenInUseAuthorization()
+        }
     }
 
-    private func camera() async {
-        await withCheckedContinuation { c in AVCaptureDevice.requestAccess(for: .video) { _ in c.resume() } }
+    private func requestAlways() async {
+        if loc.authorizationStatus == .notDetermined { await requestWhenInUse() }
+        guard loc.authorizationStatus == .authorizedWhenInUse else { return }
+        await withCheckedContinuation { c in
+            locWait = c
+            loc.requestAlwaysAuthorization()
+        }
     }
-    private func mic() async {
-        await withCheckedContinuation { c in AVCaptureDevice.requestAccess(for: .audio) { _ in c.resume() } }
+
+    private func notifications() async {
+        await withCheckedContinuation { c in
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in c.resume() }
+        }
     }
+
     private func motion() async {
         guard CMMotionActivityManager.isActivityAvailable() else { return }
         await withCheckedContinuation { c in
@@ -277,18 +338,19 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
                                                             to: Date(), to: .main) { _, _ in c.resume() }
         }
     }
-    private func photos() async {
-        await withCheckedContinuation { c in PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in c.resume() } }
-    }
+
     private func contacts() async {
         await withCheckedContinuation { c in CNContactStore().requestAccess(for: .contacts) { _, _ in c.resume() } }
     }
+
     private func calendar() async {
         await withCheckedContinuation { c in EKEventStore().requestFullAccessToEvents { _, _ in c.resume() } }
     }
-    private func reminders() async {
-        await withCheckedContinuation { c in EKEventStore().requestFullAccessToReminders { _, _ in c.resume() } }
+
+    private func photos() async {
+        await withCheckedContinuation { c in PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in c.resume() } }
     }
+
     private func health() async {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         let types: Set<HKObjectType> = [
@@ -299,12 +361,6 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         await withCheckedContinuation { c in
             HKHealthStore().requestAuthorization(toShare: [], read: types) { _, _ in c.resume() }
         }
-    }
-    private func locationAlways() async {
-        let st = loc.authorizationStatus
-        guard st == .notDetermined || st == .authorizedWhenInUse else { return }
-        loc.requestAlwaysAuthorization()
-        try? await Task.sleep(nanoseconds: 2_000_000_000)
     }
 }
 
