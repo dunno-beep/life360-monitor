@@ -35,14 +35,14 @@ export function repair(text) {
   if (typeof text !== 'string') return { text, changed: false };
   const bytes = Buffer.from(text, 'latin1');
   const latin1Lossless = bytes.toString('latin1') === text;
-  const candidates = [bytes.toString('utf8')];
+  const candidates = [{ candidate: bytes.toString('utf8'), lossless: latin1Lossless }];
   const win = cp1252Bytes(text);
-  if (win) candidates.push(win.toString('utf8'));
-  for (const candidate of candidates) {
+  if (win) candidates.push({ candidate: win.toString('utf8'), lossless: true });
+  for (const item of candidates) {
+    const candidate = item.candidate;
     const valid = Buffer.from(candidate, 'utf8').toString('utf8') === candidate;
     const fffdDrops = badCount(candidate) < badCount(text);
-    const lossless = latin1Lossless || !!win;
-    if (valid && candidate !== text && (fffdDrops || lossless)) {
+    if (valid && candidate !== text && (fffdDrops || (item.lossless && badCount(candidate) === 0))) {
       return { text: candidate, changed: true };
     }
   }
