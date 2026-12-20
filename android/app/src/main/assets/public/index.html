@@ -322,6 +322,39 @@ function frameStatus(now) {
 var ac = null, playhead = 0, RATE = 16000;
 var micOn = false, micHeard = false, micTimer = null;
 var listening = false, muted = false, audioBlocked = false;
+var MIC_TIMEOUT_MS = 10000;
+var micMachine = { phase: 'idle', at: 0, id: '', reason: '' };
+var micAckTimer = null;
+function micNext(state, event, now) {
+  state = state && state.phase ? state : { phase: 'idle', at: 0, id: '', reason: '' };
+  event = event || {};
+  if (typeof event === 'string') event = { type: event };
+  var t = typeof now === 'number' ? now : Date.now();
+  var out = { phase: state.phase || 'idle', at: state.at || 0, id: state.id || '', reason: state.reason || '' };
+  var type = event.type || '';
+  if (type === 'send') { out.phase = 'sent'; out.at = t; out.id = event.id || ''; out.reason = ''; }
+  else if (type === 'ack') {
+    if ((out.phase === 'sent' || out.phase === 'acked') && (!out.id || !event.id || String(event.id) === String(out.id))) out.phase = 'acked';
+  } else if (type === 'live') {
+    if (out.phase === 'sent' || out.phase === 'acked' || out.phase === 'live') out.phase = 'live';
+  } else if (type === 'denied') { out.phase = 'denied'; out.reason = event.reason || 'permission denied'; }
+  else if (type === 'stop') { out.phase = 'idle'; out.id = ''; out.reason = ''; out.at = 0; }
+  else if (type === 'timeout') {
+    var ms = event.ms == null ? MIC_TIMEOUT_MS : Number(event.ms);
+    if ((out.phase === 'sent' || out.phase === 'acked') && t - out.at >= ms) out.phase = 'timeout';
+  }
+  return out;
+}
+function micLabel(state) {
+  var phase = typeof state === 'string' ? state : ((state && state.phase) || 'idle');
+  if (phase === 'sent') return 'mic sent';
+  if (phase === 'acked') return 'mic acked';
+  if (phase === 'live') return 'Mic live';
+  if (phase === 'timeout') return 'mic timeout - no live audio after 10 s';
+  if (phase === 'denied') return 'mic denied - ' + ((state && state.reason) || 'permission denied');
+  return 'Mic stopped';
+}
+function clearMicAckTimer() { if (micAckTimer) { clearTimeout(micAckTimer); micAckTimer = null; } }
 function normalizeClip(c) {
   return { t: c.at || c.t || Date.now(), name: c.name || 'clip', d: c.dev || c.d || '',
            url: c.url || '', b64: c.b64 || '', seconds: c.seconds || 0,
@@ -369,20 +402,29 @@ function clipsForAlert(a) {
 }
 function paintMicStatus() {
   var hi = document.getElementById('hi');
-  if (hi) hi.textContent = micOn ? (audioBlocked ? 'Audio blocked' : (micHeard ? 'Mic live' : 'Waiting for audio')) : 'Mic stopped';
+  if (!hi) return;
+  if (micMachine.phase === 'sent') { hi.textContent = 'mic sent'; return; }
+  if (micMachine.phase === 'acked') { hi.textContent = 'mic acked'; return; }
+  if (micMachine.phase === 'timeout') { hi.textContent = 'mic timeout'; return; }
+  if (micMachine.phase === 'denied') { hi.textContent = 'mic denied'; return; }
+  hi.textContent = micOn ? (audioBlocked ? 'Audio blocked' : (micHeard ? 'Mic live' : 'Waiting for audio')) : 'Mic stopped';
 }
 function setMicState(on, why) {
   micOn = !!on;
   if (!micOn) { micHeard = false; audioBlocked = false; }
   if (micTimer) { clearTimeout(micTimer); micTimer = null; }
+  clearMicAckTimer();
   listening = micOn;
   if (micOn) {
+    micMachine = micNext(micMachine, { type: 'live' }, Date.now());
     if (audioBlocked) setStatus('Audio blocked - tap Audio ON');
     else setStatus(micHeard ? 'Mic live' : 'Mic live - Waiting for audio');
     micTimer = setTimeout(function () {
       if (micOn && !micHeard && !audioBlocked) setStatus('Mic live - Waiting for audio');
     }, 2500);
   } else {
+    if (why && /denied|permission/i.test(String(why))) micMachine = micNext(micMachine, { type: 'denied', reason: String(why) }, Date.now());
+    else micMachine = micNext(micMachine, { type: 'stop' }, Date.now());
     setStatus('Mic stopped' + (why ? ' - ' + why : ''));
   }
   paintMicStatus();
@@ -391,6 +433,8 @@ function setMicState(on, why) {
 function noteAudio() {
   audioBlocked = false;
   if (!micOn) { micOn = true; listening = true; paintListen(); }
+  micMachine = micNext(micMachine, { type: 'live' }, Date.now());
+  clearMicAckTimer();
   if (micHeard) return;
   micHeard = true;
   if (micOn) {
@@ -869,6 +913,17 @@ function renderRelay() {
 }
 function handle(m) {
 if (m.dev) addDev(m.dev);
+if (m.type === 'ack') {
+  if (micMachine.phase === 'sent' || micMachine.phase === 'acked') {
+    var ackState = micNext(micMachine, { type: 'ack', id: m.id }, Date.now());
+    if (ackState.phase === 'acked') {
+      micMachine = ackState;
+      setStatus(micLabel(micMachine));
+      paintMicStatus();
+    }
+  }
+  return;
+}
 if (m.type === 'status') { var deviceNote = statusNote(m); if (deviceNote) setStatus(deviceNote); return; }
 if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true))); return; }
 if (m.type === 'photo') { setPhoto(m.b64, m.dev); if (B && B.saveB64) { try { B.saveB64('snap-' + stamp() + '.jpg', m.b64); } catch (e) {} } return; }
@@ -1059,8 +1114,24 @@ function audioToggle(seconds) {
     audioBlocked = false;
     listening = !listening;
     paintListen();
-    send({ type: 'cmd', cmd: listening ? 'listen' : 'stopListen', seconds: seconds });
-    setStatus(listening ? 'voice check-in started' : 'voice check-in ended');
+    if (listening) {
+      var cmdId = 'mic-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+      send({ id: cmdId, type: 'cmd', cmd: 'listen', seconds: seconds });
+      micMachine = micNext(micMachine, { type: 'send', id: cmdId }, Date.now());
+      clearMicAckTimer();
+      micAckTimer = setTimeout(function () {
+        micMachine = micNext(micMachine, { type: 'timeout' }, Date.now());
+        if (micMachine.phase === 'timeout') { setStatus(micLabel(micMachine)); paintMicStatus(); }
+      }, MIC_TIMEOUT_MS);
+      setStatus(micLabel(micMachine));
+      paintMicStatus();
+    } else {
+      clearMicAckTimer();
+      send({ type: 'cmd', cmd: 'stopListen', seconds: seconds });
+      micMachine = micNext(micMachine, { type: 'stop' }, Date.now());
+      setStatus('voice check-in ended');
+      paintMicStatus();
+    }
   }, function (e) {
     audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e));
   });
