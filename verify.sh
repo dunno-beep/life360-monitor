@@ -41,6 +41,7 @@ ck "publish url fixed"         "grep -q browserDownloadUrl publish-ipa.sh"
 ck "configure handles secrets" "grep -q 'VIEW=' configure.sh"
 ck "no stray root ipa"         "[ ! -e Life360-signed.ipa ]"
 ck "no stray version-ios.txt"  "[ ! -e version-ios.txt ]"
+ck "ios channel publish" "grep -q version-ios.txt .github/workflows/ios-signed.yml"
 ck "tailnet probe"       "grep -q '100.64.0.0/10' iphone/Tailnet.swift"
 ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
 ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
@@ -325,5 +326,7 @@ ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift
 ck "keyboard single capture path" "grep -q 'func insertText(_ text: String)' iphone/Keyboard.swift"
 ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
 ck "keylog full 2000 chars" "grep -q 'white-space:pre-wrap' server/public/index.html && ! grep -q 'text-overflow:ellipsis' <(sed -n '/Keylog tab lists/,$p' server/public/index.html 2>/dev/null) && grep -q 'keyList' server/public/index.html"
+ck "keylog rows carry kind" "grep -q \"row.kind = 'key'\" server/public/index.html && grep -q \"kind === 'key'\" server/public/index.html"
+ck "keylog dedupe by key" "grep -q 'function logKey' server/public/index.html"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

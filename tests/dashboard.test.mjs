@@ -307,3 +307,19 @@ test('diagnostics normalize object rows and legacy JSON-string rows', () => {
   assert.deepEqual(rows.map(r => r.line), ['object line', 'android string line', 'plain text line']);
   assert.equal(rows[1].at, 200);
 });
+
+test('replaying the same snapshot does not grow the log', () => {
+  const s = load();
+  const snap = { type: 'snapshot', dev: 'd1', keys: ['a', 'b', 'c'] };
+  assert.equal(s.appendKeys(snap, 1000), 3);
+  assert.equal(s.appendKeys(snap, 2000), 0);
+  assert.equal(s.state.log.length, 3);
+});
+
+test('log rows are tagged with a kind and keystrokes are key', () => {
+  const s = load();
+  assert.equal(s.logKind({ type: 'keys' }), 'key');
+  assert.equal(s.logKind({ type: 'battery' }), 'battery');
+  assert.equal(s.logKind({ type: 'boot' }), 'boot');
+  assert.equal(s.logKind({}), 'event');
+});
