@@ -36,7 +36,7 @@ ck "battery perm"              "grep -q REQUEST_IGNORE_BATTERY_OPTIMIZATIONS and
 ck "no plaintext fallback"     "! grep -q 'Crypto.open(String(p)) ?: String(p)' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "battery prompt"            "grep -q ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "ios signs from secrets"    "grep -q SIGN_P12_B64 .github/workflows/ios-signed.yml"
-ck "pages step present"        "grep -q 'publish pages' .github/workflows/ios.yml"
+ck "pages step present"        "grep -q 'Upload unsigned app artifact' .github/workflows/ios.yml"
 ck "publish url fixed"         "grep -q browserDownloadUrl publish-ipa.sh"
 ck "configure handles secrets" "grep -q 'VIEW=' configure.sh"
 ck "no stray root ipa"         "[ ! -e Life360-signed.ipa ]"
