@@ -844,6 +844,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 }
                 synchronized(lock) { viewers.add(this) }
                 sendText(snapshot())
+                sendText(JSONObject().put("type", "relayStatus").put("state", "up").toString())
             }
         }
 

@@ -48,7 +48,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <label><input type="checkbox" id="tgt"> target</label>
 </div>
 <div class="status" id="status" aria-live="polite">connecting</div>
-<div class="status" id="relay">relay: unknown</div>
+<div class="status" id="relay">relay: connecting</div>
 <div class="top" id="relaybar">
 <button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Open Termux</button>
 <button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Open Tailscale</button>
@@ -191,6 +191,15 @@ var places = lsGet('l360.places', []);
 var addrcache = lsGet('l360.addr', {});
 /* l360-testable-begin */
 var frameCount = 0, lastFrameAt = 0;
+var lastRelayStatus = '', lastRelayNote = '';
+function relayStateFrom(readyState, lastStatus) {
+  if (readyState !== 1) return 'down';
+  var s = String(lastStatus == null ? '' : lastStatus).trim().toLowerCase();
+  if (!s) return 'connecting';
+  if (s === 'up' || s === 'connected' || s === 'ok' || s === 'online') return 'connected';
+  if (s === 'down' || s.indexOf('down') === 0 || s === 'fatal') return 'down';
+  return 'connecting';
+}
 function logKind(m) {
   if (!m || typeof m !== 'object') return 'event';
   if (m.type === 'keys') return 'key';
@@ -828,6 +837,15 @@ if (m.addr) setWhere(m.addr, m.dev);
 else geocode(lat, lng, function (a) { if (a) setWhere(a, m.dev); });
 fences(lat, lng, m.dev);
 }
+function renderRelay() {
+  var el = document.getElementById('relay');
+  if (!el) return;
+  var state = relayStateFrom(ws && ws.readyState, lastRelayStatus);
+  var text = 'relay: ' + state;
+  if (state !== 'connecting' && lastRelayNote) text += ' - ' + lastRelayNote;
+  el.textContent = text;
+  el.style.color = state === 'connected' ? '#4ade80' : (state === 'down' ? '#f59e0b' : '#94a3b8');
+}
 function handle(m) {
 if (m.dev) addDev(m.dev);
 if (m.type === 'status') { var deviceNote = statusNote(m); if (deviceNote) setStatus(deviceNote); return; }
@@ -889,8 +907,10 @@ return;
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
 if (m.type === 'relayStatus') {
-var r = document.getElementById('relay');
-if (r) { r.textContent = 'relay: ' + m.state; r.style.color = m.state === 'up' ? '#4ade80' : (m.state.indexOf('down') === 0 ? '#f59e0b' : '#ef4444'); }
+lastRelayStatus = String(m.state || '').toLowerCase();
+lastRelayNote = m.note ? String(m.note) : '';
+if (lastRelayStatus === 'up' || lastRelayStatus === 'connected') lastRelayNote = '';
+renderRelay();
 return;
 }
 if (m.type === 'hist') { var histAdded = mergeHistRows(m.rows || []); histAdded.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev || m.dev); }); return; }
@@ -922,8 +942,9 @@ safeHandle(handle, m, function (err) { if (typeof showErrorStrip === 'function')
 }
 ws.onmessage = onmessage;
 var closes = parseInt(sessionStorage.getItem('l360.closes') || '0', 10) || 0;
-ws.onclose = function () { closes++; sessionStorage.setItem('l360.closes', String(closes)); setTimeout(function () { location.reload(); }, Math.min(2000 * closes, 30000)); };
-ws.onopen = function () { sessionStorage.removeItem('l360.closes'); resetFrameCount(); if (typeof renderArrival === 'function') renderArrival(); flushSendQueue(); };
+ws.onclose = function () { renderRelay(); closes++; sessionStorage.setItem('l360.closes', String(closes)); setTimeout(function () { location.reload(); }, Math.min(2000 * closes, 30000)); };
+ws.onerror = function () { renderRelay(); };
+ws.onopen = function () { sessionStorage.removeItem('l360.closes'); renderRelay(); resetFrameCount(); if (typeof renderArrival === 'function') renderArrival(); flushSendQueue(); };
 function onmsg(m) {
 noteReceivedFrame();
 if (typeof renderArrival === 'function') renderArrival();
@@ -1127,8 +1148,10 @@ document.getElementById('histBtn').onclick = function () { act('history', { type
 window.__upd = function (s) { setStatus(s); };
 window.__relay = function (s) {
 var p = String(s).split('|'), st = p[0], note = p[1] || '';
-var el = document.getElementById('relay');
-if (el) el.textContent = 'relay: ' + st.toLowerCase().replace('_', ' ') + (note ? ' - ' + note : '');
+lastRelayStatus = st.toLowerCase();
+lastRelayNote = note;
+if (lastRelayStatus === 'up' || lastRelayStatus === 'connected') lastRelayNote = '';
+renderRelay();
 };
 document.getElementById('relayTermux').onclick = function () { B.openTermux && B.openTermux(); };
 document.getElementById('relayTs').onclick = function () { B.openTailscale && B.openTailscale(); };
@@ -1137,7 +1160,7 @@ var v = document.getElementById('relayHost').value.trim();
 send({ type: 'settings', relayHost: v });
 setStatus(v ? 'relay host ' + v : 'relay host cleared');
 };
-if (B.relay) window.__relay(B.relay());
+if (B.relay) window.__relay(B.relay()); else renderRelay();
 document.getElementById('folder').onclick = function () {
   if (B && B.openDownloads) { B.openDownloads(); return; }
   window.showPane('files');
