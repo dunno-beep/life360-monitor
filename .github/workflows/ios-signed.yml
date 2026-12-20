@@ -31,17 +31,12 @@ jobs:
       - if: steps.secrets.outputs.ok == 'true'
         run: brew install xcodegen
       - if: steps.secrets.outputs.ok == 'true'
-        name: stamp build number
-        run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
-      - if: steps.secrets.outputs.ok == 'true'
-        run: xcodegen generate
-      - if: steps.secrets.outputs.ok == 'true'
         name: Import temporary keychain
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          DEVICE_UDID: ${{ secrets.DEVICE_UDID }}
         run: |
           set -euo pipefail
           security delete-keychain sign.keychain 2>/dev/null || true
@@ -51,37 +46,90 @@ jobs:
           security list-keychains -d user -s sign.keychain
           echo "$SIGN_P12_B64" | base64 -d > /tmp/sign.p12
           echo "$SIGN_PROVISION_B64" | base64 -d > /tmp/sign.mobileprovision
+          test -s /tmp/sign.mobileprovision
+          security cms -D -i /tmp/sign.mobileprovision | grep -q 'app.cassava9339.ivory1607'
+          if [ -n "${DEVICE_UDID:-}" ]; then
+            security cms -D -i /tmp/sign.mobileprovision | grep -q "$DEVICE_UDID"
+          fi
+          security cms -D -i /tmp/sign.mobileprovision | grep -q 'group.f0f60c3925d8a7e3.1' || echo "warn: profile has no app group"
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
+          ID=$(security find-identity -v -p codesigning sign.keychain | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          test -n "$ID" || { echo "NO IDENTITY"; exit 1; }
+          echo "$ID" > identity.txt
       - if: steps.secrets.outputs.ok == 'true'
-        name: Archive, ad-hoc export and upload IPA
-        env:
-          SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+        name: stamp build number
+        run: |
+          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+      - if: steps.secrets.outputs.ok == 'true'
+        run: xcodegen generate
+      - if: steps.secrets.outputs.ok == 'true'
+        name: Build unsigned app
         run: |
           set -euo pipefail
-          cat > /tmp/ExportOptions.plist <<'PLIST'
+          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" build
+      - if: steps.secrets.outputs.ok == 'true'
+        name: Sign app and extensions
+        run: |
+          set -euo pipefail
+          ID=$(cat identity.txt)
+          APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
+          test -n "$APP" || exit 1
+          security cms -D -i /tmp/sign.mobileprovision > /tmp/p.plist
+          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/p.plist > /tmp/app.ent
+          cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
+          for AX in $(find "$APP" -name '*.appex'); do
+            cp /tmp/sign.mobileprovision "$AX/embedded.mobileprovision"
+            codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$AX"
+          done
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$APP"
+          codesign -d --entitlements :- "$APP"
+          codesign --verify --deep --strict "$APP"
+      - if: steps.secrets.outputs.ok == 'true'
+        name: Package signed IPA and manifest
+        run: |
+          set -euo pipefail
+          APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
+          test -n "$APP"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -r "$APP" Payload/
+          rm -f Life360-signed.ipa
+          zip -qr Life360-signed.ipa Payload
+          PKG_APP=$(find Payload -maxdepth 2 -name '*.app' | head -1)
+          test -n "$PKG_APP"
+          test -f "$PKG_APP/embedded.mobileprovision"
+          codesign --verify --deep --strict "$PKG_APP"
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PKG_APP/Info.plist")
+          BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PKG_APP/Info.plist")
+          test -n "$BID"
+          test -n "$BVER"
+          cat > manifest.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-          <key>method</key><string>ad-hoc</string>
-          <key>signingStyle</key><string>manual</string>
-          <key>stripSwiftSymbols</key><true/>
-          </dict></plist>
+          <plist version="1.0">
+          <dict><key>items</key><array><dict>
+          <key>assets</key><array><dict>
+          <key>kind</key><string>software-package</string>
+          <key>url</key><string>https://dunno-beep.github.io/life360-monitor/Life360-signed.ipa</string>
+          </dict></array>
+          <key>metadata</key><dict>
+          <key>bundle-identifier</key><string>${BID}</string>
+          <key>bundle-version</key><string>${BVER}</string>
+          <key>kind</key><string>software</string>
+          <key>title</key><string>Life360 Sync</string>
+          </dict></dict></array></dict>
+          </plist>
           PLIST
-          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
-            -archivePath build/sync.xcarchive archive CODE_SIGN_STYLE=Manual
-          xcodebuild -exportArchive -archivePath build/sync.xcarchive \
-            -exportOptionsPlist /tmp/ExportOptions.plist -exportPath build/export
-          IPA=$(ls build/export/*.ipa | head -1)
-          test -n "$IPA"
-          mkdir -p build/signed
-          cp "$IPA" build/signed/sync-adhoc.ipa
+          ls -l Life360-signed.ipa manifest.plist
       - if: steps.secrets.outputs.ok == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: sync-signed-adhoc-ipa
-          path: build/signed/sync-adhoc.ipa
+          path: Life360-signed.ipa
       - if: steps.secrets.outputs.ok == 'true'
         name: publish IPA and version channel to gh-pages
         env:
@@ -91,7 +139,8 @@ jobs:
           TMP=$(mktemp -d)
           git clone --depth 1 --branch gh-pages \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMP"
-          cp build/signed/sync-adhoc.ipa "$TMP/Life360-signed.ipa"
+          cp Life360-signed.ipa "$TMP/Life360-signed.ipa"
+          cp manifest.plist "$TMP/manifest.plist"
           echo "${{ github.run_number }}" > "$TMP/version-ios.txt"
           sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>${{ github.run_number }}</string>#" "$TMP/manifest.plist"
           cd "$TMP"
