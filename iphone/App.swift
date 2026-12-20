@@ -229,7 +229,7 @@ struct DiagView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Level", selection: $level) {
+                SwiftUI.Picker("Level", selection: $level) {
                     Text("All").tag(0); Text("Errors").tag(1); Text("Info").tag(2)
                 }.pickerStyle(.segmented).padding()
                 ScrollView {
