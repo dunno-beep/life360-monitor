@@ -3,6 +3,7 @@
 // Usage: node tools/repair-mojibake.mjs [--apply] [--file path]
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const args = process.argv.slice(2);
 const apply = args.includes('--apply');
@@ -11,16 +12,22 @@ const file = fileArgIdx >= 0 && args[fileArgIdx + 1]
   ? args[fileArgIdx + 1]
   : args.find(a => !a.startsWith('--')) || '';
 
-const badCount = (s) => (String(s).match(/\uFFFD/g) || []).length;
-function repair(text) {
+export const badCount = (s) => (String(s).match(/\uFFFD/g) || []).length;
+export function repair(text) {
   if (typeof text !== 'string') return { text, changed: false };
-  const candidate = Buffer.from(text, 'latin1').toString('utf8');
+  const bytes = Buffer.from(text, 'latin1');
+  const candidate = bytes.toString('utf8');
   const valid = Buffer.from(candidate, 'utf8').toString('utf8') === candidate;
-  const improved = badCount(candidate) < badCount(text);
-  return improved && valid && candidate !== text
+  const fffdDrops = badCount(candidate) < badCount(text);
+  const losslessLatin1 = bytes.toString('latin1') === text;
+  return valid && candidate !== text && (fffdDrops || losslessLatin1)
     ? { text: candidate, changed: true }
     : { text, changed: false };
 }
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (!isMain) {
+  // imported by tests
+} else {
 
 let raw;
 if (file) {
@@ -80,4 +87,5 @@ if (apply && changed > 0) {
   console.log(`Applied ${changed} repaired keylog row(s) to ${file}`);
 } else if (!apply) {
   console.log('Dry run only; pass --apply to write changes.');
+}
 }
