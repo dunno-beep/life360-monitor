@@ -2,8 +2,8 @@
 cd "$(dirname "$0")"
 grep -q 'tok == null || (tok != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
-grep -q 'Config.host):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
-echo "PASS watchdog host"
+grep -q 'TransportRuntime.shared.state.lastProbe' iphone/RelayHealth.swift || { echo "FAIL watchdog prober result"; exit 1; }
+echo "PASS watchdog prober result"
 test -f iphone/Diag.swift || { echo "FAIL diag.swift"; exit 1; }
 grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite"; exit 1; }
 echo "PASS diag callsites"
@@ -41,8 +41,11 @@ ck "publish url fixed"         "grep -q browserDownloadUrl publish-ipa.sh"
 ck "configure handles secrets" "grep -q 'VIEW=' configure.sh"
 ck "no stray root ipa"         "[ ! -e Life360-signed.ipa ]"
 ck "no stray version-ios.txt"  "[ ! -e version-ios.txt ]"
-ck "tailnet probe"       "grep -q '100.64.0.0/10' iphone/Tailnet.swift"
-ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
+ck "probe timeout default" "grep -q 'init(host: String, port: UInt16, timeout: TimeInterval = 5' iphone/TransportCore.swift"
+ck "probe scheduler loop"  "grep -q 'final class TransportProbeScheduler' iphone/TransportCore.swift && grep -q 'Timer.scheduledTimer' iphone/TransportCore.swift && grep -q 'func background()' iphone/TransportCore.swift"
+ck "App active probes"     "grep -A12 'if p == .active' iphone/App.swift | grep -q 'scheduler.foreground()'"
+ck "silent status probe"   "grep -q 'state.lastProbe' iphone/App.swift"
+ck "watchdog single source" "grep -q 'state.lastProbe' iphone/RelayHealth.swift && ! grep -q '/health' iphone/RelayHealth.swift"
 ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
 ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
@@ -91,7 +94,10 @@ ck "status token source"    "grep -q 'l360.tok' server/public/status.js"
 ck "browser websocket"      "grep -q 'new WebSocket' server/public/index.html"
 ck "browser websocket app"  "grep -q 'new WebSocket' android/app/src/main/assets/public/index.html"
 ck "dashboard copies match" "[ \"\$(md5sum < server/public/index.html)\" = \"\$(md5sum < android/app/src/main/assets/public/index.html)\" ]"
-ck "tailnet bind"           "grep -q TSIP start-relay.sh"
+ck "android dual-bind"      "grep -q 'RelayBinds.forServer' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'NanoWSD(primaryHost' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && ! grep -q 'NanoWSD(8080)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android explicit binds" "grep -q 'isTailnet' android/app/src/main/java/com/you/life360monitor/RelayBinds.kt && grep -q 'isLan' android/app/src/main/java/com/you/life360monitor/RelayBinds.kt && grep -q 'boundHosts' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "node dual-bind"         "grep -q 'function bindPlan' server/server.js && grep -q 'WebSocketServer({ noServer: true })' server/server.js && grep -q 'isTailnetIPv4' server/server.js"
+ck "no wildcard bind"       "! grep -q '0\.0\.0\.0' server/server.js start-relay.sh && ! grep -Rq '0\.0\.0\.0' android/app/src/main/java/com/you/life360monitor"
 ck "kotlin health gate"     "grep -q FORBIDDEN android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "crypto length guard"    "grep -q 'raw.size < 37' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
 ck "kotlin alert history"   "grep -q 'alerts.addFirst' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
@@ -106,7 +112,7 @@ ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com
 ck "mountain tz"        "grep -q America/Denver server/public/index.html"
 ck "shot strip"         "grep -q renderShots server/public/index.html"
 
-ck "relay probe authed" "grep -q Config.viewer iphone/RelayHealth.swift"
+ck "relay probe no HTTP" "! grep -q 'URLSession' iphone/RelayHealth.swift"
 
 ck "relay keys route" "grep -q '/keys' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 

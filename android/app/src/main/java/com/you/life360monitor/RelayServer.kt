@@ -7,8 +7,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CopyOnWriteArraySet
 
-class RelayServer(private val ctx: Context) : NanoWSD(8080) {
+class RelayServer(private val ctx: Context,
+                  private val primaryHost: String = RelayBinds.LOOPBACK) : NanoWSD(primaryHost, RelayBinds.PORT) {
 
     private val prefs = ctx.getSharedPreferences("l360relay", 0)
     private val kv = AndroidRelayKV(prefs)
@@ -81,6 +86,71 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         meta.restore()
         sweep()
         pingHandler.postDelayed(pingRun, 20_000)
+    }
+
+    private val boundHosts = CopyOnWriteArraySet<String>().apply { add(primaryHost) }
+    private val extraSockets = CopyOnWriteArrayList<ServerSocket>()
+    private val extraThreads = CopyOnWriteArrayList<Thread>()
+
+    @Throws(IOException::class)
+    fun startBinds(binds: List<RelayBind>, timeout: Int = 30000, daemon: Boolean = false) {
+        if (binds.isEmpty()) throw IOException("no bind addresses")
+        if (binds.first().host != primaryHost) throw IOException("primary bind mismatch")
+        start(timeout, daemon)
+        try {
+            for (b in binds.drop(1)) addListener(b.host, timeout, daemon)
+        } catch (e: Exception) {
+            stop()
+            throw e
+        }
+    }
+
+    @Synchronized
+    fun refreshBinds(binds: List<RelayBind>, timeout: Int = 30000, daemon: Boolean = false) {
+        if (binds.isEmpty() || !isAlive) return
+        for (b in binds) {
+            if (b.host == primaryHost || boundHosts.contains(b.host)) continue
+            try { addListener(b.host, timeout, daemon) } catch (e: Exception) {}
+        }
+    }
+
+    @Synchronized
+    private fun addListener(host: String, timeout: Int, daemon: Boolean) {
+        if (boundHosts.contains(host)) return
+        val socket = ServerSocket()
+        try {
+            socket.reuseAddress = true
+            socket.bind(InetSocketAddress(host, RelayBinds.PORT))
+        } catch (e: Exception) {
+            try { socket.close() } catch (e: Exception) {}
+            throw e
+        }
+        val thread = Thread({
+            while (!socket.isClosed) {
+                try {
+                    val finalAccept = socket.accept()
+                    if (timeout > 0) finalAccept.soTimeout = timeout
+                    val inputStream = finalAccept.getInputStream()
+                    asyncRunner.exec(createClientHandler(finalAccept, inputStream))
+                } catch (e: IOException) {
+                    if (socket.isClosed) break
+                }
+            }
+        }, "NanoHttpd Extra Listener $host")
+        thread.isDaemon = daemon
+        extraSockets.add(socket)
+        extraThreads.add(thread)
+        boundHosts.add(host)
+        thread.start()
+    }
+
+    override fun stop() {
+        for (socket in extraSockets) { try { socket.close() } catch (e: Exception) {} }
+        for (thread in extraThreads) { try { thread.join(1000) } catch (e: InterruptedException) {} }
+        extraSockets.clear()
+        extraThreads.clear()
+        boundHosts.clear()
+        super.stop()
     }
 
     fun shutdown() {

@@ -13,6 +13,29 @@ import CoreLocation
 import BackgroundTasks
 import UserNotifications
 
+struct ConfiguredTransportProber: TransportProber {
+    func probe() async -> Bool {
+        let port = UInt16(clamping: Config.relayPort)
+        return await NWTransportProber(host: Config.host, port: port, timeout: 5).probe()
+    }
+}
+
+final class TransportRuntime {
+    static let shared = TransportRuntime()
+    let state: TransportState
+    let scheduler: TransportProbeScheduler
+
+    private init() {
+        let raw = UserDefaults.standard.string(forKey: "transportMode") ?? TransportMode.tailnet.rawValue
+        let mode = TransportMode(rawValue: raw) ?? .tailnet
+        let st = TransportState(initial: mode, fallbackEnabled: true,
+                                clock: { Date().timeIntervalSince1970 },
+                                persist: { UserDefaults.standard.set($0.rawValue, forKey: "transportMode") })
+        self.state = st
+        self.scheduler = TransportProbeScheduler(prober: ConfiguredTransportProber(), state: st, timeout: 5)
+    }
+}
+
 @main
 struct Life360App: App {
     static let refreshID = "com.cassava.l360.refresh"
@@ -80,6 +103,7 @@ struct Life360App: App {
             .statusBarHidden(true)
             .onAppear {
                 Task {
+                    await TransportRuntime.shared.scheduler.foreground()
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     await Onboarding.shared.waitUntilReady()
                     await MainActor.run {
@@ -100,11 +124,18 @@ struct Life360App: App {
                         MonitorEngine.shared.reassertSession()
                         MicGate.shared.apply()
                     }
-                    Outbox.shared.flush()
-                    Updater.openPending()
-                    PermissionsHealth.check()
+                    Task { @MainActor in
+                        await TransportRuntime.shared.scheduler.foreground()
+                        Outbox.shared.flush()
+                        Updater.openPending()
+                        PermissionsHealth.check()
+                    }
                 }
-                if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
+                if p == .background {
+                    TransportRuntime.shared.scheduler.background()
+                    UIApplication.shared.applicationIconBadgeNumber = 0
+                    Life360App.scheduleRefresh()
+                }
             }
         }
     }
@@ -202,8 +233,8 @@ struct SilentSettingsView: View {
 }
 
 struct SilentStatus {
-    let tailnet = Tailnet.up
-    let relay = Sock.shared.isUp || Mqtt.shared.isReady || RelayHealth.shared.state == "up"
+    let tailnet: Bool = TransportRuntime.shared.state.lastProbe ?? false
+    let relay = Sock.shared.isUp || Mqtt.shared.isReady || TransportRuntime.shared.state.lastProbe == true
     let queue: Int = Outbox.shared.queueDepth
     let lastSync: String = {
         let t = UserDefaults.standard.double(forKey: "lastSync")

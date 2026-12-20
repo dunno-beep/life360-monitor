@@ -731,6 +731,17 @@ if (Array.isArray(m.hist)) {
 if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;
 }
+if (m.type === 'permission_degraded') {
+  var pb = document.getElementById('permBadge');
+  if (!pb) {
+    pb = document.createElement('div'); pb.id = 'permBadge';
+    pb.style.cssText = 'position:fixed;top:34px;right:8px;z-index:100001;background:#b91c1c;color:#fff;padding:4px 8px;border-radius:8px;font-size:11px';
+    document.body.appendChild(pb);
+  }
+  pb.style.display = m.ok ? 'none' : 'block';
+  pb.textContent = '⚠ ' + (m.reason || 'permission degraded');
+  return;
+}
 if (m.type === 'keys') { addLog(m.lines, m.dev, m); return; }
 if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0, { session: m.session, feature: m.feature, id: m.id }); return; }
 if (m.type === 'clip') { addClip(m); return; }

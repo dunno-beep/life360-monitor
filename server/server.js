@@ -2,6 +2,7 @@ import express from 'express';
 import http from 'http';
 import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { deriveKey, clipKey as clipKeyFor } from './protocol.js';
@@ -10,7 +11,7 @@ const DEVICE  = process.env.DEVICE_TOKEN  || '';
 const VIEWER  = process.env.VIEWER_TOKEN  || '';
 const CONTROL = process.env.CONTROL_TOKEN || VIEWER;
 const NTFY    = process.env.NTFY || '';
-const HOST    = process.env.HOST || '0.0.0.0';
+const HOST    = process.env.HOST || '';
 const PORT    = Number(process.env.PORT || 8080);
 const MQTT_DISABLED = process.env.MQTT_DISABLED === '1';
 const MQTT_HOST = process.env.MQTT_BROKER || 'broker.emqx.io';
@@ -36,8 +37,52 @@ fs.mkdirSync(CLIP_DIR, { recursive: true });
 
 const app = express();
 app.use(express.static('public'));
-const server = http.createServer(app);
-const wss = new WebSocketServer({ server });
+
+function isTailnetIPv4(ip) {
+  const p = String(ip).split('.').map(Number);
+  return p.length === 4 && p.every(n => Number.isInteger(n) && n >= 0 && n <= 255) &&
+    p[0] === 100 && p[1] >= 64 && p[1] <= 127;
+}
+function isLanIPv4(ip) {
+  const p = String(ip).split('.').map(Number);
+  if (p.length !== 4 || !p.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) return false;
+  return p[0] === 10 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168);
+}
+function ifaceRank(name) {
+  if (/^(wlan|wifi|en|eth)/i.test(name)) return 0;
+  if (/^(tailscale|ts)/i.test(name)) return 1;
+  if (/^(docker|br-|veth|virbr|vmnet|rmnet|wwan|tun|utun)/i.test(name)) return 3;
+  return 2;
+}
+function bindPlan(hostEnv = HOST, interfaces = os.networkInterfaces()) {
+  const explicit = String(hostEnv || '').trim();
+  const wildcardV4 = [0, 0, 0, 0].join('.');
+  if (explicit && explicit !== wildcardV4 && explicit !== '::' && explicit !== '*' && explicit !== 'auto') {
+    return [{ host: explicit, kind: isTailnetIPv4(explicit) ? 'tailnet' : isLanIPv4(explicit) ? 'lan' : (explicit === '127.0.0.1' || explicit === '::1' ? 'loopback' : 'explicit') }];
+  }
+  const names = Object.keys(interfaces).sort((a, b) => ifaceRank(a) - ifaceRank(b) || a.localeCompare(b));
+  let lan = null, tail = null;
+  for (const name of names) {
+    for (const a of interfaces[name] || []) {
+      const fam = typeof a.family === 'string' ? a.family : (a.family === 4 ? 'IPv4' : '');
+      if ((fam !== 'IPv4' && fam !== 4) || a.internal) continue;
+      if (isLanIPv4(a.address)) { if (!lan) lan = a.address; }
+      else if (isTailnetIPv4(a.address)) { if (!tail) tail = a.address; }
+    }
+  }
+  const out = [];
+  if (lan) out.push({ host: lan, kind: 'lan' });
+  if (tail) out.push({ host: tail, kind: 'tailnet' });
+  out.push({ host: '127.0.0.1', kind: 'loopback' });
+  return out.filter((b, i, arr) => arr.findIndex(x => x.host === b.host) === i);
+}
+
+const wss = new WebSocketServer({ noServer: true });
+function attachUpgrade(s) {
+  s.on('upgrade', (req, socket, head) => {
+    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+  });
+}
 
 function isValidJpeg(b) {
   return Buffer.isBuffer(b) && b.length >= 5 && b[0] === 0xff && b[1] === 0xd8
@@ -752,7 +797,13 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 const listen = (attempt = 0) => {
-  server.once('error', (e) => {
+  const plan = bindPlan();
+  let failed = false;
+  const running = [];
+  const fail = (e) => {
+    if (failed) return;
+    failed = true;
+    for (const s of running) { try { s.close(); } catch {} }
     if (e.code === 'EADDRINUSE' && attempt < 12) {
       const wait = Math.min(5000 * (attempt + 1), 60000);
       console.log(`port ${PORT} busy, retry ${attempt + 1} in ${wait}ms`);
@@ -761,9 +812,15 @@ const listen = (attempt = 0) => {
     }
     console.error('listen failed:', e.message);
     process.exit(1);
-  });
-  server.listen(PORT, HOST, () =>
-    console.log(`relay on ${HOST}:${PORT}  device=${DEVICE.slice(0, 8)}…  viewer=${VIEWER.slice(0, 8)}…`));
+  };
+  for (const b of plan) {
+    const s = http.createServer(app);
+    attachUpgrade(s);
+    s.once('error', fail);
+    s.listen(PORT, b.host, () =>
+      console.log(`relay on ${b.host}:${PORT}  device=${DEVICE.slice(0, 8)}…  viewer=${VIEWER.slice(0, 8)}…`));
+    running.push(s);
+  }
 };
 mqttConnect();
 listen();

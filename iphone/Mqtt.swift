@@ -61,10 +61,9 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
         sentConnect = false
         awaitingSub = false
         let external = Settings.shared.isOn(.externalBroker)
-        let embeddedHost = Tailnet.up ? Config.host : (Config.lanHost ?? Config.host)
         var c = URLComponents()
         c.scheme = external ? "wss" : "ws"
-        c.host = external ? Config.brokerHost : embeddedHost
+        c.host = external ? Config.brokerHost : Config.host
         c.port = external ? Config.brokerPort : Config.relayPort
         c.path = external ? Config.brokerPath : "/mqtt"
         guard let u = c.url else { connecting = false; return }

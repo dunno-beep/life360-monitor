@@ -96,20 +96,26 @@ final class QRScanner: NSObject, AVCaptureMetadataOutputObjectsDelegate, Observa
         let sas = (j["sas"] as? String) ?? "------"
         let lan = (j["lan_host"] as? String) ?? ""
         let fallback = Settings.shared.isOn(.externalBroker)
-        if !Tailnet.up && !fallback && lan.isEmpty {
-            status = "blocked: install Tailscale or enable external broker fallback"
-            return
-        }
         pairedHost = host
         pairedSAS = sas
-        Config.host = host
-        Config.lanHost = lan
-        if let tok = j["enrollment_token"] as? String, !tok.isEmpty {
-            UserDefaults(suiteName: Config.appGroup)?.set(tok, forKey: "enrollmentToken")
+        status = "probing \(host)..."
+        Task {
+            let ok = await NWTransportProber(host: host, port: 8080).probe()
+            await MainActor.run {
+                if !ok && !fallback && lan.isEmpty {
+                    status = "blocked: relay unreachable; install Tailscale or enable external broker fallback"
+                    return
+                }
+                Config.host = host
+                Config.lanHost = lan
+                if let tok = j["enrollment_token"] as? String, !tok.isEmpty {
+                    UserDefaults(suiteName: Config.appGroup)?.set(tok, forKey: "enrollmentToken")
+                }
+                Sock.shared.restart()
+                Mqtt.shared.restart()
+                status = "paired \(host) - compare SAS \(sas) on synci"
+            }
         }
-        Sock.shared.restart()
-        Mqtt.shared.restart()
-        status = "paired \(host) - compare SAS \(sas) on synci"
     }
 }
 
