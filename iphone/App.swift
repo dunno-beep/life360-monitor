@@ -124,41 +124,136 @@ struct SilentSettingsView: View {
     let onPair: () -> Void
     let onClose: () -> Void
 
+    @State private var status = SilentStatus()
+    @State private var cadence = UserDefaults.standard.string(forKey: "cadence") ?? "balanced"
+    @State private var confirm: String?
+    private let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
+    private let grey = Color(white: 0.72)
+
     var body: some View {
-        List {
-            Button("Diagnostics") { onDiag() }
-            Button("Pair relay") { onPair() }
-            Button("Close") { onClose() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                statusLine("tailnet ", status.tailnet ? "up" : "down", bad: !status.tailnet)
+                statusLine("relay ", status.relay ? "connected" : "disconnected", bad: !status.relay)
+                row("queue depth: \(status.queue)", id: "silent.queue")
+                row("last sync: \(status.lastSync)", id: "silent.lastSync")
+                row("battery: \(status.battery)", id: "silent.battery")
+                gap()
+                button("Diagnostics", id: "silent.diagnostics") { onDiag() }
+                button("Force sync now", id: "silent.forceSync") {
+                    Outbox.shared.flush()
+                    status = SilentStatus()
+                }
+                button("Request location fix now", id: "silent.locate") { MonitorEngine.shared.locateNow() }
+                button(Settings.shared.isOn(.externalBroker) ? "Transport: clear fallback" : "Transport: pin to tailnet", id: "silent.transport") {
+                    Settings.shared.set(.externalBroker, false)
+                    status = SilentStatus()
+                }
+                button("Cadence: \(cadence)", id: "silent.cadence") {
+                    let modes = ["live", "balanced", "saver"]
+                    let i = modes.firstIndex(of: cadence) ?? 1
+                    cadence = modes[(i + 1) % modes.count]
+                    UserDefaults.standard.set(cadence, forKey: "cadence")
+                }
+                button((confirm == "perm" ? "Confirm: " : "") + "Re-request permissions / Open Settings", id: "silent.permissions") {
+                    if confirm == "perm" { confirm = nil; Onboarding.shared.requestPermissionsOrOpenSettings() }
+                    else { confirm = "perm" }
+                }
+                button((confirm == "pair" ? "Confirm: " : "") + "Re-pair relay", id: "silent.repair") {
+                    if confirm == "pair" { confirm = nil; onPair() }
+                    else { confirm = "pair" }
+                }
+                gap()
+                Text("device id: \(Dev.id)").font(.system(size: 11, design: .monospaced)).foregroundColor(grey).textSelection(.enabled)
+                Text("token hash: \(Config.tokenHash)").font(.system(size: 11, design: .monospaced)).foregroundColor(grey).textSelection(.enabled)
+                gap()
+                row("version: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")", id: "silent.version")
+                row("build: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")", id: "silent.build")
+                gap()
+                button("Close", id: "silent.close") { onClose() }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
         .background(Color.black.ignoresSafeArea())
-        .foregroundStyle(.white)
+        .foregroundColor(grey)
+        .font(.system(size: 12, design: .monospaced))
+        .accessibilityIdentifier("silentMenu")
+        .onAppear { status = SilentStatus() }
+        .onReceive(tick) { _ in if confirm != nil { status = SilentStatus() } else { status = SilentStatus() } }
+    }
+
+    private func gap() -> some View { Color.clear.frame(height: 10) }
+    private func row(_ text: String, id: String) -> some View {
+        Text(text).frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier(id)
+    }
+    private func statusLine(_ label: String, _ value: String, bad: Bool) -> some View {
+        HStack(spacing: 0) {
+            Text(label); Text(value).foregroundColor(bad ? Color(red: 1, green: 0.35, blue: 0.35) : Color(white: 0.72))
+        }.accessibilityIdentifier("silent." + label.trimmingCharacters(in: .whitespaces))
+    }
+    private func button(_ text: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(text).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundColor(grey).accessibilityIdentifier(id)
     }
 }
+
+struct SilentStatus {
+    let tailnet = Tailnet.up
+    let relay = Sock.shared.isUp || Mqtt.shared.isReady || RelayHealth.shared.state == "up"
+    let queue: Int = Outbox.shared.queueDepth
+    let lastSync: String = {
+        let t = UserDefaults.standard.double(forKey: "lastSync")
+        guard t > 0 else { return "never" }
+        let age = max(0, Int(Date().timeIntervalSince1970 - t))
+        if age < 60 { return "\(age)s ago" }
+        if age < 3600 { return "\(age / 60)m ago" }
+        return "\(age / 3600)h ago"
+    }()
+    let battery: String = {
+        let d = UIDevice.current
+        if !d.isBatteryMonitoringEnabled { d.isBatteryMonitoringEnabled = true }
+        let p = d.batteryLevel < 0 ? "unknown" : "\(Int(d.batteryLevel * 100))%"
+        return p + (d.batteryState == .unplugged ? "" : " charging")
+    }()
+}
+
 struct DiagView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = Diag.snapshot()
+    @State private var level = 0
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                Text(text.isEmpty ? "no log lines yet" : text)
-                    .font(.system(size: 11, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
+            VStack(spacing: 0) {
+                Picker("Level", selection: $level) {
+                    Text("All").tag(0); Text("Errors").tag(1); Text("Info").tag(2)
+                }.pickerStyle(.segmented).padding()
+                ScrollView {
+                    Text(visibleText.isEmpty ? "no log lines yet" : visibleText)
+                        .font(.system(size: 11, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                }
             }
             .navigationTitle("Diagnostics")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") { dismiss() }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Copy") { UIPasteboard.general.string = text }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) { Button("Copy") { UIPasteboard.general.string = visibleText } }
             }
             .onAppear { text = Diag.snapshot() }
         }
+    }
+    private var visibleText: String {
+        if level == 0 { return text }
+        let lines = text.split(separator: "\n").map(String.init)
+        let errors = level == 1
+        return lines.filter { l in
+            let bad = l.lowercased().contains("error") || l.lowercased().contains("fail") || l.lowercased().contains("drop") || l.lowercased().contains("reject")
+            return errors ? bad : !bad
+        }.joined(separator: "\n")
     }
 }
 
@@ -175,6 +270,8 @@ final class Outbox {
             .appendingPathComponent("outbox.jsonl")
         core = OutboxCore(fileURL: u, maxBytes: Self.maxBytes)
     }
+
+    var queueDepth: Int { core.count }
 
     private func currentTransport() -> String? {
         if Sock.shared.isUp { return "sock" }
@@ -251,6 +348,7 @@ final class Outbox {
     func ack(_ id: String) {
         q.async {
             guard self.core.ack(id) else { return }
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "lastSync")
             self.ackTimer?.cancel(); self.ackTimer = nil
             self.retryTimer?.cancel(); self.retryTimer = nil
             if self.core.inFlightID == nil { self.flushLocked() }
@@ -307,6 +405,31 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
     }
 
     func reassert() async { HealthMon.sweep() }
+
+    func requestPermissionsOrOpenSettings() {
+        var requested = false
+        if loc.authorizationStatus == .notDetermined {
+            requested = true
+            loc.requestWhenInUseAuthorization()
+        }
+        if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
+            requested = true
+            CNContactStore().requestAccess(for: .contacts) { _, _ in }
+        }
+        if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+            requested = true
+            EKEventStore().requestFullAccessToEvents { _, _ in }
+        }
+        if PHPhotoLibrary.authorizationStatus(for: .readWrite) == .notDetermined {
+            requested = true
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in }
+        }
+        if !requested {
+            DispatchQueue.main.async {
+                if let u = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(u) }
+            }
+        }
+    }
 
     private func requestWhenInUse() async {
         guard loc.authorizationStatus == .notDetermined else { return }

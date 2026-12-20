@@ -8,6 +8,11 @@ enum Config {
     static let viewer  = "675025e1ac34f0e5ef360aaa6c2f7b6d959287e34c005eae"
     static let control = "7f8ae455d8ea36a31a4c0ffbda0011aa954b779c1b088a5d"
 
+    static let tokenHash: String = {
+        let h = SHA256.hash(data: Data(token.utf8))
+        return h.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }()
+
     static let relayHost = "100.94.117.23"
     static let relayPort = 8080
 
