@@ -29,7 +29,7 @@ committed — anyone reading the repo can decrypt. Rotate with `configure.sh`.
 - Screen Time is gated behind `#if canImport(FamilyControls)` and requires Apple's Family Controls entitlement/approval.
 - In-app pairing: `synci` exposes pairing JSON and a QR PNG on its Pair dashboard tab and advertises `_sync._tcp` via NSD; `sync` scans the QR via its Pair sheet, browses `_sync._tcp` with NWBrowser, sets the relay host, and shows the 6-digit SAS for comparison.
 - v1 transport uses Tailscale-only plain `ws`; in-app TLS pinning is deferred.
-- The embedded relay/broker only serves loopback, RFC1918 LAN, link-local, and Tailscale/CGNAT (`100.64.0.0/10`) peers; public internet clients are refused even though the socket listens on all interfaces.
+- The embedded relay/broker binds explicit non-wildcard listeners: a LAN address for the same-room path plus a second listener on the Tailscale interface, with loopback for on-device dashboard/self-checks. It never binds `0.0.0.0`/`::`; peer filtering (loopback, RFC1918 LAN, link-local, and Tailscale/CGNAT `100.64.0.0/10`) stays as defence in depth.
 - Clipboard reads fire the paste banner. Interval is 15s.
 - Camera and mic show the green and orange dots.
 

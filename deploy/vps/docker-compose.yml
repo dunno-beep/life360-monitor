@@ -24,7 +24,6 @@ services:
       mosquitto:
         condition: service_started
     environment:
-      HOST: 0.0.0.0
       PORT: "8080"
       DEVICE_TOKEN: ${DEVICE_TOKEN:?set DEVICE_TOKEN}
       VIEWER_TOKEN: ${VIEWER_TOKEN:?set VIEWER_TOKEN}

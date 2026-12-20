@@ -27,8 +27,9 @@ warn_stale ../.control "$CFG_CONTROL" "control token"
 export DEVICE_TOKEN="${DEVICE_TOKEN:-$CFG_TOKEN}"
 export VIEWER_TOKEN="${VIEWER_TOKEN:-$CFG_VIEWER}"
 export CONTROL_TOKEN="${CONTROL_TOKEN:-$CFG_CONTROL}"
-TSIP="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^tailscale/ {print $4}' | cut -d/ -f1 | head -1 || true)"
-export HOST="${RELAY_HOST:-${HOST:-${TSIP:-0.0.0.0}}}"
+# Empty HOST lets server.js enumerate the LAN and tailnet listeners explicitly
+# (no wildcard bind); an explicit RELAY_HOST/HOST still overrides for tests.
+export HOST="${RELAY_HOST:-${HOST:-}}"
 export PORT="${PORT:-8080}"
 
 [ -d node_modules ] || { [ -f package.json ] || npm init -y >/dev/null 2>&1; npm ci >/dev/null 2>&1 || npm i >/dev/null 2>&1; }

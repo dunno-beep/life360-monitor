@@ -37,6 +37,12 @@ class RelayService : Service() {
             h.postDelayed(this, 3_600_000)
         }
     }
+    private val bindCheck = object : Runnable {
+        override fun run() {
+            try { srv?.refreshBinds(RelayBinds.forServer(), 30000, false) } catch (e: Exception) { }
+            h.postDelayed(this, 15_000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -78,6 +84,7 @@ class RelayService : Service() {
         RetentionScheduler.schedule(this)
         if (srv?.externalBrokerEnabled() == true) connect()
         h.postDelayed(sweeper, 60_000)
+        h.postDelayed(bindCheck, 15_000)
         RelaySupervisor.start(this)
     }
 
@@ -231,6 +238,7 @@ class RelayService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (wake?.isHeld != true) wake?.acquire()
         startServer()
+        try { srv?.refreshBinds(RelayBinds.forServer(), 30000, false) } catch (e: Exception) { }
         return START_STICKY
     }
 
@@ -239,10 +247,12 @@ class RelayService : Service() {
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         try {
-            srv = RelayServer(this).also {
+            val binds = RelayBinds.forServer()
+            val primary = binds.firstOrNull()?.host ?: RelayBinds.LOOPBACK
+            srv = RelayServer(this, primary).also {
                 it.downFallback = { p -> if (it.publishEmbeddedDown(p)) true else publishDown(p) }
                 it.onSettingsChanged = { applyBrokerMode() }
-                it.start(30000, false)
+                it.startBinds(binds, 30000, false)
             }
             if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }
         } catch (e: Exception) {
