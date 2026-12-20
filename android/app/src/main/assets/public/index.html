@@ -239,6 +239,9 @@ function ageLabel(seconds) {
   if (s < 86400) return Math.floor(s / 3600) + 'h ago';
   return Math.floor(s / 86400) + 'd ago';
 }
+function stale(seconds) { return Number(seconds) > 60; }
+function noFix(seconds) { return Number(seconds) > 600; }
+var lastWhereText = '', lastWhereDev = '', whereSince = Date.now(), whereTicker = null;
 function statusNote(m) {
   if (!m || m.type !== 'status') return null;
   if (m.online) return 'device connected';
@@ -709,9 +712,27 @@ state.devs.push(d);
 lsSet('l360.devs', state.devs);
 renderDevs();
 }
+function renderWhere() {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  var el = document.getElementById('where');
+  if (!el) return;
+  var now = Date.now();
+  if (!last || !last.t) {
+    var idleAge = Math.max(0, (now - whereSince) / 1000);
+    el.textContent = 'no fix yet' + (noFix(idleAge) ? '   no fix for ' + ageLabel(idleAge).replace(/ ago$/, '') : '');
+    return;
+  }
+  var age = Math.max(0, (now - last.t) / 1000);
+  var label = ageLabel(age);
+  var suffix = '';
+  if (noFix(age)) suffix = '   no fix for ' + label.replace(/ ago$/, '');
+  else if (stale(age)) suffix = '   stale';
+  el.textContent = (lastWhereDev ? lastWhereDev + ': ' : '') + lastWhereText + '   ' + label + suffix + '   ' + hhmm(now) + ' MT';
+}
 function setWhere(text, d) {
-var age = last && last.t ? ageLabel((Date.now() - last.t) / 1000) : '';
-document.getElementById('where').textContent = (d ? d + ': ' : '') + text + (age ? '   ' + age : '') + '   ' + hhmm(Date.now()) + ' MT';
+  lastWhereText = String(text == null ? '' : text);
+  lastWhereDev = d || '';
+  renderWhere();
 }
 function hav(la1, lo1, la2, lo2) {
 var R = 6371000, r = Math.PI / 180;
@@ -1719,9 +1740,17 @@ renderHist();
 var TZONE='America/Denver';
 hhmm=function(t){var d=new Date(t);return isNaN(d)?'--':d.toLocaleString('en-US',{timeZone:TZONE,year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true});};
 setWhere=function(text,d){
-var age=last&&last.t?ageLabel((Date.now()-last.t)/1000):'';
-document.getElementById('where').textContent=(d?d+': ':'')+text+(age?'   '+age:'')+'   '+hhmm(Date.now())+' MT';
+lastWhereText=String(text==null?'':text);
+lastWhereDev=d||'';
+renderWhere();
 };
+function startWhereTicker(){ if(whereTicker!==null) return; whereTicker=setInterval(renderWhere,1000); }
+function stopWhereTicker(){ if(whereTicker!==null){ clearInterval(whereTicker); whereTicker=null; } }
+if (typeof document!=='undefined' && document.addEventListener) {
+  document.addEventListener('visibilitychange', function(){ if(document.hidden) stopWhereTicker(); else { renderWhere(); startWhereTicker(); } });
+  if (!document.hidden) startWhereTicker();
+}
+renderWhere();
 })();
 </script>
 <script>

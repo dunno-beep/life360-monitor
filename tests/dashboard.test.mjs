@@ -408,3 +408,11 @@ test('relay status derives from socket readiness and last status', () => {
   const values = [s.relayStateFrom(0, ''), s.relayStateFrom(1, ''), s.relayStateFrom(1, 'up'), s.relayStateFrom(3, 'up')];
   assert.ok(values.every(v => v !== 'unknown'));
 });
+
+test('where line stale and no-fix boundaries', () => {
+  const s = load();
+  assert.equal(s.stale(60), false);
+  assert.equal(s.stale(61), true);
+  assert.equal(s.noFix(600), false);
+  assert.equal(s.noFix(601), true);
+});
