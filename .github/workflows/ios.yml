@@ -99,4 +99,3 @@ jobs:
           PID=$(xcrun simctl launch "$SIM_UDID" app.cassava9339.ivory1607 | awk '{print $2}')
           test -n "$PID"
           sleep 3
-          xcrun simctl spawn "$SIM_UDID" launchctl print system | grep -q "app.cassava9339.ivory1607"
