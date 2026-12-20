@@ -29,6 +29,7 @@ function makeFixture(cfg) {
   fs.mkdirSync(path.join(base, 'server'));
   fs.copyFileSync(path.join(ROOT, 'start-relay.sh'), path.join(base, 'start-relay.sh'));
   fs.copyFileSync(path.join(SERVER_DIR, 'server.js'), path.join(base, 'server', 'server.js'));
+  fs.copyFileSync(path.join(SERVER_DIR, 'protocol.js'), path.join(base, 'server', 'protocol.js'));
   fs.copyFileSync(path.join(SERVER_DIR, 'package.json'), path.join(base, 'server', 'package.json'));
   fs.symlinkSync(path.join(SERVER_DIR, 'node_modules'), path.join(base, 'server', 'node_modules'), 'dir');
   const cfgSwift = `import Foundation\nenum Config {\n    static let token   = "${cfg.device}"\n    static let viewer  = "${cfg.viewer}"\n    static let control = "${cfg.control}"\n    static let relayHost = "127.0.0.1"\n    static let relayPort = 8080\n}\n`;
