@@ -304,3 +304,150 @@ final class MqttCore {
         return true
     }
 }
+
+enum TransportMode: String { case tailnet, publicFallback, localOnly }
+
+struct TransportTransition: Equatable {
+    let from: TransportMode
+    let to: TransportMode
+    let at: Double
+    let latencyMs: Double?
+}
+
+struct TransportPolicy {
+    let failWindow: Double = 90
+    let probeDegraded: Double = 60
+    let probeHealthy: Double = 300
+    let dwell: Double = 15
+    let failCount = 2
+    let promoteCount = 3
+    let commandTimeout: Double = 45
+    let commandRetries = 2
+    let chunkBytes = 32 * 1024
+    let thumbnailBytes = 256 * 1024
+}
+
+final class TransportState {
+    private let clock: () -> Double
+    private let policy: TransportPolicy
+    private let persist: ((TransportMode) -> Void)?
+    private(set) var mode: TransportMode
+    private var fallbackEnabled: Bool
+    private var failures: [Double] = []
+    private var successes = 0
+    private var lastTransitionAt = -1e12
+    private(set) var outboxCount = 0
+
+    init(initial: TransportMode = .tailnet, fallbackEnabled: Bool = true,
+         policy: TransportPolicy = TransportPolicy(), clock: @escaping () -> Double,
+         persist: ((TransportMode) -> Void)? = nil) {
+        self.clock = clock
+        self.policy = policy
+        self.fallbackEnabled = fallbackEnabled
+        self.persist = persist
+        self.mode = fallbackEnabled ? initial : .localOnly
+    }
+
+    var probeInterval: Double { mode == .tailnet ? policy.probeHealthy : policy.probeDegraded }
+
+    func setFallbackEnabled(_ on: Bool) -> TransportTransition? {
+        fallbackEnabled = on
+        return on ? nil : force(.localOnly)
+    }
+
+    func recordProbe(ok: Bool, publicOk: Bool = true, latencyMs: Double? = nil,
+                     at now: Double? = nil) -> TransportTransition? {
+        let t = now ?? clock()
+        if !fallbackEnabled { return activeTransition(to: .localOnly, at: t, latency: latencyMs) }
+        if !ok && !publicOk { return activeTransition(to: .localOnly, at: t, latency: latencyMs) }
+        if ok {
+            failures.removeAll()
+            successes += 1
+            if mode != .tailnet && successes >= policy.promoteCount {
+                return activeTransition(to: .tailnet, at: t, latency: latencyMs)
+            }
+            return nil
+        }
+        successes = 0
+        failures.append(t)
+        failures = failures.filter { t - $0 <= policy.failWindow }
+        if mode == .tailnet && failures.count >= policy.failCount {
+            return activeTransition(to: .publicFallback, at: t, latency: latencyMs)
+        }
+        return nil
+    }
+
+    func switchNow(at now: Double? = nil) -> TransportTransition? {
+        guard fallbackEnabled else { return nil }
+        return force(.publicFallback, at: now ?? clock())
+    }
+
+    func pinTailnet(at now: Double? = nil) -> TransportTransition? {
+        return force(.tailnet, at: now ?? clock())
+    }
+
+    func enqueueOutbox() { outboxCount += 1 }
+
+    @discardableResult
+    func drainOutboxIfConnected() -> Int {
+        guard mode != .localOnly else { return 0 }
+        let n = outboxCount
+        outboxCount = 0
+        return n
+    }
+
+    private func activeTransition(to target: TransportMode, at now: Double, latency: Double?) -> TransportTransition? {
+        guard target != mode else { return nil }
+        if now - lastTransitionAt < policy.dwell { return nil }
+        return force(target, at: now, latency: latency)
+    }
+
+    private func force(_ target: TransportMode, at now: Double? = nil, latency: Double? = nil) -> TransportTransition? {
+        guard target != mode else { return nil }
+        let t = now ?? clock()
+        let from = mode
+        mode = target
+        lastTransitionAt = t
+        failures.removeAll()
+        successes = 0
+        persist?(target)
+        return TransportTransition(from: from, to: target, at: t, latencyMs: latency)
+    }
+}
+
+struct TransportChunk: Equatable { let seq: Int; let total: Int; let data: Data }
+
+enum TransportChunker {
+    static func split(_ data: Data, max: Int = 32 * 1024) -> [TransportChunk] {
+        let size = Swift.max(max, 1)
+        if data.isEmpty { return [TransportChunk(seq: 0, total: 1, data: Data())] }
+        var out: [TransportChunk] = []
+        var off = 0
+        while off < data.count {
+            let end = min(data.count, off + size)
+            out.append(TransportChunk(seq: out.count, total: 0, data: data.subdata(in: off..<end)))
+            off = end
+        }
+        return out.map { TransportChunk(seq: $0.seq, total: out.count, data: $0.data) }
+    }
+
+    static func reassemble(_ chunks: [TransportChunk]) -> Data? {
+        guard let total = chunks.first?.total, total > 0, chunks.count == total else { return nil }
+        let sorted = chunks.sorted { $0.seq < $1.seq }
+        guard sorted.enumerated().allSatisfy({ $0.element.seq == $0.offset && $0.element.total == total }) else { return nil }
+        var out = Data()
+        for c in sorted { out.append(c.data) }
+        return out
+    }
+}
+
+struct RateLimitBackoff {
+    private let steps: [Double] = [5, 15, 45, 60]
+    private var idx = 0
+    mutating func next() -> Double {
+        let v = steps[min(idx, steps.count - 1)]
+        if idx < steps.count - 1 { idx += 1 }
+        return v
+    }
+    mutating func reset() { idx = 0 }
+}

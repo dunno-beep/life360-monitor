@@ -193,4 +193,33 @@ let idle = SocketCore()
 for _ in 0..<500 { _ = idle.enqueue(epoch: idle.epoch, text: "x", completion: nil) }
 check(!idle.enqueue(epoch: idle.epoch, text: "overflow", completion: nil), "socket queue bounded")
 
+
+// Transport state machine, dwell, localOnly outbox, chunking, and 429 backoff.
+var now = 0.0
+var savedModes: [TransportMode] = []
+let ts = TransportState(fallbackEnabled: true, clock: { now }, persist: { savedModes.append($0) })
+check(ts.recordProbe(ok: false, at: 1) == nil, "one probe failure does not degrade")
+check(ts.recordProbe(ok: false, at: 10)?.to == .publicFallback, "two failures inside 90s degrade")
+now = 20
+check(ts.recordProbe(ok: true, at: 20) == nil, "one success does not promote")
+check(ts.recordProbe(ok: true, at: 21) == nil, "two successes do not promote")
+check(ts.recordProbe(ok: true, at: 22) == nil, "dwell blocks promotion before 15s")
+now = 26
+check(ts.recordProbe(ok: true, at: 26)?.to == .tailnet, "third success after dwell promotes")
+check(ts.recordProbe(ok: false, at: 40) == nil, "dwell blocks re-degrade inside 15s")
+check(savedModes == [.publicFallback, .tailnet], "mode transitions persisted once each")
+let off = TransportState(fallbackEnabled: true, clock: { now })
+check(off.setFallbackEnabled(false)?.to == .localOnly, "toggle off enters localOnly")
+for _ in 0..<3 { off.enqueueOutbox() }
+check(off.outboxCount == 3 && off.drainOutboxIfConnected() == 0 && off.outboxCount == 3, "localOnly grows outbox with zero loss")
+let big = Data((0..<70000).map { UInt8($0 % 251) })
+let chunks = TransportChunker.split(big)
+check(chunks.count == 3 && chunks.allSatisfy { $0.data.count <= 32 * 1024 }, "payload above 32KB splits into chunks")
+check(TransportChunker.reassemble(chunks) == big, "chunk reassembly is byte exact")
+var backoff = RateLimitBackoff()
+check([backoff.next(), backoff.next(), backoff.next(), backoff.next(), backoff.next()] == [5, 15, 45, 60, 60], "429 ladder walks 5 15 45 60 and holds")
+let chk = TransportState(fallbackEnabled: true, clock: { now })
+check(chk.recordProbe(ok: false, publicOk: false, at: 100)?.to == .localOnly, "both paths failing enters localOnly")
+check(TransportPolicy().chunkBytes == 32768 && TransportPolicy().commandTimeout == 45, "policy constants match ladder")
+
 print("swift transport tests passed: \(passed) checks")
