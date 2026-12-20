@@ -190,6 +190,43 @@ var places = lsGet('l360.places', []);
 var addrcache = lsGet('l360.addr', {});
 /* l360-testable-begin */
 var frameCount = 0, lastFrameAt = 0;
+function logKind(m) {
+  if (!m || typeof m !== 'object') return 'event';
+  if (m.type === 'keys') return 'key';
+  var known = ['ocr','hist','call','apps','net','photoLoc','battery','power','airplane','boot','wifi','clipboard','motion','gps','loc','mic','camera','session','status','alert','photo','jpeg','clip','media-error','pcm'];
+  return known.indexOf(m.type) >= 0 ? m.type : 'event';
+}
+function logKey(text, dev, at) {
+  var raw = String(at == null ? '' : at) + '\u0001' + String(dev || '') + '\u0001' + String(text || '');
+  var h = 2166136261;
+  for (var i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16) + ':' + raw.length;
+}
+function appendKeys(snapshot, now) {
+  if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
+  var t = typeof now === 'number' ? now : Date.now();
+  var at = snapshot.at != null ? snapshot.at : 0;
+  var seen = Object.create(null);
+  state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
+  var added = 0;
+  snapshot.keys.forEach(function (raw) {
+    var text = String(raw && raw.text !== undefined ? raw.text : raw);
+    var d = String(raw && raw.dev ? raw.dev : (snapshot.dev || ''));
+    var key = logKey(text, d, at);
+    if (seen[key]) return;
+    seen[key] = 1;
+    state.log.push({ t: t, text: text, d: d, kind: 'key', key: key });
+    added++;
+  });
+  if (added) {
+    trim(); persist();
+    if (typeof renderLog === 'function') renderLog();
+  }
+  return added;
+}
 function noteReceivedFrame(now) {
   frameCount += 1;
   lastFrameAt = typeof now === 'number' ? now : Date.now();
@@ -650,20 +687,19 @@ trim(); persist(); renderAlerts();
 function addLog(lines, d, meta) {
 if (!lines) return;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
-var recent = state.log.slice(-400);
+var kind = logKind(meta || { type: 'event' });
+var at = meta && meta.at != null ? meta.at : 0;
+var seen = Object.create(null);
+state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
-  var from = Math.max(0, recent.length - 20);
-  var dup = false;
-  for (var j = from; j < recent.length; j++) {
-    if (recent[j] && recent[j].text === text) { dup = true; break; }
-  }
-  if (dup) continue;
-  var row = { t: Date.now(), text: text, d: d || '' };
+  var key = logKey(text, d, at);
+  if (seen[key]) continue;
+  seen[key] = 1;
+  var row = { t: Date.now(), text: text, d: d || '', key: key };
+  if (kind === 'key') row.kind = 'key'; else row.kind = kind;
   if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
   state.log.push(row);
-  recent.push(row);
-  if (recent.length > 400) recent.shift();
 }
 trim(); persist(); renderLog();
 }
@@ -723,7 +759,7 @@ applySettings(m.settings || {});
 setPhoto(m.photo, m.dev);
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
 if (Array.isArray(m.clips)) mergeClips(m.clips);
-if (m.keys) addLog(m.keys, m.dev);
+if (m.keys) appendKeys(m, Date.now());
 if (Array.isArray(m.hist)) {
   var added = mergeHistRows(m.hist);
   added.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev || m.dev); });
@@ -1648,7 +1684,11 @@ document.addEventListener('click', function (e) {
   var controls = document.createElement('div'); controls.id = 'keyControls';
   var search = document.createElement('input'); search.id = 'keySearch'; search.placeholder = 'search keylog...'; search.style.flex = '1';
   var appSel = document.createElement('select'); appSel.id = 'keyApp'; appSel.style.width = 'auto';
-  controls.append(search, appSel);
+  var kindSel = document.createElement('select'); kindSel.id = 'keyKind'; kindSel.style.width = 'auto';
+  var kindKey = document.createElement('option'); kindKey.value = 'key'; kindKey.textContent = 'keys'; kindSel.appendChild(kindKey);
+  var kindAll = document.createElement('option'); kindAll.value = '*'; kindAll.textContent = 'all events'; kindSel.appendChild(kindAll);
+  kindSel.value = 'key';
+  controls.append(search, appSel, kindSel);
   var list = document.createElement('div'); list.id = 'keyList';
   var countEl = document.createElement('div'); countEl.className = 'status'; countEl.style.textAlign = 'left';
   pane.append(controls, countEl, list);
@@ -1661,11 +1701,15 @@ document.addEventListener('click', function (e) {
     var out = state.log.slice().reverse();
     var q = (search.value || '').toLowerCase();
     var app = appSel.value || '*';
+    var kind = kindSel.value || 'key';
     return out.filter(function(e){
       var txt = String(e && e.text || '');
       if (q && txt.toLowerCase().indexOf(q) < 0) return false;
       var a = String(e && (e.app || e.bundle) || '-');
       if (app !== '*' && a !== app) return false;
+      var k = String(e && e.kind || 'event');
+      if (kind === 'key') { if (k !== 'key') return false; }
+      else if (kind !== '*' && k !== kind) return false;
       return true;
     });
   }
@@ -1706,12 +1750,13 @@ document.addEventListener('click', function (e) {
       appendPage();
     }
     var newest = state.log.length ? state.log[state.log.length - 1] : null;
-    summary.textContent = 'Keylog: ' + state.log.length + ' entries' + (newest ? ' · newest: ' + String(newest.text || '') : '');
+    summary.textContent = 'Keylog: ' + state.log.filter(function(e){ return String(e && e.kind || 'event') === 'key'; }).length + ' keys' + (newest ? ' · newest: ' + String(newest.text || '') : '');
     summary.title = 'Open Keylog tab';
   }
   renderLog = function(){ render(true); };
   search.addEventListener('input', function(){ render(true); });
   appSel.addEventListener('change', function(){ render(true); });
+  kindSel.addEventListener('change', function(){ render(true); });
   var scroller = document.getElementById('pane');
   scroller.addEventListener('scroll', function(){ if (!pane.classList.contains('on')) return; if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 120) { shown += 200; appendPage(); } }, {passive:true});
   if (window.showPane && (location.hash || '').slice(1) === 'keylog') window.showPane('keylog');
