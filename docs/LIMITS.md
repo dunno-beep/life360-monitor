@@ -7,3 +7,7 @@
 - **Private APIs:** private APIs are permitted for this personal project, but none are currently used. Call history via a private framework is a candidate, not a commitment.
 - **Screen Time:** Apple Family Controls entitlement approval is required and still gates Screen Time. If the signing account cannot enable Family Controls, Screen Time is unavailable in v1.
 - **Signing:** hosted runners currently top out at Xcode 26.6 (iOS 26 SDK); simulator smoke uses the newest iOS 27 runtime where obtainable. Revisit on the first `macos-27` image.
+
+## Stored mojibake repair
+
+`tools/repair-mojibake.mjs` is a best-effort one-off repair for already-stored keylog rows that were corrupted by the earlier charset/UTF-8 issue. It dry-runs by default (row count, before/after samples, changed count) and only writes with `--apply`. A row is changed only when `Buffer.from(text, 'latin1').toString('utf8')` is valid UTF-8 and strictly reduces its U+FFFD count; all other rows are left untouched.

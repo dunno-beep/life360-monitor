@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+// Best-effort one-off repair for already-stored mojibake in keylog rows.
+// Usage: node tools/repair-mojibake.mjs [--apply] [--file path]
+import fs from 'node:fs';
+import path from 'node:path';
+
+const args = process.argv.slice(2);
+const apply = args.includes('--apply');
+const fileArgIdx = args.indexOf('--file');
+const file = fileArgIdx >= 0 && args[fileArgIdx + 1]
+  ? args[fileArgIdx + 1]
+  : args.find(a => !a.startsWith('--')) || path.join('server', '.relay-state.json');
+
+const badCount = (s) => (String(s).match(/\uFFFD/g) || []).length;
+function repair(text) {
+  if (typeof text !== 'string') return { text, changed: false };
+  const candidate = Buffer.from(text, 'latin1').toString('utf8');
+  const valid = Buffer.from(candidate, 'utf8').toString('utf8') === candidate;
+  const improved = badCount(candidate) < badCount(text);
+  return improved && valid && candidate !== text
+    ? { text: candidate, changed: true }
+    : { text, changed: false };
+}
+
+let data;
+try {
+  data = JSON.parse(fs.readFileSync(file, 'utf8'));
+} catch (e) {
+  console.error(`Cannot read JSON file ${file}: ${e.message}`);
+  process.exit(1);
+}
+
+let rowCount = 0;
+let changed = 0;
+const samples = [];
+function visitString(s, setter) {
+  rowCount++;
+  const r = repair(s);
+  if (r.changed) {
+    changed++;
+    if (samples.length < 5) samples.push({ before: s, after: r.text });
+    setter(r.text);
+  }
+}
+function visitArray(arr) {
+  if (!Array.isArray(arr)) return;
+  for (let i = 0; i < arr.length; i++) {
+    const v = arr[i];
+    if (typeof v === 'string') visitString(v, (nv) => { arr[i] = nv; });
+    else if (v && typeof v === 'object' && typeof v.text === 'string') visitString(v.text, (nv) => { v.text = nv; });
+  }
+}
+if (Array.isArray(data)) {
+  visitArray(data);
+} else if (data && typeof data === 'object') {
+  if (Array.isArray(data.keys)) visitArray(data.keys);
+  if (Array.isArray(data.keylog)) visitArray(data.keylog);
+  if (Array.isArray(data.log)) visitArray(data.log);
+}
+
+console.log(JSON.stringify({
+  mode: apply ? 'apply' : 'dry-run',
+  file,
+  rows: rowCount,
+  changed,
+  samples
+}, null, 2));
+
+if (apply && changed > 0) {
+  const tmp = `${file}.tmp-${process.pid}`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+  console.log(`Applied ${changed} repaired keylog row(s) to ${file}`);
+} else if (!apply) {
+  console.log('Dry run only; pass --apply to write changes.');
+}
