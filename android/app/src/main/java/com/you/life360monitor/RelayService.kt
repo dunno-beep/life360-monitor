@@ -108,8 +108,10 @@ class RelayService : Service() {
                 override fun messageArrived(topic: String?, msg: MqttMessage?) {
                     val p = msg?.payload ?: return
                     if (topic != null && topic.endsWith("/bin")) {
-                        pushBin(p)
-                        srv?.broadcastBinary(p)
+                        Crypto.openBinary(p)?.let {
+                            pushBin(it)
+                            srv?.broadcastBinary(it)
+                        }
                         return
                     }
                     val plain = Crypto.open(String(p)) ?: return

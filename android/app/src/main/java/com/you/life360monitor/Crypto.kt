@@ -82,6 +82,36 @@ object Crypto {
         } catch (e: Exception) { null }
     }
 
+    private fun validBinaryPayload(b: ByteArray): Boolean {
+        if (b.size <= 1 || b.size > 4 * 1024 * 1024) return false
+        return when (b[0].toInt() and 0xff) {
+            1 -> b.size >= 5 && b[1] == 0xFF.toByte() && b[2] == 0xD8.toByte() &&
+                b[b.size - 2] == 0xFF.toByte() && b[b.size - 1] == 0xD9.toByte()
+            0 -> (b.size - 1) % 2 == 0
+            else -> false
+        }
+    }
+
+    @Synchronized
+    fun openBinary(raw: ByteArray): ByteArray? {
+        return try {
+            if (raw.size < 38 || raw.size > 4 * 1024 * 1024 + 64) return null
+            val dir = raw[0].toInt() and 0xff
+            if (dir != 2) return null
+            val n = ByteBuffer.wrap(raw, 1, 8).long
+            val seen = downSeen[dir]
+            if (n <= seen && seen - n < window) return null
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, SecretKeySpec(derive(dir.toByte(), n), "AES"),
+                   GCMParameterSpec(128, raw.copyOfRange(9, 21)))
+            val plain = c.doFinal(raw, 21, raw.size - 21)
+            if (!validBinaryPayload(plain)) return null
+            downSeen[dir] = maxOf(seen, n)
+            saveSeen()
+            plain
+        } catch (e: Exception) { null }
+    }
+
     fun topic(): String {
         val h = MessageDigest.getInstance("SHA-256").digest(BuildConfig.TOKEN.toByteArray())
         return "l360/" + h.take(12).joinToString("") { "%02x".format(it) }

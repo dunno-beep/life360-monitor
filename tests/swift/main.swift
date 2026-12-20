@@ -109,6 +109,17 @@ try! "{bad json}\n".write(to: outFile, atomically: true, encoding: .utf8)
 let repaired = OutboxCore(fileURL: outFile)
 check(repaired.beginAttempt(transport: "sock") == nil && repaired.count == 0, "malformed line skipped")
 
+// Batched persistence: a burst of enqueue mutations coalesces into one atomic rewrite.
+let batchFile = tmp.appendingPathComponent("outbox-batch.jsonl")
+let writesBefore = OutboxCore.batchWrites
+let batchOut = OutboxCore(fileURL: batchFile, maxBytes: 2_000_000)
+for i in 0..<100 { _ = batchOut.enqueue(["type": "alert", "title": "B\(i)"], makeId: { "batch-\(i)" }) }
+OutboxCore.flushPending(for: batchFile)
+let batchDelta = OutboxCore.batchWrites - writesBefore
+check(batchDelta >= 1 && batchDelta <= 2, "enqueue burst batches outbox rewrites")
+let batchReload = OutboxCore(fileURL: batchFile, maxBytes: 2_000_000)
+check(batchReload.count == 100, "batched outbox flush preserves all records")
+
 // Duplicate relay delivery simulation: retries reuse id; receiver stores seen ids durably once.
 let seenFile = tmp.appendingPathComponent("seen.json")
 var seen = Set<String>()

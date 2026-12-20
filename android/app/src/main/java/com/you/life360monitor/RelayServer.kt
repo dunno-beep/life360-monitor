@@ -139,8 +139,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
                 uri == "/files" -> files(tok)
                 uri == "/export" -> exportKeys(tok)
-                uri == "/pair" -> ok(Pairing.payload(ctx).toString())
+                uri == "/pair" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(Pairing.payload(ctx).toString()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/pair/qr.png" -> {
+                    if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL) return status(NanoHTTPD.Response.Status.FORBIDDEN)
                     val png = Pairing.qrPng(Pairing.payload(ctx).toString())
                     NanoHTTPD.newFixedLengthResponse(
                         NanoHTTPD.Response.Status.OK, "image/png",
@@ -796,8 +797,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                         val plain = String(payload, Charsets.UTF_8)
                         Crypto.open(plain)?.let { ingestDevice(it) }
                     } else if (topic == "$base/bin") {
-                        pushBin(payload)
-                        broadcastBinary(payload)
+                        Crypto.openBinary(payload)?.let {
+                            pushBin(it)
+                            broadcastBinary(it)
+                        }
                     }
                 }
             }

@@ -369,3 +369,11 @@ test('history rows render newest first', () => {
   assert.deepEqual(Array.from(s.histNewestFirst(rows).map(r => r.t)), [3, 2, 1]);
   assert.deepEqual(rows.map(r => r.t), [1, 3, 2]);
 });
+
+test('destructive actions require confirmation text', () => {
+  const s = load();
+  assert.ok(s.confirmText('clear').length > 0);
+  assert.ok(s.confirmText('place').length > 0);
+  assert.ok(s.confirmText('keyword').length > 0);
+  assert.equal(s.confirmText('unknown'), null);
+});

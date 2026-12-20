@@ -247,6 +247,31 @@ const dec = (s) => {
   } catch { return null; }
 };
 
+function validBinaryPayload(b) {
+  if (!Buffer.isBuffer(b) || b.length <= 1 || b.length > 4 * 1024 * 1024) return false;
+  if (b[0] === 1) {
+    return b.length >= 5 && b[1] === 0xff && b[2] === 0xd8 && b[b.length - 2] === 0xff && b[b.length - 1] === 0xd9;
+  }
+  if (b[0] === 0) return (b.length - 1) % 2 === 0;
+  return false;
+}
+const decBin = (raw) => {
+  try {
+    if (!Buffer.isBuffer(raw) || raw.length < 38 || raw.length > 4 * 1024 * 1024 + 64) return null;
+    const dir = raw[0];
+    if (dir !== 2) return null;
+    const n = raw.readBigUInt64BE(1);
+    if (n <= last[dir] && last[dir] - n < 1000000000n) return null;
+    const iv = raw.subarray(9, 21), tag = raw.subarray(raw.length - 16), ct = raw.subarray(21, raw.length - 16);
+    const d = crypto.createDecipheriv('aes-256-gcm', derive(dir, Number(n)), iv);
+    d.setAuthTag(tag);
+    const plain = Buffer.concat([d.update(ct), d.final()]);
+    if (!validBinaryPayload(plain)) return null;
+    last[dir] = n > last[dir] ? n : last[dir];
+    scheduleSave();
+    return plain;
+  } catch { return null; }
+};
 const encDir = (dir, o) => {
   bumpDown();
   const iv = crypto.randomBytes(12);
@@ -666,7 +691,8 @@ function mqttPacket(packet) {
       const r = dec(payload.toString('utf8'));
       if (r) processDeviceMessage(r.json);
     } else if (topic === MQTT_BIN) {
-      viewers.forEach(v => v.readyState === 1 && v.send(payload));
+      const bin = decBin(payload);
+      if (bin) viewers.forEach(v => v.readyState === 1 && v.send(bin));
     }
   }
 }

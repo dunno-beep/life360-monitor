@@ -256,8 +256,9 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
 
     func publishData(_ d: Data) {
         q.async {
-            guard self.ready, self.state.isReady, let t = self.task else { return }
-            t.send(.data(self.pubPacket(topic: Config.binTopic, payload: d, id: nil))) { _ in }
+            guard self.ready, self.state.isReady, let t = self.task,
+                  let sealed = Crypto.sealBinary(d) else { return }
+            t.send(.data(self.pubPacket(topic: Config.binTopic, payload: sealed, id: nil))) { _ in }
         }
     }
 
