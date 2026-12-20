@@ -104,6 +104,9 @@ final class QRScanner: NSObject, AVCaptureMetadataOutputObjectsDelegate, Observa
         pairedSAS = sas
         Config.host = host
         Config.lanHost = lan
+        if let tok = j["enrollment_token"] as? String, !tok.isEmpty {
+            UserDefaults(suiteName: Config.appGroup)?.set(tok, forKey: "enrollmentToken")
+        }
         Sock.shared.restart()
         Mqtt.shared.restart()
         status = "paired \(host) - compare SAS \(sas) on synci"
