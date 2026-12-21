@@ -322,13 +322,13 @@ let kbId: () -> String = { kbSeq += 1; return "kid-\(kbSeq)" }
 let kb = KeyboardLogCore(idFactory: kbId, now: { 1000 })
 check(kb.ingest(context: "o", edit: .insert("o"))?.text == "o", "keyboard captures first insert")
 check(kb.ingest(context: "o", edit: nil) == nil, "keyboard ignores duplicate callback")
-check(kb.ingest(context: "or", edit: .insert("r"))?.text == "or", "keyboard captures next insert")
+check(kb.ingest(context: "or", edit: .insert("r"))?.text == "r", "keyboard captures next insert delta")
 check(kb.ingest(context: "or", edit: nil) == nil, "keyboard ignores duplicate next callback")
-check(kb.ingest(context: "o", edit: .delete)?.text == "o", "keyboard captures delete context")
-check(kb.ingest(context: "or", edit: .insert("r"))?.text == "or", "keyboard keeps distinct edit returning to previous prefix")
+check(kb.ingest(context: "o", edit: .delete)?.text == "⌫", "keyboard captures delete event")
+check(kb.ingest(context: "or", edit: .insert("r"))?.text == "r", "keyboard keeps distinct edit returning to previous prefix")
 check(kb.ingest(context: "", edit: .delete)?.text == "⌫", "keyboard records backspace to empty")
 check(kb.ingest(context: "", edit: .delete) == nil, "keyboard ignores repeated delete with no text change")
-check(kb.pendingLines == ["o", "or", "o", "or", "⌫"], "keyboard preserves all edit sequence")
+check(kb.pendingLines == ["o", "r", "⌫", "r", "⌫"], "keyboard preserves all per-edit events")
 check(Set(kb.pendingIds).count == kb.pending.count, "keyboard assigns unique ids to distinct edits")
 check(kb.pendingIds[0] != kb.pendingIds[2], "repeated prefix gets fresh id")
 
@@ -356,7 +356,7 @@ check(rapid.fail(token: b1!.token), "failed batch releases in-flight state")
 check(!rapid.fail(token: b1!.token), "stale fail token ignored")
 let b2 = rapid.beginBatch()!
 check(b2.token > b1!.token && b2.lineIds == b1!.lineIds, "retry reuses queued entries with fresh token")
-_ = rapid.ingest(context: "new edit while sending", edit: .insert("w"))
+_ = rapid.ingest(context: "new edit while sending", edit: .insert("new edit while sending"))
 check(!rapid.ack(token: b1!.token), "stale ack token ignored")
 check(rapid.pending.count == 61, "stale ack leaves queued entries intact")
 check(rapid.ack(token: b2.token), "current ack removes sent batch")
@@ -376,7 +376,7 @@ check(dupIds.pending.count == 2 && Set(dupIds.pendingIds).count == 2, "restart r
 
 let uni = KeyboardLogCore(idFactory: kbId, now: { 3200 })
 let mixed = "hi 👨‍👩‍👧‍👦🇺🇸👍🏽dé\nsecond line\t 123"
-check(uni.ingest(context: mixed, edit: .insert("x"))?.text == mixed, "keyboard keeps emoji unicode and multiline exact")
+check(uni.ingest(context: nil, edit: .insert(mixed))?.text == mixed, "keyboard keeps emoji unicode and multiline exact")
 let longEmoji = String(repeating: "👨‍👩‍👧‍👦", count: 80) + "tail"
 let truncated = KeyboardLogCore.truncate(longEmoji)
 check(truncated.unicodeScalars.count <= KeyboardLogCore.maxTextScalars, "keyboard truncation bounded by unicode scalars")
@@ -384,9 +384,9 @@ check(!truncated.contains("\u{FFFD}"), "keyboard truncation preserves valid grap
 check(longEmoji.hasSuffix(truncated), "keyboard keeps trailing text after truncation")
 
 let similar = KeyboardLogCore(idFactory: kbId, now: { 3300 })
-_ = similar.ingest(context: "hello", edit: .insert("o"))
-_ = similar.ingest(context: "hello!", edit: .insert("!"))
-_ = similar.ingest(context: "hello!!", edit: .insert("!"))
+_ = similar.ingest(context: "hello", edit: .insert("hello"))
+_ = similar.ingest(context: "hello!", edit: .insert("hello!"))
+_ = similar.ingest(context: "hello!!", edit: .insert("hello!!"))
 check(similar.pending.map { $0.text } == ["hello", "hello!", "hello!!"], "similar distinct edits all preserved")
 check(Set(similar.pending.map { $0.id }).count == 3, "similar distinct edits have distinct ids")
 
@@ -409,5 +409,89 @@ check(reactivated.ack(token: retry.token), "reactivated ack clears sent entries"
 check(reactivated.pendingLines.isEmpty && !reactivated.hasPending, "reactivated queue drains once")
 check(!reactivated.ack(token: retry.token), "duplicate ack never resurrects pending entries")
 check(KeylogFlushSignal.notification == "com.cassava9339.ivory1607.keylog.flush", "refresh uses fixed Darwin notification name")
+
+// Per-edit delta capture, callback diffing, identical repeats, and no snapshot copies.
+let delta = KeyboardLogCore(idFactory: kbId, now: { 5000 })
+check(delta.ingest(context: "a", edit: .insert("a"))?.text == "a", "per-edit first char captured")
+check(delta.ingest(context: "ab", edit: .insert("b"))?.text == "b", "per-edit second char captured as delta")
+check(delta.ingest(context: "abc", edit: .insert("c"))?.text == "c", "per-edit third char captured as delta")
+check(delta.pendingLines == ["a", "b", "c"], "no whole-context snapshots stored")
+check(delta.ingest(context: "abc", edit: nil) == nil, "duplicate textDidChange callback ignored")
+check(delta.ingest(context: "ab", edit: .delete)?.text == "⌫", "delete event captured without snapshot")
+check(delta.ingest(context: "ab", edit: nil) == nil, "duplicate delete callback ignored")
+let callbackOnly = KeyboardLogCore(idFactory: kbId, now: { 5100 })
+check(callbackOnly.ingest(context: "hi", edit: .insert("hi"))?.text == "hi", "context fallback starting text captured")
+check(callbackOnly.ingest(context: "hi there", edit: nil)?.text == " there", "callback diff captures appended delta only")
+check(callbackOnly.ingest(context: "hi the", edit: nil)?.text == "⌫", "callback diff records deletion marker")
+let repeated = KeyboardLogCore(idFactory: kbId, now: { 5200 })
+check(repeated.ingest(context: nil, edit: .insert("same message"))?.text == "same message", "first identical message recorded")
+check(repeated.ingest(context: nil, edit: .insert("same message"))?.text == "same message", "second identical message recorded")
+check(repeated.pendingLines == ["same message", "same message"], "two identical messages both survive")
+check(repeated.pendingIds[0] != repeated.pendingIds[1], "identical messages have distinct stable ids")
+
+// More than 250 rapid edits while offline/Low Power Mode, then keyboard termination,
+// app restart, relay retry/restart, and complete exactly-once drain.
+var offlineSeq = 0
+let offlineId: () -> String = { offlineSeq += 1; return "off-\(offlineSeq)" }
+let offline = KeyboardLogCore(maxBatch: 20, flushThreshold: 4, idFactory: offlineId, now: { 6000 })
+var expectedLines: [String] = []
+for i in 0..<270 {
+    let token = String(format: "edit-%03d", i) + (i % 13 == 0 ? "😀" : "") + (i % 17 == 0 ? "\n" : "")
+    _ = offline.ingest(context: "field-\(i)", edit: .insert(token))
+    expectedLines.append(token)
+}
+check(offline.pending.count == 270, "more than 250 rapid offline edits retained")
+check(offline.pendingLines == expectedLines, "all offline edit deltas preserved in order")
+check(Set(offline.pendingIds).count == 270, "offline edits have unique stable ids")
+check(!offline.storageGap, "no gap condition for 270 retained edits")
+let persisted = offline.encodedState()
+check(persisted != nil && KeyboardLogCore.decodePending(persisted!)?.count == 270, "single-key JSON persists all entries")
+let afterTermination = KeyboardLogCore(idFactory: offlineId, now: { 6100 }, persistedJSON: persisted)
+check(afterTermination.pendingLines == expectedLines, "keyboard termination preserves every entry")
+check(afterTermination.pendingIds == offline.pendingIds, "keyboard termination preserves stable ids")
+let afterAppRestart = KeyboardLogCore(idFactory: offlineId, now: { 6200 }, persistedJSON: persisted)
+check(afterAppRestart.pendingLines == expectedLines && afterAppRestart.pendingIds == offline.pendingIds,
+      "app/device restart preserves every entry and id")
+var deliveredLines: [String] = []
+var seenDeliveryIds = Set<String>()
+func deliverBatch(_ b: KeyboardBatch) {
+    for (i, id) in b.lineIds.enumerated() {
+        if seenDeliveryIds.insert(id).inserted { deliveredLines.append(b.lines[i]) }
+    }
+}
+var cursor = afterAppRestart
+var firstRelayAttempt = true
+while let b = cursor.beginBatch() {
+    deliverBatch(b)
+    if firstRelayAttempt {
+        check(cursor.fail(token: b.token), "lost ack releases first batch for retry")
+        let retryBatch = cursor.beginBatch()!
+        deliverBatch(retryBatch)
+        check(cursor.ack(token: retryBatch.token), "relay retry ack clears delivered batch")
+        firstRelayAttempt = false
+    } else {
+        check(cursor.ack(token: b.token), "subsequent batch acknowledged")
+    }
+}
+check(deliveredLines == expectedLines, "every offline logical entry arrives exactly once in order")
+check(!cursor.hasPending && seenDeliveryIds.count == 270, "offline queue drains exactly once after reconnect")
+
+// Storage ceiling is handled by safe session coalescing or an explicit gap flag, never silent eviction.
+let capped = KeyboardLogCore(maxPending: 3, idFactory: kbId, now: { 7000 })
+for ch in ["a", "b", "c", "d", "e"] { _ = capped.ingest(context: "ctx-\(ch)", edit: .insert(ch)) }
+check(capped.pendingLines.joined() == "abcde", "fresh same-session coalescing preserves every character")
+check(capped.pending.count <= 3, "safe coalescing stays within ceiling")
+check(!capped.storageGap, "coalescing avoids storage gap condition")
+let hardCeiling = KeyboardLogCore(maxPending: 2, idFactory: kbId, now: { 7100 })
+let bigA = String(repeating: "a", count: 199) + "1"
+let bigB = String(repeating: "b", count: 199) + "2"
+let bigC = String(repeating: "c", count: 199) + "3"
+_ = hardCeiling.ingest(context: "one", edit: .insert(bigA))
+_ = hardCeiling.ingest(context: "two", edit: .insert(bigB))
+_ = hardCeiling.ingest(context: "three", edit: .insert(bigC))
+check(hardCeiling.pending.count == 3, "storage ceiling never silently drops unacknowledged entries")
+check(hardCeiling.storageGap && hardCeiling.gapNotice.contains("none discarded"), "storage ceiling reports explicit gap condition")
+check(hardCeiling.pendingLines.joined().contains("1") && hardCeiling.pendingLines.joined().contains("2") && hardCeiling.pendingLines.joined().contains("3"),
+      "all oversized entries remain durable")
 
 print("swift transport tests passed: \(passed) checks")

@@ -596,3 +596,31 @@ test('snapshot keylog uses keyIds for retry dedupe, newest-first display and liv
   assert.equal(Array.from(s2.keylogEntries(s2.state.log, {})).filter(r => r.text === 'same').length, 2);
   assert.equal(s2.appendKeys(dup, 2000), 0);
 });
+
+
+test('reconnect snapshot with more than 250 keylog entries replays without duplicates or reordering', () => {
+  const chronological = [];
+  const ids = [];
+  for (let i = 0; i < 260; i++) {
+    chronological.push('ordinary edit ' + String(i).padStart(3, '0'));
+    ids.push('snap-bulk-' + i);
+  }
+  const snapshot = {
+    type: 'snapshot', dev: 'd1',
+    keys: chronological.slice().reverse(),
+    keyIds: ids.slice().reverse()
+  };
+  const s = load();
+  assert.equal(s.appendKeys(snapshot, 1000), 260);
+  const first = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.equal(first.length, 260);
+  assert.equal(first[0].text, 'ordinary edit 259');
+  assert.equal(first[259].text, 'ordinary edit 000');
+  assert.equal(s.appendKeys(snapshot, 2000), 0, 'replaying snapshot does not flood duplicates');
+  s.addLog(['live edit after reconnect'], 'd1', { type: 'keys', at: 3000, lineIds: ['live-after'] });
+  const rows = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.equal(rows.length, 261);
+  assert.equal(rows[0].text, 'live edit after reconnect');
+  assert.equal(rows[1].text, 'ordinary edit 259');
+  assert.equal(rows[260].text, 'ordinary edit 000');
+});
