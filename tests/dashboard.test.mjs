@@ -546,3 +546,53 @@ test('location freshness helpers keep current fix and reject stale snapshots', (
   assert.equal(s.locationAccept(current, { lat: 40, lng: -105, dev: 'd1', t: 3000 }), true, 'newer fix accepted');
   assert.equal(s.locationAccept(current, { lat: 41, lng: -105, dev: 'd1', t: 2000 }), true, 'moved same-time fix accepted');
 });
+
+
+test('ordinary keylog rows render by default newest first with keyword rows and retries deduped', () => {
+  const s = load();
+  assert.equal(s.addLog(['ordinary first line'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-ordinary'] }), 1);
+  assert.equal(s.addLog(['keyword password line'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-keyword'] }), 1);
+  assert.equal(s.addLog(['emoji 😀\nsecond line'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-emoji'] }), 1);
+  let rows = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.deepEqual(rows.map(r => r.text), ['emoji 😀\nsecond line', 'keyword password line', 'ordinary first line']);
+  assert.ok(rows.every(r => r.kind === 'key'));
+  assert.equal(s.addLog(['ordinary first line'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-ordinary'] }), 0, 'retry deduped by line id');
+  assert.equal(Array.from(s.keylogEntries(s.state.log, { q: 'ordinary' })).length, 1);
+  assert.equal(Array.from(s.keylogEntries(s.state.log, { q: 'password' })).length, 1);
+
+  assert.equal(s.addLog(['same edit text'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-same-1'] }), 1);
+  assert.equal(s.addLog(['same edit text'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-same-2'] }), 1);
+  assert.equal(s.addLog(['same edit text'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-same-2'] }), 0);
+  rows = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.equal(rows.filter(r => r.text === 'same edit text').length, 2, 'distinct edits with identical text are not collapsed');
+
+  s.addLog(['hello'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-sim-1'] });
+  s.addLog(['hello!'], 'd1', { type: 'keys', at: 1000, lineIds: ['k-sim-2'] });
+  rows = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.deepEqual(rows.slice(0, 2).map(r => r.text), ['hello!', 'hello']);
+  s.addLog(['battery 50%'], 'd1', { type: 'battery', at: 1000 });
+  assert.equal(Array.from(s.keylogEntries(s.state.log, {})).some(r => r.text === 'battery 50%'), false);
+  assert.equal(Array.from(s.keylogEntries(s.state.log, { kind: '*' })).some(r => r.text === 'battery 50%'), true);
+});
+
+test('snapshot keylog uses keyIds for retry dedupe, newest-first display and live append order', () => {
+  const s = load();
+  const snap = {
+    type: 'snapshot', dev: 'd1',
+    keys: ['newest ordinary', 'middle password', 'oldest ordinary'],
+    keyIds: ['snap-3', 'snap-2', 'snap-1']
+  };
+  assert.equal(s.appendKeys(snap, 1000), 3);
+  let rows = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.deepEqual(rows.map(r => r.text), ['newest ordinary', 'middle password', 'oldest ordinary']);
+  assert.deepEqual(rows.map(r => r.id), ['snap-3', 'snap-2', 'snap-1']);
+  assert.equal(s.appendKeys(snap, 2000), 0, 'snapshot retry does not duplicate rows');
+  s.addLog(['live after snapshot'], 'd1', { type: 'keys', at: 3000, lineIds: ['snap-4'] });
+  rows = Array.from(s.keylogEntries(s.state.log, {}));
+  assert.deepEqual(rows.map(r => r.text), ['live after snapshot', 'newest ordinary', 'middle password', 'oldest ordinary']);
+  const dup = { type: 'snapshot', dev: 'd1', keys: ['same', 'same'], keyIds: ['distinct-a', 'distinct-b'] };
+  const s2 = load();
+  assert.equal(s2.appendKeys(dup, 1000), 2);
+  assert.equal(Array.from(s2.keylogEntries(s2.state.log, {})).filter(r => r.text === 'same').length, 2);
+  assert.equal(s2.appendKeys(dup, 2000), 0);
+});

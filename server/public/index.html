@@ -386,22 +386,46 @@ function alertInsertIndex(list, t) {
   while (i < list.length && (Number(list[i].t) || 0) >= t) i++;
   return i;
 }
+function keylogEntries(rows, opts) {
+  opts = opts || {};
+  var out = Array.isArray(rows) ? rows.slice().reverse() : [];
+  var q = String(opts.q || '').toLowerCase();
+  var app = String(opts.app || '*');
+  var kind = opts.kind == null || opts.kind === '' ? 'key' : String(opts.kind);
+  return out.filter(function (e) {
+    var txt = String(e && e.text || '');
+    if (q && txt.toLowerCase().indexOf(q) < 0) return false;
+    var a = String(e && (e.app || e.bundle) || '-');
+    if (app !== '*' && a !== app) return false;
+    var k = String(e && e.kind || 'event');
+    if (kind === 'key') { if (k !== 'key') return false; }
+    else if (kind !== '*' && k !== kind) return false;
+    return true;
+  });
+}
 function appendKeys(snapshot, now) {
   if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
   var t = typeof now === 'number' ? now : Date.now();
   var at = snapshot.at != null ? snapshot.at : 0;
+  var rawKeys = snapshot.keys;
+  var rawIds = Array.isArray(snapshot.keyIds) ? snapshot.keyIds : (Array.isArray(snapshot.lineIds) ? snapshot.lineIds : []);
   var seen = Object.create(null);
   state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
   var added = 0;
-  snapshot.keys.forEach(function (raw) {
+  // Relay snapshots are newest-first; append oldest-first so state.log stays chronological.
+  for (var i = rawKeys.length - 1; i >= 0; i--) {
+    var raw = rawKeys[i];
     var text = String(raw && raw.text !== undefined ? raw.text : raw);
     var d = String(raw && raw.dev ? raw.dev : (snapshot.dev || ''));
-    var key = logKey(text, d, at);
-    if (seen[key]) return;
+    var kid = rawIds[i] != null ? String(rawIds[i]).trim().slice(0, 100) : '';
+    var key = kid ? ('id:' + kid) : logKey(text, d, at);
+    if (seen[key]) continue;
     seen[key] = 1;
-    state.log.push({ t: t, text: text, d: d, kind: 'key', key: key });
+    var row = { t: t, text: text, d: d, kind: 'key', key: key };
+    if (kid) row.id = kid;
+    state.log.push(row);
     added++;
-  });
+  }
   if (added) {
     refreshNoteData();
     trim(); persist();
@@ -714,25 +738,29 @@ function mergeHistRows(rows) {
   return added;
 }
 function addLog(lines, d, meta) {
-if (!lines) return;
+if (!lines) return 0;
 var before = state.log.length;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
 var kind = logKind(meta || { type: 'event' });
 var at = meta && meta.at != null ? meta.at : 0;
+var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : (meta && Array.isArray(meta.ids) ? meta.ids : []);
 var seen = Object.create(null);
 state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
-  var key = logKey(text, d, at);
+  var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
+  var key = kid && kind === 'key' ? ('id:' + kid) : logKey(text, d, at);
   if (seen[key]) continue;
   seen[key] = 1;
   var row = { t: Date.now(), text: text, d: d || '', key: key };
   if (kind === 'key') row.kind = 'key'; else row.kind = kind;
+  if (kid && kind === 'key') row.id = kid;
   if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
   state.log.push(row);
 }
 if (state.log.length > before) refreshNoteData();
 trim(); persist(); renderLog();
+return state.log.length - before;
 }
 /* l360-testable-end */
 function send(o) {
@@ -2206,20 +2234,7 @@ document.addEventListener('keydown', function (e) {
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
   function entries() {
-    var out = state.log.slice().reverse();
-    var q = (search.value || '').toLowerCase();
-    var app = appSel.value || '*';
-    var kind = kindSel.value || 'key';
-    return out.filter(function(e){
-      var txt = String(e && e.text || '');
-      if (q && txt.toLowerCase().indexOf(q) < 0) return false;
-      var a = String(e && (e.app || e.bundle) || '-');
-      if (app !== '*' && a !== app) return false;
-      var k = String(e && e.kind || 'event');
-      if (kind === 'key') { if (k !== 'key') return false; }
-      else if (kind !== '*' && k !== kind) return false;
-      return true;
-    });
+    return keylogEntries(state.log, { q: search.value || '', app: appSel.value || '*', kind: kindSel.value || 'key' });
   }
   function refreshApps() {
     var cur = appSel.value || '*';

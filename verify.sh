@@ -353,5 +353,12 @@ ck "dashboard refresh protocol"       "grep -q \"type: 'snapshotRequest'\" serve
 ck "node refresh snapshot request"    "grep -q \"m.type === 'snapshotRequest'\" server/server.js && grep -q 'refreshId: rid' server/server.js"
 ck "android refresh snapshot request" "grep -q 'snapshotRequest' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'RefreshCore.requestId' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'object RefreshCore' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
 ck "ios refresh outbox and location"  "grep -q 'case \"syncNow\":' iphone/Relay.swift && grep -q 'Outbox.shared.flush()' iphone/Relay.swift && grep -q 'refreshLocationFix()' iphone/Relay.swift && grep -q 'location.requestLocation()' iphone/Engine.swift"
+ck "keyboard core extracted"          "test -s iphone/KeyboardCore.swift && grep -q 'KeyboardLogCore' iphone/Keyboard.swift && grep -q 'iphone/KeyboardCore.swift' project.yml && grep -q 'iphone/KeyboardCore.swift' .github/workflows/ios.yml"
+ck "keyboard batches carry ids"       "grep -q 'lineIds' iphone/Keyboard.swift && grep -q 'lineIds' iphone/KeyboardCore.swift && grep -q 'core.beginBatch' iphone/Keyboard.swift"
+ck "relay key ids persisted"          "grep -q 'keyIds' server/server.js && grep -q 'lineIds' server/server.js && grep -q 'keyIds' android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'lineIds' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "dashboard keylog line ids"        "grep -q 'function keylogEntries' server/public/index.html && grep -q 'keyIds' server/public/index.html && grep -q 'lineIds' server/public/index.html"
+ck "ios refresh signals live keylog" "grep -q 'KeylogFlushSignal.post()' iphone/Relay.swift && grep -q 'CFNotificationCenterAddObserver' iphone/Keyboard.swift"
+ck "keyboard activation flush" "grep -q 'override func viewWillAppear' iphone/Keyboard.swift && grep -q 'if core.hasPending { flush() }' iphone/Keyboard.swift"
+ck "keylog refresh docs truthful" "grep -q 'no public API to launch or wake an inactive' README.md && grep -q 'does not flush keylog data' README.md && grep -q 'Without a shared App Group' docs/LIMITS.md"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

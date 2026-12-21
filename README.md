@@ -26,6 +26,7 @@ committed — anyone reading the repo can decrypt. Rotate with `configure.sh`.
 - No jailbreak on iOS 17.0.1+, so no SMS, call-log numbers, or other app data.
 - No push. A force-quit app stays dead until opened.
 - Keyboard keylog ships as the `sync Keys` extension and requires user-granted Full Access. Screen OCR ships as the `sync Screen` broadcast extension and must be started manually.
+- **Keyboard keylog refresh limit:** Refresh/`syncNow` posts a Darwin notification so a currently running `sync Keys` extension can flush pending keystrokes immediately. iOS has no public API to launch or wake an inactive, suspended, or terminated keyboard extension, and no App Group is used to share its pending queue. If the extension is not active, Refresh only refreshes the app-side Outbox, location/state, and relay snapshot — it does not flush keylog data. Pending entries stay in the extension's local `UserDefaults`, survive restarts, and flush on the next keyboard activation (and on its retry timer while running).
 - Screen Time is gated behind `#if canImport(FamilyControls)` and requires Apple's Family Controls entitlement/approval.
 - In-app pairing: `synci` exposes pairing JSON and a QR PNG on its Pair dashboard tab and advertises `_sync._tcp` via NSD; `sync` scans the QR via its Pair sheet, browses `_sync._tcp` with NWBrowser, sets the relay host, and shows the 6-digit SAS for comparison.
 - v1 transport uses Tailscale-only plain `ws`; in-app TLS pinning is deferred.

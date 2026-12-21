@@ -131,19 +131,32 @@ class RelayMetaStore(private val kv: RelayKV? = null, private val key: String = 
     var photo: String? = null
     var gps: JSONObject? = null
     val keys = ArrayDeque<String>()
+    val keyIds = ArrayDeque<String>()
     val hist = ArrayDeque<JSONObject>()
     val alerts = ArrayDeque<JSONObject>()
     val health = JSONObject()
 
     fun restore() {
-        photo = null; gps = null; keys.clear(); hist.clear(); alerts.clear()
+        photo = null; gps = null; keys.clear(); keyIds.clear(); hist.clear(); alerts.clear()
         val root = try { JSONObject(kv?.getString(key) ?: "{}") } catch (e: Exception) { JSONObject() }
         val p = root.optString("photo")
         if (p.isNotEmpty()) {
             try { if (SavePolicy.isJpeg(java.util.Base64.getDecoder().decode(p))) photo = p } catch (e: Exception) { }
         }
         root.optJSONObject("gps")?.let { gps = it }
-        root.optJSONArray("keys")?.let { arr -> for (i in 0 until minOf(arr.length(), 2000)) arr.optString(i).takeIf { it.isNotEmpty() }?.let { keys.addLast(it) } }
+        root.optJSONArray("keys")?.let { arr -> for (i in 0 until minOf(arr.length(), 2000)) keys.addLast(arr.optString(i)) }
+        root.optJSONArray("keyIds")?.let { arr ->
+            for (i in 0 until minOf(arr.length(), 2000)) {
+                val id = arr.optString(i).trim().take(100)
+                if (id.isNotEmpty()) keyIds.addLast(id)
+            }
+        }
+        while (keyIds.size < keys.size) {
+            val i = keyIds.size
+            val line = keys.elementAt(i)
+            keyIds.addLast("legacy-" + i + "-" + Integer.toHexString((i.toString() + "|" + line).hashCode()))
+        }
+        while (keyIds.size > keys.size) keyIds.removeLast()
         root.optJSONArray("hist")?.let { arr -> for (i in 0 until minOf(arr.length(), 500)) arr.optJSONObject(i)?.let { hist.addLast(it) } }
         root.optJSONArray("alerts")?.let { arr -> for (i in 0 until minOf(arr.length(), 200)) arr.optJSONObject(i)?.let { alerts.addLast(it) } }
         root.optJSONObject("health")?.let { h ->
@@ -161,6 +174,7 @@ class RelayMetaStore(private val kv: RelayKV? = null, private val key: String = 
         photo?.let { root.put("photo", it) }
         gps?.let { root.put("gps", it) }
         root.put("keys", JSONArray().also { a -> keys.forEach { a.put(it) } })
+        root.put("keyIds", JSONArray().also { a -> keyIds.forEach { a.put(it) } })
         root.put("hist", JSONArray().also { a -> hist.forEach { a.put(it) } })
         root.put("alerts", JSONArray().also { a -> alerts.forEach { a.put(it) } })
         root.put("health", health)

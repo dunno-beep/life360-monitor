@@ -23,8 +23,8 @@ final class Relay {
             else { return }
             self?.handle(m, source: "sock")
         }
-        Mqtt.shared.onUp = { Outbox.shared.flush() }
-        Sock.shared.onUp = { Outbox.shared.flush() }
+        Mqtt.shared.onUp = { Outbox.shared.flush(); KeylogFlushSignal.post() }
+        Sock.shared.onUp = { Outbox.shared.flush(); KeylogFlushSignal.post() }
         Mqtt.shared.start()
         Sock.shared.start()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
@@ -75,6 +75,9 @@ final class Relay {
         case "state":      sendState()
         case "syncNow":
             let rid = RefreshCore.requestId(m["id"] as? String)
+            // Darwin signal reaches only a live keyboard extension; it cannot wake an inactive one.
+            // The sync ack below therefore reports app outbox/location/state only, not keylog flush.
+            KeylogFlushSignal.post()
             if !rid.isEmpty {
                 Outbox.shared.flush()
                 MonitorEngine.shared.refreshLocationFix()

@@ -158,6 +158,29 @@ class RuntimeLogicTest {
         assertEquals("", r.health.optString("camera"))
     }
 
+    @Test fun relayMetaPersistsKeyIdsAndRepairsLegacyRows() {
+        val kv = MemKV()
+        val m = RelayMetaStore(kv)
+        m.keys.addLast("newest ordinary")
+        m.keys.addLast("older password")
+        m.keyIds.addLast("kid-2")
+        m.keyIds.addLast("kid-1")
+        m.save()
+        val restored = RelayMetaStore(kv)
+        restored.restore()
+        assertEquals(listOf("newest ordinary", "older password"), restored.keys.toList())
+        assertEquals(listOf("kid-2", "kid-1"), restored.keyIds.toList())
+
+        val legacy = MemKV()
+        legacy.putStringNow("meta", JSONObject().put("keys", JSONArray().put("first").put("first")).toString())
+        val repaired = RelayMetaStore(legacy)
+        repaired.restore()
+        assertEquals(2, repaired.keys.size)
+        assertEquals(2, repaired.keyIds.size)
+        assertEquals(2, repaired.keyIds.toSet().size)
+        assertTrue(repaired.keyIds.all { it.isNotEmpty() })
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))
