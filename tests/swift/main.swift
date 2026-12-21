@@ -538,7 +538,7 @@ check(ClipRecoveryCore.hash(recoveryWav) == ClipRecoveryCore.hash(recoveryWav), 
 check(ClipRecoveryCore.validate(Data(), minSeconds: 1.5) == .unrecoverable(reason: "empty"), "empty recovery reports exact reason")
 check(ClipRecoveryCore.validate(Data(repeating: 1, count: 44), minSeconds: 1.5) == .unrecoverable(reason: "too short"), "tiny recovery reports too short")
 check(ClipRecoveryCore.validate(validWav(dataBytes: 100), minSeconds: 1.5) == .unrecoverable(reason: "too short"), "short WAV recovery reports too short")
-check(ClipRecoveryCore.validate(Data("not a wav".utf8), minSeconds: 1.5) == .unrecoverable(reason: "corrupt"), "corrupt recovery reports corrupt")
+check(ClipRecoveryCore.validate(Data(repeating: 0, count: 64), minSeconds: 1.5) == .unrecoverable(reason: "corrupt"), "corrupt recovery reports corrupt")
 check(ClipRecoveryReason.alreadyTrimmed.rawValue == "already trimmed", "already trimmed reason documented")
 check(ClipRecoveryCore.capturedAt(name: "clip-call-incoming-1700000000-abcd.wav", modified: nil) == 1700000000, "recovery preserves capture timestamp from name")
 check(ClipRecoveryCore.direction(name: "clip-call-outgoing-1700000000-abcd.wav") == "outgoing", "recovery preserves call direction from name")
