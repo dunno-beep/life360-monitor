@@ -343,3 +343,63 @@ final class MqttCore {
         return true
     }
 }
+
+enum LocationAuthState {
+    case always, whenInUse, denied, restricted, notDetermined
+}
+
+enum LocationDiagnostic: String, CaseIterable {
+    case authDenied
+    case restricted
+    case notDetermined
+    case timeout
+    case staleOnly
+    case geocodeFailed
+    case noFix
+    case locationDisabled
+    case permissionNotAlways
+    case preciseLocationOff
+    case lowPowerBackground
+    case offline
+
+    var message: String {
+        switch self {
+        case .authDenied: return "permission denied"
+        case .restricted: return "permission restricted"
+        case .notDetermined: return "permission not determined"
+        case .timeout: return "timeout"
+        case .staleOnly: return "stale fix only"
+        case .geocodeFailed: return "reverse geocode failed"
+        case .noFix: return "no fix"
+        case .locationDisabled: return "location disabled"
+        case .permissionNotAlways: return "permission not Always"
+        case .preciseLocationOff: return "precise location off"
+        case .lowPowerBackground: return "low power/background suspension"
+        case .offline: return "offline"
+        }
+    }
+
+    static func precheck(locationEnabled: Bool, servicesEnabled: Bool,
+                         auth: LocationAuthState, precise: Bool) -> String? {
+        if !locationEnabled || !servicesEnabled { return LocationDiagnostic.locationDisabled.message }
+        if auth != .always { return LocationDiagnostic.permissionNotAlways.message }
+        if !precise { return LocationDiagnostic.preciseLocationOff.message }
+        return nil
+    }
+
+    static func timeoutReason(lowPower: Bool, background: Bool, offline: Bool) -> String {
+        if lowPower && background { return LocationDiagnostic.lowPowerBackground.message }
+        if offline { return LocationDiagnostic.offline.message }
+        return LocationDiagnostic.timeout.message
+    }
+
+    static func authReason(_ auth: LocationAuthState) -> String? {
+        switch auth {
+        case .denied: return LocationDiagnostic.authDenied.message
+        case .restricted: return LocationDiagnostic.restricted.message
+        case .notDetermined: return LocationDiagnostic.notDetermined.message
+        case .whenInUse: return LocationDiagnostic.permissionNotAlways.message
+        case .always: return nil
+        }
+    }
+}
