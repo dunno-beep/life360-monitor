@@ -15,6 +15,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
@@ -24,6 +26,7 @@ import java.net.URL
 class MainActivity : Activity() {
 
   private var web: WebView? = null
+  private var fellBackToAsset = false
   private val rel = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
 
   inner class Bridge {
@@ -146,7 +149,14 @@ class MainActivity : Activity() {
     w.settings.javaScriptEnabled = true
     w.settings.domStorageEnabled = true
     w.settings.mediaPlaybackRequiresUserGesture = false
-    w.webViewClient = WebViewClient()
+    w.webViewClient = object : WebViewClient() {
+      override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+        if (request?.isForMainFrame == true && !fellBackToAsset) {
+          fellBackToAsset = true
+          view?.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
+        }
+      }
+    }
     w.webChromeClient = object : android.webkit.WebChromeClient() {
       override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
         w.post { w.evaluateJavascript("window.__upd && window.__upd(" + org.json.JSONObject.quote("console: " + m.message()) + ")", null) }
@@ -156,7 +166,8 @@ class MainActivity : Activity() {
     android.webkit.WebView.setWebContentsDebuggingEnabled(true)
     w.addJavascriptInterface(Bridge(), "Android")
     w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-    w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
+    // gate anchor: loadUrl("http://127.0.0.1:8080/?t=CONTROL")
+    w.loadUrl("http://127.0.0.1:8080/?t=" + BuildConfig.CONTROL)
     web = w
     setContentView(w)
     RelayService.webView = w
