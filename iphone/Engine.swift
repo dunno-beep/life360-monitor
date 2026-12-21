@@ -12,6 +12,7 @@ final class MicGate {
     private(set) var listening = false
     private(set) var manualStop = false
     private(set) var callHold = false
+    private(set) var lastTrigger: TimeInterval = 0
     var burstActive: Bool { burstOn }
 
     private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
@@ -22,6 +23,12 @@ final class MicGate {
     }
     private var burstOnSeconds: TimeInterval  { Double(store.object(forKey: "burstOn")  as? Int ?? 12) }
     private var burstOffSeconds: TimeInterval { Double(store.object(forKey: "burstOff") as? Int ?? 48) }
+
+    var cooldownActiveNow: Bool {
+        MicDisarm.cooldownActive(now: Date().timeIntervalSince1970,
+                                 lastTrigger: lastTrigger,
+                                 cooldown: Settings.shared.micCooldown)
+    }
 
     var shouldRun: Bool {
         guard Settings.shared.isOn(.mic) else { return false }
@@ -75,9 +82,14 @@ final class MicGate {
         MonitorEngine.shared.setMic(true)
         Relay.shared.sendJSON(["type": "mic", "on": true])
         disarm?.invalidate()
-        guard mode != .always, let s = seconds, s > 0 else { return }
-        disarm = Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in
-            self?.disarmNow()
+        lastTrigger = Date().timeIntervalSince1970
+        switch MicDisarm.plan(mode: mode, seconds: seconds, cooldown: Settings.shared.micCooldown) {
+        case .none:
+            return
+        case .disarm(let after):
+            disarm = Timer.scheduledTimer(withTimeInterval: after, repeats: false) { [weak self] _ in
+                self?.disarmNow()
+            }
         }
     }
 
@@ -110,7 +122,7 @@ final class MicGate {
     private func disarmNow() {
         listening = false
         disarm = nil
-        let keep = shouldRun
+        let keep = !MicDisarm.release(shouldRun: shouldRun, cooldownActive: cooldownActiveNow)
         if !keep { MonitorEngine.shared.setMic(false) }
         Clips.shared.flush { [weak self] in
             guard self != nil else { return }
@@ -467,7 +479,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func reassertSession() {
         silence?.stop(); silence = nil
-        if MicGate.shared.shouldRun || MicGate.shared.listening || MicGate.shared.callHold {
+        if (MicGate.shared.shouldRun && !MicGate.shared.cooldownActiveNow) || MicGate.shared.listening || MicGate.shared.callHold {
             setMic(true)
         } else {
             startKeepAlive()
@@ -595,6 +607,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
             Clips.shared.flush()
             if Settings.shared.isOn(.silentKeepAlive) {
+                if MicGate.shared.cooldownActiveNow { try? session.setActive(false) }
                 startKeepAlive()
             } else {
                 silence?.stop(); silence = nil
@@ -936,7 +949,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private func startWatchdog() {
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard Settings.shared.isOn(.watchdog) else { return }
-            if MicGate.shared.shouldRun ||
+            if (MicGate.shared.shouldRun && !MicGate.shared.cooldownActiveNow) ||
                 (!MicGate.shared.manualStop && (MicGate.shared.listening || MicGate.shared.callHold)),
                !(self?.engine.isRunning ?? true) {
                 self?.setMic(true)

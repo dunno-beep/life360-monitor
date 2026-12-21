@@ -336,5 +336,7 @@ ck "ios version env used"     "grep -qF 'CFBundleVersion: \\\"\$VERSION\\\"' .gi
 ck "ios publish uses env"     "grep -q 'echo \"\$VERSION\" > \"\$TMP/version-ios.txt\"' .github/workflows/ios-signed.yml"
 ck "ios manifest uses env"    "grep -q 'bundle-version</key><string>\$VERSION<' .github/workflows/ios-signed.yml"
 ck "ios no bare run_number"   "! grep -qE 'CFBundleVersion:.*github\.run_number' .github/workflows/ios-signed.yml"
+ck "mic disarm plans every mode"  "! grep -q 'guard mode != .always' iphone/Engine.swift"
+ck "keepalive off deactivates"    "grep -q 'session.setActive(false)' iphone/Engine.swift && ! grep -q 'silence?.stop();$' iphone/Engine.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
