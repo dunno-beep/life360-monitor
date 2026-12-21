@@ -13,6 +13,20 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun parseChannel(text: String?): Int? {
+    if (text == null) return null
+    var s = text.replace("\uFEFF", "").trim()
+    val dot = s.indexOf('.')
+    if (dot >= 0) {
+        val frac = s.substring(dot + 1)
+        if (frac.isEmpty() || frac.any { it != '0' }) return null
+        s = s.substring(0, dot)
+    }
+    if (s.isEmpty() || s.length > 9 || s.any { it !in '0'..'9' }) return null
+    val n = s.toIntOrNull() ?: return null
+    return if (n in 1..999_999_999) n else null
+}
+
 object Updater {
     const val ACTION_INSTALL_RESULT = "com.you.life360monitor.INSTALL_RESULT"
     private const val REL = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
@@ -34,9 +48,9 @@ object Updater {
     private fun run(ctx: Activity, manual: Boolean) {
         val mine = local(ctx)
         say(ctx, "checking (build $mine)…")
-        val remote = String(fetch(REL + "version.txt", 64 * 1024), Charsets.UTF_8).trim().toIntOrNull()
+        val remote = parseChannel(String(fetch(REL + "version.txt", 64 * 1024), Charsets.UTF_8))
             ?: throw IllegalStateException("bad version file")
-        if (remote <= mine) { say(ctx, if (manual) "up to date ($mine)" else ""); return }
+        if (!(remote > mine)) { say(ctx, if (manual) "up to date ($mine)" else ""); return }
         say(ctx, "downloading build $remote…")
         val bytes = fetch(REL + "life360-monitor.apk", APK_CAP)
         if (bytes.size < 1024 * 1024) throw IllegalStateException("suspicious size ${bytes.size}")

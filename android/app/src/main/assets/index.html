@@ -192,6 +192,12 @@ var addrcache = lsGet('l360.addr', {});
 /* l360-testable-begin */
 var frameCount = 0, lastFrameAt = 0;
 var lastRelayStatus = '', lastRelayNote = '';
+function safeFallbackNav(url) {
+  if (typeof url !== 'string' || !/^https:\/\/[^\s]+$/.test(url)) return false;
+  if (typeof location === 'undefined' || location.href === url) return false;
+  location.href = url;
+  return true;
+}
 function relayStateFrom(readyState, lastStatus) {
   if (readyState !== 1) return 'down';
   var s = String(lastStatus == null ? '' : lastStatus).trim().toLowerCase();
@@ -1295,8 +1301,8 @@ document.getElementById('update').onclick = function () {
     try { B.checkUpdate(); } catch (e) { setStatus('update failed: ' + (e && e.message ? e.message : e)); }
     return;
   }
-  if (platform === 'android') location.href = 'https://github.com/dunno-beep/life360-monitor/releases/latest';
-  else location.href = 'https://dunno-beep.github.io/life360-monitor/';
+  var fallback = platform === 'android' ? 'https://github.com/dunno-beep/life360-monitor/releases/latest' : 'https://dunno-beep.github.io/life360-monitor/';
+  if (!safeFallbackNav(fallback)) setStatus('update unavailable');
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
 renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces();

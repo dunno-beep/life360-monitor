@@ -168,4 +168,18 @@ class RuntimeLogicTest {
         assertEquals(60_000L, p.delayMs(99))
         assertEquals(5_000L, p.delayMs(-3))
     }
+    @Test fun parseChannelContract() {
+        assertEquals(209, parseChannel("209"))
+        assertEquals(209, parseChannel(" 209\n"))
+        assertEquals(209, parseChannel("\uFEFF209"))
+        assertEquals(209, parseChannel("209.0"))
+        assertNull(parseChannel("build 209"))
+        assertNull(parseChannel(""))
+        assertNull(parseChannel(null))
+        assertNull(parseChannel("<html>404</html>"))
+        assertNull(parseChannel("-3"))
+        assertEquals(999_999_999, parseChannel("999999999"))
+        assertNull(parseChannel("1000000000"))
+    }
+
 }

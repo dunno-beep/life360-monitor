@@ -76,8 +76,8 @@ class MainActivity : Activity() {
     var msg: String
     try {
       val mine = buildStamp()
-      val remote = URL(rel + "version.txt").openStream().bufferedReader().readText().trim()
-      if (remote == mine) {
+      val remote = parseChannel(URL(rel + "version.txt").openStream().bufferedReader().readText())
+      if (remote == null || remote <= (parseChannel(mine) ?: 0)) {
         msg = "up to date " + mine.take(7)
       } else {
         val bytes = URL(rel + "life360-monitor.apk").openStream().use { it.readBytes() }
