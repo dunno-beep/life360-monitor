@@ -235,7 +235,7 @@ class RuntimeLogicTest {
         assertNull(parseChannel("1000000000"))
     }
 
-    @Test fun updateApprovalFreezesAutomaticChecksAndRequiresExplicitConfirmation() {
+    @Test fun updateAutomaticChecksOfferOnceAndRequireExplicitConfirmation() {
         var fetchCalls = 0
         var promptCalls = 0
         var promptRemote = 0
@@ -249,31 +249,44 @@ class RuntimeLogicTest {
         for (trigger in listOf(UpdateTrigger.LAUNCH, UpdateTrigger.RESUME, UpdateTrigger.TIMER, UpdateTrigger.BACKGROUND)) {
             flow.run(trigger)
         }
-        assertEquals("automatic triggers make no network request", 0, fetchCalls)
-        assertEquals("automatic triggers produce no prompt", 0, promptCalls)
-        assertEquals("automatic triggers install nothing", 0, installCalls)
-        assertEquals("automatic triggers record no pending build", 0, flow.pendingRemote)
-        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.LAUNCH))
-        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.RESUME))
-        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.TIMER))
-        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.BACKGROUND))
+        assertEquals("automatic triggers fetch metadata", 4, fetchCalls)
+        assertEquals("automatic triggers offer newer build once", 1, promptCalls)
+        assertEquals(211, promptRemote)
+        assertEquals("automatic triggers never silently install", 0, installCalls)
+        assertEquals("automatic offer remembers pending build", 211, flow.pendingRemote)
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.LAUNCH))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.RESUME))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.TIMER))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.BACKGROUND))
         assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.MANUAL_CHECK_TAP))
         assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.CONFIRMATION, approved = false))
 
         flow.run(UpdateTrigger.MANUAL_CHECK_TAP)
-        assertEquals("manual check still fetches metadata", 1, fetchCalls)
-        assertEquals("manual check reports available build", 1, promptCalls)
-        assertEquals(211, promptRemote)
+        assertEquals("manual check still fetches metadata", 5, fetchCalls)
+        assertEquals("same offered build does not prompt-loop", 1, promptCalls)
         assertEquals("manual check does not install", 0, installCalls)
         assertEquals(211, flow.pendingRemote)
 
         flow.run(UpdateTrigger.CONFIRMATION, approved = false)
         assertEquals("declined confirmation does not install", 0, installCalls)
+        assertEquals("declined confirmation clears pending", 0, flow.pendingRemote)
+        flow.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("approval after decline cannot install without new check", 0, installCalls)
+        flow.run(UpdateTrigger.MANUAL_CHECK_TAP)
         flow.run(UpdateTrigger.CONFIRMATION, approved = true)
         assertEquals("approved confirmation installs once", 1, installCalls)
         assertEquals("approved confirmation consumes pending build", 0, flow.pendingRemote)
         flow.run(UpdateTrigger.CONFIRMATION, approved = true)
-        assertEquals("second confirmation cannot reinstall without new check", 1, installCalls)
+        assertEquals("second confirmation cannot reinstall without new approved check", 1, installCalls)
+
+        var downPrompt = 0
+        var downInstall = 0
+        val down = UpdateFlow(211, fetch = { 209 }, prompt = { downPrompt++ }, install = { downInstall++ })
+        down.run(UpdateTrigger.LAUNCH)
+        down.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("downgrade metadata never prompts", 0, downPrompt)
+        assertEquals("downgrade never installs", 0, downInstall)
+        assertEquals(0, down.pendingRemote)
     }
 
     @Test fun refreshCoreBuildsCorrelatedIdsAndRespectsLocationPermission() {
