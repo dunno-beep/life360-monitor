@@ -204,4 +204,66 @@ let idle = SocketCore()
 for _ in 0..<500 { _ = idle.enqueue(epoch: idle.epoch, text: "x", completion: nil) }
 check(!idle.enqueue(epoch: idle.epoch, text: "overflow", completion: nil), "socket queue bounded")
 
+// KeyboardLogCore: per-edit durable capture, stable ids, byte budget, retries/restart.
+var kbSeq = 0
+let kbId: () -> String = { kbSeq += 1; return "kb-\(kbSeq)" }
+let kb = KeyboardLogCore(idFactory: kbId, now: { 1000 })
+check(kb.ingest(context: "o", edit: .insert("o"))?.text == "o", "keyboard captures first insert")
+check(kb.ingest(context: "o", edit: nil) == nil, "keyboard ignores duplicate callback")
+check(kb.ingest(context: "or", edit: .insert("r"))?.text == "r", "keyboard captures insert delta")
+check(kb.ingest(context: "o", edit: .delete)?.text == "⌫", "keyboard captures backspace")
+check(kb.pending.count == 3, "keyboard keeps every edit event")
+check(Set(kb.pending.map { $0.id }).count == 3, "keyboard edit ids are distinct")
+check(kb.pending[0].at < kb.pending[1].at && kb.pending[1].at < kb.pending[2].at, "keyboard capture timestamps monotonic")
+let kbSame1 = KeyboardLogCore(idFactory: kbId, now: { 2000 })
+_ = kbSame1.ingest(context: nil, edit: .insert("same message"))
+_ = kbSame1.ingest(context: nil, edit: .insert("same message"))
+check(kbSame1.pending.map { $0.text } == ["same message", "same message"], "identical messages both retained")
+check(Set(kbSame1.pending.map { $0.id }).count == 2, "identical messages keep distinct ids")
+let kbUni = KeyboardLogCore(idFactory: kbId, now: { 3000 })
+let kbMixed = "hi 👨‍👩‍👧‍👦🇺🇸👍🏽dé\nsecond line\t123"
+check(kbUni.ingest(context: nil, edit: .insert(kbMixed))?.text == kbMixed, "keyboard preserves unicode newline and tabs")
+
+var offSeq = 0
+let offId: () -> String = { offSeq += 1; return "off-\(offSeq)" }
+let off = KeyboardLogCore(maxBatch: 20, flushThreshold: 4, idFactory: offId, now: { 4000 })
+var expected: [String] = []
+for i in 0..<270 {
+    let t = "edit-\(i)" + (i % 13 == 0 ? "😀" : "") + (i % 17 == 0 ? "\n" : "")
+    _ = off.ingest(context: "field-\(i)", edit: .insert(t))
+    expected.append(t)
+}
+check(off.pending.count == 270, "more than 250 rapid edits retained")
+check(off.pendingLines == expected, "all rapid edit deltas preserved in order")
+check(!off.storageGap, "270 entries fit byte budget")
+let json = off.encodedState()
+let restarted = KeyboardLogCore(idFactory: offId, now: { 5000 }, persistedJSON: json)
+check(restarted.pendingLines == expected && restarted.pendingIds == off.pendingIds, "restart preserves entries and ids")
+var delivered: [String] = []
+var deliveredIds = Set<String>()
+var cursor = restarted
+var first = true
+while let b = cursor.beginBatch() {
+    for (i, id) in b.lineIds.enumerated() { if deliveredIds.insert(id).inserted { delivered.append(b.lines[i]) } }
+    if first {
+        check(cursor.fail(token: b.token), "lost ack retries batch")
+        let retry = cursor.beginBatch()!
+        for (i, id) in retry.lineIds.enumerated() { if deliveredIds.insert(id).inserted { delivered.append(retry.lines[i]) } }
+        check(cursor.ack(token: retry.token), "retry acknowledges once")
+        first = false
+    } else {
+        check(cursor.ack(token: b.token), "batch acknowledged")
+    }
+}
+check(delivered == expected, "all entries arrive exactly once in order")
+
+let budget = KeyboardLogCore(maxBytes: 4096, maxBatch: 20, idFactory: kbId, now: { 6000 })
+let bigParts = (0..<80).map { i in String(repeating: "x", count: 180) + "\(i)" }
+for t in bigParts { _ = budget.ingest(context: "ctx", edit: .insert(t)) }
+check(budget.totalBytes > 4096, "storage holds over-budget data rather than evicting")
+check(budget.storageGap && budget.gapNotice.contains("none discarded"), "storage ceiling is explicit")
+let kept = budget.pendingLines.joined()
+check(bigParts.allSatisfy { kept.contains("\($0.suffix(3))") }, "over-budget entries remain present")
+let batch = budget.beginBatch()!
+check(batch.ats.count == batch.lines.count && batch.sessions.count == batch.lines.count, "batch carries capture times and sessions")
 print("swift transport tests passed: \(passed) checks")

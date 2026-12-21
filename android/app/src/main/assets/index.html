@@ -286,18 +286,28 @@ function appendKeys(snapshot, now) {
   if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
   var t = typeof now === 'number' ? now : Date.now();
   var at = snapshot.at != null ? snapshot.at : 0;
+  var rawKeys = snapshot.keys;
+  var rawIds = Array.isArray(snapshot.keyIds) ? snapshot.keyIds : (Array.isArray(snapshot.lineIds) ? snapshot.lineIds : []);
+  var rawAts = Array.isArray(snapshot.keyAts) ? snapshot.keyAts : (Array.isArray(snapshot.ats) ? snapshot.ats : []);
+  var rawSessions = Array.isArray(snapshot.keySessions) ? snapshot.keySessions : (Array.isArray(snapshot.sessions) ? snapshot.sessions : []);
   var seen = Object.create(null);
   state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
   var added = 0;
-  snapshot.keys.forEach(function (raw) {
+  // Relay snapshots are newest-first; append oldest-first so backfill keeps order.
+  for (var i = rawKeys.length - 1; i >= 0; i--) {
+    var raw = rawKeys[i];
     var text = String(raw && raw.text !== undefined ? raw.text : raw);
     var d = String(raw && raw.dev ? raw.dev : (snapshot.dev || ''));
-    var key = logKey(text, d, at);
-    if (seen[key]) return;
+    var kid = rawIds[i] != null ? String(rawIds[i]).trim().slice(0, 100) : '';
+    var key = kid ? ('id:' + kid) : logKey(text, d, at);
+    if (seen[key]) continue;
     seen[key] = 1;
-    state.log.push({ t: t, text: text, d: d, kind: 'key', key: key });
+    var row = { t: metaTimeMs(rawAts[i]) || (t + (rawKeys.length - 1 - i)), text: text, d: d, kind: 'key', key: key };
+    if (kid) row.id = kid;
+    if (rawSessions[i]) row.session = String(rawSessions[i]).slice(0, 32);
+    state.log.push(row);
     added++;
-  });
+  }
   if (added) {
     trim(); persist();
     if (typeof renderLog === 'function') renderLog();
@@ -589,24 +599,52 @@ function mergeHistRows(rows) {
   if (histRows.length > 500) histRows = histRows.slice(-500);
   return added;
 }
+function metaTimeMs(v) {
+  var n = Number(v);
+  if (!isFinite(n) || n <= 0) return 0;
+  return n < 100000000000 ? Math.round(n * 1000) : Math.round(n);
+}
 function addLog(lines, d, meta) {
-if (!lines) return;
+if (!lines) return 0;
+var beforeCount = state.log.length;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
 var kind = logKind(meta || { type: 'event' });
 var at = meta && meta.at != null ? meta.at : 0;
+var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : (meta && Array.isArray(meta.ids) ? meta.ids : []);
+var ats = meta && Array.isArray(meta.ats) ? meta.ats : [];
+var sessions = meta && Array.isArray(meta.sessions) ? meta.sessions : [];
 var seen = Object.create(null);
 state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
-  var key = logKey(text, d, at);
+  var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
+  var key = kid && kind === 'key' ? ('id:' + kid) : logKey(text, d, at);
   if (seen[key]) continue;
   seen[key] = 1;
-  var row = { t: Date.now(), text: text, d: d || '', key: key };
+  var row = { t: metaTimeMs(ats[i]) || metaTimeMs(at) || Date.now(), text: text, d: d || '', key: key };
   if (kind === 'key') row.kind = 'key'; else row.kind = kind;
-  if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
+  if (kid && kind === 'key') row.id = kid;
+  if (meta) {
+    if (meta.app) row.app = meta.app;
+    if (meta.bundle) row.bundle = meta.bundle;
+    if (sessions[i]) row.session = String(sessions[i]).slice(0, 32);
+    else if (meta.session) row.session = meta.session;
+  }
   state.log.push(row);
 }
 trim(); persist(); renderLog();
+return state.log.length - beforeCount;
+}
+function keylogSort(rows) {
+  var out = Array.isArray(rows) ? rows.map(function (r, i) { return { r: r, i: i }; }) : [];
+  out.sort(function (a, b) {
+    var ta = Number(a.r && a.r.t) || 0, tb = Number(b.r && b.r.t) || 0;
+    if (ta !== tb) return tb - ta;
+    var ia = String(a.r && (a.r.id || a.r.key) || ''), ib = String(b.r && (b.r.id || b.r.key) || '');
+    if (ia !== ib) return ia < ib ? 1 : -1;
+    return b.i - a.i;
+  });
+  return out.map(function (x) { return x.r; });
 }
 /* l360-testable-end */
 function send(o) {
@@ -1972,7 +2010,7 @@ document.addEventListener('keydown', function (e) {
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
   function entries() {
-    var out = state.log.slice().reverse();
+    var out = keylogSort(state.log);
     var q = (search.value || '').toLowerCase();
     var app = appSel.value || '*';
     var kind = kindSel.value || 'key';
@@ -2023,7 +2061,7 @@ document.addEventListener('keydown', function (e) {
     } else {
       appendPage();
     }
-    var newest = state.log.length ? state.log[state.log.length - 1] : null;
+    var newest = keylogSort(state.log)[0] || null;
     summary.textContent = 'Keylog: ' + state.log.filter(function(e){ return String(e && e.kind || 'event') === 'key'; }).length + ' keys' + (newest ? ' · newest: ' + String(newest.text || '') : '');
     summary.title = 'Open Keylog tab';
   }

@@ -441,3 +441,44 @@ test('saveResult renders Downloads success and error string', () => {
   assert.equal(s.saveResult(false, 'EACCES: permission denied'), 'EACCES: permission denied');
   assert.equal(s.saveResult(false, ''), 'save failed');
 });
+
+
+test('ordinary keylog rows sort newest first by capture time and retries dedupe by id', () => {
+  const s = load();
+  assert.equal(s.addLog(['ordinary one'], 'd1', { type: 'keys', at: 1000, lineIds: ['k1'] }), 1);
+  assert.equal(s.addLog(['ordinary two 😀'], 'd1', { type: 'keys', at: 2000, lineIds: ['k2'] }), 1);
+  assert.equal(s.addLog(['ordinary one'], 'd1', { type: 'keys', at: 1000, lineIds: ['k1'] }), 0);
+  const rows = Array.from(s.keylogSort(s.state.log)).filter(r => r.kind === 'key');
+  assert.deepEqual(rows.map(r => r.text), ['ordinary two 😀', 'ordinary one']);
+  assert.equal(rows.length, 2);
+  assert.equal(s.addLog(['keyword password'], 'd1', { type: 'keys', at: 3000, lineIds: ['k3'] }), 1);
+  assert.equal(Array.from(s.keylogSort(s.state.log))[0].text, 'keyword password');
+});
+
+test('two distinct edits with similar text and equal timestamps are not collapsed', () => {
+  const s = load();
+  s.addLog(['hello'], 'd1', { type: 'keys', at: 1000, lineIds: ['same-1'] });
+  s.addLog(['hello!'], 'd1', { type: 'keys', at: 1000, lineIds: ['same-2'] });
+  s.addLog(['hello!'], 'd1', { type: 'keys', at: 1000, lineIds: ['same-2'] });
+  const rows = Array.from(s.keylogSort(s.state.log));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(r => r.text), ['hello!', 'hello']);
+});
+
+
+test('snapshot keyAts and keyIds restore chronology without duplicate rows', () => {
+  const s = load();
+  const snap = {
+    type: 'snapshot', dev: 'd1',
+    keys: ['newest', 'middle', 'oldest'],
+    keyIds: ['snap-3', 'snap-2', 'snap-1'],
+    keyAts: [1700000003000, 1700000002000, 1700000001000],
+    keySessions: ['s3', 's2', 's1']
+  };
+  assert.equal(s.appendKeys(snap, 999999999999), 3);
+  const rows = Array.from(s.keylogSort(s.state.log));
+  assert.deepEqual(rows.map(r => r.text), ['newest', 'middle', 'oldest']);
+  assert.deepEqual(rows.map(r => r.t), [1700000003000, 1700000002000, 1700000001000]);
+  assert.deepEqual(rows.map(r => r.session), ['s3', 's2', 's1']);
+  assert.equal(s.appendKeys(snap, 1), 0, 'snapshot retry does not duplicate');
+});

@@ -188,6 +188,31 @@ class RuntimeLogicTest {
         assertFalse("only service destruction clears readiness", lc.ready())
     }
 
+    @Test fun relayMetaPersistsKeyIdsCaptureTimesAndSessions() {
+        val kv = MemKV()
+        val m = RelayMetaStore(kv)
+        m.keys.addAll(listOf("newest ordinary", "older password"))
+        m.keyIds.addAll(listOf("kid-2", "kid-1"))
+        m.keyAts.addAll(listOf(2000L, 1000L))
+        m.keySessions.addAll(listOf("s2", "s1"))
+        m.save()
+        val r = RelayMetaStore(kv)
+        r.restore()
+        assertEquals(listOf("newest ordinary", "older password"), r.keys.toList())
+        assertEquals(listOf("kid-2", "kid-1"), r.keyIds.toList())
+        assertEquals(listOf(2000L, 1000L), r.keyAts.toList())
+        assertEquals(listOf("s2", "s1"), r.keySessions.toList())
+        val legacy = MemKV()
+        legacy.putStringNow("meta", JSONObject().put("keys", JSONArray().put("first").put("first")).toString())
+        val repaired = RelayMetaStore(legacy)
+        repaired.restore()
+        assertEquals(2, repaired.keys.size)
+        assertEquals(2, repaired.keyIds.size)
+        assertEquals(2, repaired.keyIds.toSet().size)
+        assertEquals(2, repaired.keyAts.size)
+        assertEquals(2, repaired.keySessions.size)
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))
