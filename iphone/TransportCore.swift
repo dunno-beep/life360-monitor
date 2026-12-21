@@ -403,3 +403,46 @@ enum LocationDiagnostic: String, CaseIterable {
         }
     }
 }
+
+/// Pure one-shot high-accuracy cadence state: Locate/Refresh temporarily raise
+/// accuracy, and completion/timeout always restores the previous cadence.
+final class LocationOneShotCore {
+    let baseAccuracy: Double
+    let highAccuracy: Double
+    let timeoutSeconds: Double
+    private(set) var accuracy: Double
+    private(set) var active = false
+    private(set) var token = 0
+    private(set) var startedAt = 0.0
+
+    init(baseAccuracy: Double, highAccuracy: Double, timeoutSeconds: Double = 12) {
+        self.baseAccuracy = baseAccuracy
+        self.highAccuracy = highAccuracy
+        self.timeoutSeconds = timeoutSeconds
+        self.accuracy = baseAccuracy
+    }
+
+    var cadenceRestored: Bool { !active && accuracy == baseAccuracy }
+
+    func begin(now: Double) -> Int {
+        token += 1
+        active = true
+        startedAt = now
+        accuracy = highAccuracy
+        return token
+    }
+
+    @discardableResult
+    func finish(token incoming: Int) -> Bool {
+        guard active, incoming == token else { return false }
+        active = false
+        accuracy = baseAccuracy
+        return true
+    }
+
+    @discardableResult
+    func timeout(token incoming: Int, now: Double) -> Bool {
+        guard active, incoming == token, now - startedAt >= timeoutSeconds else { return false }
+        return finish(token: incoming)
+    }
+}

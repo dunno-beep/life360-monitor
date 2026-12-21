@@ -337,5 +337,8 @@ ck "keyboard no silent cap" "! grep -q 'pending.count > 200' iphone/Keyboard.swi
 ck "keyboard durable json" "grep -q 'encodedState' iphone/KeyboardCore.swift && grep -q 'decodePending' iphone/KeyboardCore.swift && grep -q 'persistedJSON' iphone/Keyboard.swift"
 ck "relay keylog chronology persisted" "grep -q 'keyAts' server/server.js && grep -q 'keySessions' server/server.js && grep -q 'keyAts' android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'keySessions' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
 ck "dashboard keylog capture sort" "grep -q 'function keylogSort' server/public/index.html && grep -q 'keylogSort(state.log)' server/public/index.html && grep -q 'id:' server/public/index.html"
+ck "location per device" "grep -q 'var locState' server/public/index.html && grep -q 'LAST KNOWN LOCATION' server/public/index.html && grep -q 'locUpdateLayers' server/public/index.html"
+ck "location geocode guard" "grep -q 'isCurrent' server/public/index.html && grep -q 'locGeocodeSeq' server/public/index.html"
+ck "location one-shot diagnostics" "grep -q 'LocationOneShotCore' iphone/Engine.swift && grep -q 'locationPrecheckReason' iphone/Engine.swift && grep -q 'locationDiagnostic' iphone/Engine.swift && grep -q 'permission not Always' iphone/TransportCore.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

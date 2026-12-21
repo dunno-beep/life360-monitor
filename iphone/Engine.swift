@@ -404,6 +404,15 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private var speechStarted: Date?
     private var speechUntil: Date?
     private var lastSpeedAlert = Date(timeIntervalSince1970: 0)
+    private var lastLocationTimestamp = Date(timeIntervalSince1970: 0)
+    private let locationBaseAccuracy = kCLLocationAccuracyHundredMeters
+    private let locationHighAccuracy = kCLLocationAccuracyBest
+    private let locationBaseDistanceFilter = kCLDistanceFilterNone
+    private lazy var locationOneShot = LocationOneShotCore(baseAccuracy: locationBaseAccuracy,
+                                                          highAccuracy: locationHighAccuracy,
+                                                          timeoutSeconds: 12)
+    private var locationOneShotWork: DispatchWorkItem?
+    private var locationOneShotLabel = "Locate"
 
     var cameraPosition: AVCaptureDevice.Position = .back {
         didSet { if configured { swapCamera() } }
@@ -683,7 +692,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     private func startLocation() {
         location.delegate = self
-        location.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        location.desiredAccuracy = locationBaseAccuracy
+        location.distanceFilter = locationBaseDistanceFilter
         location.allowsBackgroundLocationUpdates = true
         location.showsBackgroundLocationIndicator = false
         location.pausesLocationUpdatesAutomatically = false
@@ -694,25 +704,68 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
-        guard Settings.shared.isOn(.location), Settings.shared.inWindow(), let l = locs.last else { return }
+        guard let l = locs.max(by: { $0.timestamp < $1.timestamp }) else { return }
+        if l.timestamp <= lastLocationTimestamp { return }
+        let oneShotActive = locationOneShot.active
+        let label = locationOneShotLabel
+        guard Settings.shared.isOn(.location) else {
+            if oneShotActive {
+                _ = locationOneShot.finish(token: locationOneShot.token)
+                restoreLocationCadence()
+                reportLocationDiagnostic(LocationDiagnostic.locationDisabled.message, label: label)
+            }
+            return
+        }
+        if oneShotActive {
+            guard completeLocationOneShot(l) else { return }
+        } else if !Settings.shared.inWindow() {
+            return
+        }
+        lastLocationTimestamp = l.timestamp
         let mph = max(l.speed, 0) * 2.23694
-        if mph > 25, Date().timeIntervalSince(lastSpeedAlert) > 120 {
-            lastSpeedAlert = Date()
+        if mph > 25, l.timestamp.timeIntervalSince(lastSpeedAlert) > 120 {
+            lastSpeedAlert = l.timestamp
             Relay.shared.sendJSON(["type": "alert", "title": "Driving",
                                    "reason": String(format: "%.0f mph", mph),
                                    "feature": "location", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
-                                   "at": Date().timeIntervalSince1970])
+                                   "at": l.timestamp.timeIntervalSince1970])
         }
         Outbox.shared.send(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
                             "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
-                            "t": Date().timeIntervalSince1970])
+                            "t": l.timestamp.timeIntervalSince1970])
     }
     func locationManager(_ m: CLLocationManager, didEnterRegion r: CLRegion) {
         geo("Arrived", r)
         if Settings.shared.isOn(.mic) { MicGate.shared.listen(seconds: 60) }
     }
     func locationManager(_ m: CLLocationManager, didExitRegion r: CLRegion)  { geo("Left", r) }
-    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { HealthMon.fail(.location, e.localizedDescription) }
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {
+        if locationOneShot.active {
+            let ns = e as NSError
+            let reason: String
+            if ns.code == CLError.denied.rawValue {
+                reason = locationPrecheckReason() ?? LocationDiagnostic.permissionNotAlways.message
+            } else if ns.code == CLError.network.rawValue {
+                reason = LocationDiagnostic.offline.message
+            } else {
+                reason = LocationDiagnostic.timeoutReason(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                                           background: UIApplication.shared.applicationState != .active,
+                                                           offline: !(Sock.shared.isUp || Mqtt.shared.isReady))
+            }
+            _ = locationOneShot.finish(token: locationOneShot.token)
+            restoreLocationCadence()
+            reportLocationDiagnostic(reason, label: locationOneShotLabel)
+        }
+        HealthMon.fail(.location, e.localizedDescription)
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        if locationOneShot.active, let reason = locationPrecheckReason() {
+            _ = locationOneShot.finish(token: locationOneShot.token)
+            restoreLocationCadence()
+            reportLocationDiagnostic(reason, label: locationOneShotLabel)
+        }
+    }
 
     private func geo(_ verb: String, _ r: CLRegion) {
         Relay.shared.sendJSON(["type": "alert", "title": "Geofence", "reason": "\(verb): \(r.identifier)",
@@ -752,15 +805,99 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
-    func locateNow() {
-        guard Settings.shared.isOn(.location) else { return }
-        location.desiredAccuracy = kCLLocationAccuracyBest
-        location.startUpdatingLocation()
-        Relay.shared.sendJSON(["type": "alert", "title": "Locating", "reason": "high accuracy 60s",
-                               "feature": "location", "ok": true, "at": Date().timeIntervalSince1970])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
-            self?.location.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    func refreshLocationFix() {
+        if let reason = locationPrecheckReason() {
+            reportLocationDiagnostic(reason, label: "Refresh")
+            return
         }
+        let status = location.authorizationStatus
+        let authorized = status == .authorizedAlways || status == .authorizedWhenInUse
+        guard RefreshCore.shouldRequestFix(locationEnabled: Settings.shared.isOn(.location), authorized: authorized) else {
+            reportLocationDiagnostic(locationPrecheckReason() ?? LocationDiagnostic.permissionNotAlways.message, label: "Refresh")
+            return
+        }
+        beginLocationOneShot(label: "Refresh")
+        location.requestLocation()
+    }
+
+    func locateNow() {
+        if let reason = locationPrecheckReason() {
+            reportLocationDiagnostic(reason, label: "Locate")
+            return
+        }
+        beginLocationOneShot(label: "Locate")
+        location.requestLocation()
+        Relay.shared.sendJSON(["type": "alert", "title": "Locating", "reason": "high accuracy one-shot",
+                               "feature": "location", "ok": true, "at": Date().timeIntervalSince1970])
+    }
+
+    private func locationAuthState(_ status: CLAuthorizationStatus) -> LocationAuthState {
+        switch status {
+        case .authorizedAlways: return .always
+        case .authorizedWhenInUse: return .whenInUse
+        case .denied: return .denied
+        case .restricted: return .restricted
+        default: return .notDetermined
+        }
+    }
+
+    private func locationPrecheckReason() -> String? {
+        let auth = locationAuthState(location.authorizationStatus)
+        if let reason = LocationDiagnostic.authReason(auth), auth != .whenInUse { return reason }
+        let precise = location.accuracyAuthorization == .fullAccuracy
+        return LocationDiagnostic.precheck(locationEnabled: Settings.shared.isOn(.location),
+                                           servicesEnabled: CLLocationManager.locationServicesEnabled(),
+                                           auth: auth, precise: precise)
+    }
+
+    private func beginLocationOneShot(label: String) {
+        let token = locationOneShot.begin(now: Date().timeIntervalSince1970)
+        locationOneShotLabel = label
+        location.desiredAccuracy = locationOneShot.accuracy
+        location.distanceFilter = kCLDistanceFilterNone
+        locationOneShotWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.locationOneShot.timeout(token: token, now: Date().timeIntervalSince1970) else { return }
+            self.restoreLocationCadence()
+            let reason = LocationDiagnostic.timeoutReason(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                                           background: UIApplication.shared.applicationState != .active,
+                                                           offline: !(Sock.shared.isUp || Mqtt.shared.isReady))
+            self.reportLocationDiagnostic(reason, label: self.locationOneShotLabel)
+        }
+        locationOneShotWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + locationOneShot.timeoutSeconds, execute: work)
+    }
+
+    private func restoreLocationCadence() {
+        locationOneShotWork?.cancel(); locationOneShotWork = nil
+        location.desiredAccuracy = locationBaseAccuracy
+        location.distanceFilter = locationBaseDistanceFilter
+        if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+    }
+
+    @discardableResult
+    private func completeLocationOneShot(_ l: CLLocation) -> Bool {
+        guard locationOneShot.active else { return false }
+        guard Date().timeIntervalSince(l.timestamp) < 60 else {
+            _ = locationOneShot.finish(token: locationOneShot.token)
+            restoreLocationCadence()
+            reportLocationDiagnostic(LocationDiagnostic.staleOnly.message, label: locationOneShotLabel)
+            return false
+        }
+        guard locationOneShot.finish(token: locationOneShot.token) else { return false }
+        restoreLocationCadence()
+        return true
+    }
+
+    private func reportLocationDiagnostic(_ reason: String, label: String) {
+        let msg = "\(label): \(reason)"
+        Diag.log("location unavailable \(msg)")
+        HealthMon.fail(.location, reason)
+        Relay.shared.sendJSON(["type": "alert", "title": "Location unavailable", "reason": msg,
+                               "feature": "location", "ok": false, "push": Settings.shared.isOn(.pushAlerts),
+                               "at": Date().timeIntervalSince1970])
+        Relay.shared.sendJSON(["type": "locationDiagnostic", "ok": false, "label": label, "reason": reason,
+                               "at": Date().timeIntervalSince1970])
     }
 
     private func cameraLive(_ on: Bool, _ reason: String = "") {
