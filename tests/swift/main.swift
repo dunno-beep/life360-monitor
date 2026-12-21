@@ -286,7 +286,7 @@ let upFlow = UpdateFlow(currentBuild: 211,
 upFlow.run(.manualCheckTap)
 check(upFetch == 1 && upPrompt == 0 && upInstall == 0 && upFlow.pendingRemote == 0,
       "manual check reports up to date without prompt or install")
-let failedCheck = UpdateFlow(currentBuild: 209, fetch: { nil }, prompt: { _ in }, install: { _ in })
+let failedCheck = UpdateFlow(currentBuild: 209, fetch: { nil }, prompt: { _ in }, install: { })
 failedCheck.run(.manualCheckTap)
 check(failedCheck.fetchCalls == 1 && failedCheck.promptCalls == 0 && failedCheck.installCalls == 0,
       "malformed manual check does not prompt or install")

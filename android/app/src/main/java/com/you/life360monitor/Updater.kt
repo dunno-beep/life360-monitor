@@ -28,7 +28,7 @@ internal fun parseChannel(text: String?): Int? {
     return if (n in 1..999_999_999) n else null
 }
 
-internal enum class UpdateTrigger { LAUNCH, RESUME, TIMER, BACKGROUND, MANUAL_CHECK_TAP, CONFIRMATION }
+enum class UpdateTrigger { LAUNCH, RESUME, TIMER, BACKGROUND, MANUAL_CHECK_TAP, CONFIRMATION }
 
 internal enum class UpdateEffect { NONE, CHECK_METADATA, DOWNLOAD_INSTALL }
 
