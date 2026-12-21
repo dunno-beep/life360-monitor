@@ -158,6 +158,36 @@ class RuntimeLogicTest {
         assertEquals("", r.health.optString("camera"))
     }
 
+    @Test fun relayLifecycleReachesReadyWithoutAnyWebView() {
+        val lc = RelayLifecycle()
+        assertFalse("not ready before service starts", lc.ready())
+        lc.onServiceCreated()
+        assertFalse("not ready before relay listener binds", lc.ready())
+        lc.onServerStarted()
+        assertTrue("relay reaches ready without a WebView", lc.ready())
+        assertFalse("ready does not require a WebView", lc.webViewAttachedNow())
+        assertTrue("foreground service is active", lc.serviceActiveNow())
+        lc.onWebViewAttached()
+        lc.onWebViewDetached()
+        assertTrue("WebView attach/detach cycles do not flap readiness", lc.ready())
+    }
+
+    @Test fun relayLifecycleSurvivesActivityStopAndDestroy() {
+        val lc = RelayLifecycle()
+        lc.onServiceCreated()
+        lc.onServerStarted()
+        lc.onWebViewAttached()
+        lc.onActivityStopped()
+        assertTrue("relay stays ready after activity onStop", lc.ready())
+        assertTrue("foreground service survives activity stop", lc.serviceActiveNow())
+        lc.onWebViewDetached()
+        lc.onActivityDestroyed()
+        assertTrue("relay stays ready after activity/WebView destruction", lc.ready())
+        assertEquals(2, lc.activityStopsCount())
+        lc.onServiceDestroyed()
+        assertFalse("only service destruction clears readiness", lc.ready())
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))

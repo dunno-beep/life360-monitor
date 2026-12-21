@@ -330,5 +330,7 @@ ck "keylog full 2000 chars" "grep -q 'white-space:pre-wrap' server/public/index.
 ck "keylog rows carry kind" "grep -q \"row.kind = 'key'\" server/public/index.html && grep -q \"kind === 'key'\" server/public/index.html"
 ck "keylog dedupe by key" "grep -q 'function logKey' server/public/index.html"
 ck "keylog keeps emoji" "grep -q 'Noto Color Emoji' server/public/index.html"
+ck "relay lifecycle tests" "grep -q 'relayLifecycleReachesReadyWithoutAnyWebView' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'relayLifecycleSurvivesActivityStopAndDestroy' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
+ck "relay ready ignores webview" "grep -q 'fun ready(): Boolean = serviceActive && serverBound' android/app/src/main/java/com/you/life360monitor/RelayLifecycle.kt && grep -q 'fun ready(): Boolean = instance?.isReady() == true' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -E 'fun (ready|isReady)\(\): Boolean =.*[Ww]eb[Vv]iew' android/app/src/main/java/com/you/life360monitor/RelayService.kt android/app/src/main/java/com/you/life360monitor/RelayLifecycle.kt && grep -q 'RelayService.onWebViewAttached' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'RelayService.onActivityStopped' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

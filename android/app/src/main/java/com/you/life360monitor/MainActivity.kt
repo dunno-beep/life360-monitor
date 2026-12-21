@@ -159,7 +159,7 @@ class MainActivity : Activity() {
     w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
     web = w
     setContentView(w)
-    RelayService.webView = w
+    RelayService.onWebViewAttached(w)
     h.post(drain)
     if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
       h.postDelayed({ Updater.check(this, false) }, 8000)
@@ -179,6 +179,11 @@ class MainActivity : Activity() {
     } catch (e: Exception) {}
   }
 
+  override fun onStop() {
+    super.onStop()
+    RelayService.onActivityStopped()
+  }
+
   override fun onBackPressed() {
     val w = web
     if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
@@ -187,6 +192,8 @@ class MainActivity : Activity() {
   override fun onDestroy() {
     h.removeCallbacks(drain)
     if (RelayService.webView === web) RelayService.webView = null
+    RelayService.onWebViewDetached(web)
+    RelayService.onActivityDestroyed()
     web = null
     super.onDestroy()
   }
