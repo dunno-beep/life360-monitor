@@ -21,8 +21,8 @@ struct CallAudioCore {
     private(set) var restorePending = false
 
     var hasActiveCall: Bool { !activeCalls.isEmpty }
-    var shouldSuppressAudioSession: Bool { hasActiveCall }
-    var shouldSuppressMicStart: Bool { hasActiveCall }
+    var shouldSuppressAudioSession: Bool { hasActiveCall || restorePending }
+    var shouldSuppressMicStart: Bool { hasActiveCall || restorePending }
     var isRecordingCall: Bool { recordingCallID != nil }
 
     mutating func beginCall(id: String, mode: MicMode, listening: Bool, manualStop: Bool) -> Bool {
