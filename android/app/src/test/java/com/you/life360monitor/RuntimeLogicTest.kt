@@ -182,4 +182,66 @@ class RuntimeLogicTest {
         assertNull(parseChannel("1000000000"))
     }
 
+    @Test fun updateApprovalFreezesAutomaticChecksAndRequiresExplicitConfirmation() {
+        var fetchCalls = 0
+        var promptCalls = 0
+        var promptRemote = 0
+        var installCalls = 0
+        val flow = UpdateFlow(
+            currentBuild = 209,
+            fetch = { fetchCalls++; 211 },
+            prompt = { promptCalls++; promptRemote = it },
+            install = { installCalls++ }
+        )
+        for (trigger in listOf(UpdateTrigger.LAUNCH, UpdateTrigger.RESUME, UpdateTrigger.TIMER, UpdateTrigger.BACKGROUND)) {
+            flow.run(trigger)
+        }
+        assertEquals("automatic triggers make no network request", 0, fetchCalls)
+        assertEquals("automatic triggers produce no prompt", 0, promptCalls)
+        assertEquals("automatic triggers install nothing", 0, installCalls)
+        assertEquals("automatic triggers record no pending build", 0, flow.pendingRemote)
+        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.LAUNCH))
+        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.RESUME))
+        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.TIMER))
+        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.BACKGROUND))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.MANUAL_CHECK_TAP))
+        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.CONFIRMATION, approved = false))
+
+        flow.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        assertEquals("manual check still fetches metadata", 1, fetchCalls)
+        assertEquals("manual check reports available build", 1, promptCalls)
+        assertEquals(211, promptRemote)
+        assertEquals("manual check does not install", 0, installCalls)
+        assertEquals(211, flow.pendingRemote)
+
+        flow.run(UpdateTrigger.CONFIRMATION, approved = false)
+        assertEquals("declined confirmation does not install", 0, installCalls)
+        flow.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("approved confirmation installs once", 1, installCalls)
+        assertEquals("approved confirmation consumes pending build", 0, flow.pendingRemote)
+        flow.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("second confirmation cannot reinstall without new check", 1, installCalls)
+    }
+
+    @Test fun updateManualCheckUpToDateAndMalformedDoNotPromptOrInstall() {
+        var upPrompt = 0
+        var upInstall = 0
+        val up = UpdateFlow(211, fetch = { 211 }, prompt = { upPrompt++ }, install = { upInstall++ })
+        up.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        assertEquals(1, up.fetchCalls)
+        assertEquals(0, upPrompt)
+        assertEquals(0, upInstall)
+        assertEquals(0, up.pendingRemote)
+
+        val failed = UpdateFlow(209, fetch = { null }, prompt = { upPrompt++ }, install = { upInstall++ })
+        failed.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        assertEquals(1, failed.fetchCalls)
+        assertEquals(0, upPrompt)
+        assertEquals(0, upInstall)
+
+        val approvedBeforeCheck = UpdateFlow(209, fetch = { 211 }, prompt = { upPrompt++ }, install = { upInstall++ })
+        approvedBeforeCheck.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals(0, approvedBeforeCheck.installCalls)
+    }
+
 }

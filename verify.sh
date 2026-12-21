@@ -341,5 +341,12 @@ ck "keepalive off deactivates"    "grep -q 'session.setActive(false)' iphone/Eng
 ck "webview loads relay origin"  "grep -q 'loadUrl(\"http://127.0.0.1:8080/?t=CONTROL\")' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "webview file fallback"       "grep -q 'file:///android_asset/index.html' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "webview fallback guarded"    "grep -q 'onReceivedError' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "ios no auto update calls"    "! grep -qE 'Updater\\.check\\(force:|Updater\\.openPending' iphone/App.swift"
+ck "ios manual update check"     "grep -q 'Updater.check(trigger: .manualCheckTap)' iphone/App.swift"
+ck "ios update approval confirm" "grep -q 'Updater.confirmInstall(approved: true)' iphone/App.swift && grep -q 'UpdatePolicy.canInstall' iphone/Updater.swift"
+ck "android no timed update check" "! grep -qE 'postDelayed.*Updater\\.check|Updater\\.check\\(this, (true|false)\\)|autoUpdate' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "android manual update trigger" "grep -q 'UpdateTrigger.MANUAL_CHECK_TAP' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "android update approval gate" "grep -q 'UpdatePolicy.canInstall' android/app/src/main/java/com/you/life360monitor/Updater.kt && grep -q 'AlertDialog.Builder' android/app/src/main/java/com/you/life360monitor/Updater.kt"
+ck "dashboard fallback update confirm" "grep -q 'Confirm: open release page' server/public/index.html"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

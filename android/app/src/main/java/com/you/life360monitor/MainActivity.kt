@@ -27,7 +27,6 @@ class MainActivity : Activity() {
 
   private var web: WebView? = null
   private var fellBackToAsset = false
-  private val rel = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
 
   inner class Bridge {
     @JavascriptInterface fun send(s: String) { RelayService.instance?.send(s) }
@@ -58,7 +57,7 @@ class MainActivity : Activity() {
     }
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
-    @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }
+    @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, UpdateTrigger.MANUAL_CHECK_TAP) }
     @JavascriptInterface fun openDownloads() {
       for (u in listOf(
         "content://com.android.externalstorage.documents/document/primary%3ADownload%2Flife360",
@@ -73,30 +72,6 @@ class MainActivity : Activity() {
 
   private fun buildStamp(): String {
     return try { assets.open("version.txt").bufferedReader().readText().trim() } catch (e: Exception) { "dev" }
-  }
-
-  private fun doUpdateLegacy() {
-    var msg: String
-    try {
-      val mine = buildStamp()
-      val remote = parseChannel(URL(rel + "version.txt").openStream().bufferedReader().readText())
-      if (remote == null || remote <= (parseChannel(mine) ?: 0)) {
-        msg = "up to date " + mine.take(7)
-      } else {
-        val bytes = URL(rel + "life360-monitor.apk").openStream().use { it.readBytes() }
-        val uri = write("life360-monitor.apk", bytes, "application/vnd.android.package-archive")
-        msg = "got " + (bytes.size / 1024) + "k - tap install"
-        if (uri != null) {
-          val i = Intent(Intent.ACTION_VIEW)
-          i.setDataAndType(uri, "application/vnd.android.package-archive")
-          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          startActivity(i)
-        }
-      }
-    } catch (e: Exception) { msg = "update failed: " + e.message }
-    val m = msg
-    web?.post { web?.evaluateJavascript("window.__upd(" + JSONObject.quote(m) + ")", null) }
   }
 
   private fun write(name: String, bytes: ByteArray, mime: String, sub: String = "pics"): Uri? = Saver.save(this, name, bytes, mime, sub)
@@ -172,9 +147,6 @@ class MainActivity : Activity() {
     setContentView(w)
     RelayService.webView = w
     h.post(drain)
-    if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
-      h.postDelayed({ Updater.check(this, false) }, 8000)
-    }
     val perms = mutableListOf<String>()
     if (Build.VERSION.SDK_INT >= 33) perms += android.Manifest.permission.POST_NOTIFICATIONS
     perms += "com.termux.permission.RUN_COMMAND"
@@ -230,7 +202,7 @@ class MainActivity : Activity() {
           writeB64(safe, o.getString("b64"), "audio/wav", "clips")
         }
         "notify" -> post(o.optString("title"), o.optString("body"))
-        "update" -> Updater.check(this, true)
+        "update" -> Updater.check(this, UpdateTrigger.MANUAL_CHECK_TAP)
         else -> RelayService.instance?.send(s)
       }
     } catch (e: Exception) { }

@@ -243,4 +243,51 @@ check(MicDisarm.release(shouldRun: false, cooldownActive: true) == true, "mic re
 check(MicDisarm.cooldownActive(now: 1000, lastTrigger: 980, cooldown: 30) == true, "mic cooldown active")
 check(MicDisarm.cooldownActive(now: 1000, lastTrigger: 960, cooldown: 30) == false, "mic cooldown expired")
 check(MicDisarm.cooldownActive(now: 1000, lastTrigger: 0, cooldown: 0) == false, "mic cooldown zero")
+
+// Update approval freeze: automatic paths never fetch/prompt/install; manual check only reports;
+// installation happens only after explicit approval.
+var autoFetch = 0, autoPrompt = 0, autoInstall = 0, autoPromptRemote = 0
+let autoFlow = UpdateFlow(currentBuild: 209,
+                          fetch: { autoFetch += 1; return 211 },
+                          prompt: { autoPrompt += 1; autoPromptRemote = $0 },
+                          install: { autoInstall += 1 })
+for trigger in [UpdateTrigger.launch, .resume, .timer, .background] {
+    autoFlow.run(trigger)
+}
+check(autoFetch == 0, "automatic update triggers make no network request")
+check(autoPrompt == 0, "automatic update triggers produce no prompt")
+check(autoInstall == 0, "automatic update triggers install nothing")
+check(autoFlow.pendingRemote == 0, "automatic update triggers record no pending build")
+check(UpdatePolicy.effect(.manualCheckTap) == .checkMetadata, "manual tap only checks metadata")
+check(UpdatePolicy.effect(.launch) == .none && UpdatePolicy.effect(.resume) == .none &&
+      UpdatePolicy.effect(.timer) == .none && UpdatePolicy.effect(.background) == .none,
+      "automatic triggers have no update effect")
+check(UpdatePolicy.effect(.confirmation, approved: false) == .none, "unapproved confirmation has no effect")
+
+autoFlow.run(.manualCheckTap)
+check(autoFetch == 1, "manual check still fetches version metadata")
+check(autoPrompt == 1 && autoPromptRemote == 211, "manual check reports available build")
+check(autoInstall == 0, "manual check does not install or open installer")
+check(autoFlow.pendingRemote == 211, "manual check remembers pending build")
+
+autoFlow.run(.confirmation, approved: false)
+check(autoInstall == 0, "declined confirmation does not install")
+autoFlow.run(.confirmation, approved: true)
+check(autoInstall == 1, "approved confirmation installs once")
+check(autoFlow.pendingRemote == 0, "approved confirmation consumes pending build")
+autoFlow.run(.confirmation, approved: true)
+check(autoInstall == 1, "second confirmation cannot reinstall without a new approved check")
+
+var upFetch = 0, upPrompt = 0, upInstall = 0
+let upFlow = UpdateFlow(currentBuild: 211,
+                        fetch: { upFetch += 1; return 211 },
+                        prompt: { _ in upPrompt += 1 },
+                        install: { upInstall += 1 })
+upFlow.run(.manualCheckTap)
+check(upFetch == 1 && upPrompt == 0 && upInstall == 0 && upFlow.pendingRemote == 0,
+      "manual check reports up to date without prompt or install")
+let failedCheck = UpdateFlow(currentBuild: 209, fetch: { nil }, prompt: { _ in }, install: { _ in })
+failedCheck.run(.manualCheckTap)
+check(failedCheck.fetchCalls == 1 && failedCheck.promptCalls == 0 && failedCheck.installCalls == 0,
+      "malformed manual check does not prompt or install")
 print("swift transport tests passed: \(passed) checks")

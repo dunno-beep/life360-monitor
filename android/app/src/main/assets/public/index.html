@@ -166,8 +166,7 @@ var B = window.Android || {
   saveB64: function (n, b) { return browserSave(n, 'data:image/jpeg;base64,' + b); },
   saveClip: function (n, b) { return browserSave(n, 'data:audio/wav;base64,' + b); },
   notify: function (t, b) { window.__out.push({ __native: 'notify', title: t, body: b }); },
-  version: function () { return 'native'; },
-  checkUpdate: function () { window.__out.push({ __native: 'update' }); }
+  version: function () { return 'native'; }
 };
 var TOK = (function () { try { var u = new URLSearchParams(location.search).get('t'); if (u) { localStorage.setItem('l360.tok', u); return u; } } catch (e) {} return localStorage.getItem('l360.tok') || ''; })();
 if (!TOK && window.Android && window.Android.token) TOK = window.Android.token();
@@ -1325,6 +1324,7 @@ if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank');
 var platform = /iPad|iPhone|iPod/.test(navigator.userAgent || '') ? 'ios' : (/Android/i.test(navigator.userAgent || '') ? 'android' : 'web');
 var updateBtn = document.getElementById('update');
 if (updateBtn) updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
+var updateArm = false;
 document.getElementById('update').onclick = function () {
   if (B && B.checkUpdate) {
     setStatus('checking...');
@@ -1332,6 +1332,14 @@ document.getElementById('update').onclick = function () {
     return;
   }
   var fallback = platform === 'android' ? 'https://github.com/dunno-beep/life360-monitor/releases/latest' : 'https://dunno-beep.github.io/life360-monitor/';
+  if (!updateArm) {
+    updateArm = true;
+    if (updateBtn) updateBtn.textContent = 'Confirm: open release page';
+    setStatus('tap update again to confirm opening release page');
+    return;
+  }
+  updateArm = false;
+  if (updateBtn) updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
   if (!safeFallbackNav(fallback)) setStatus('update unavailable');
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
