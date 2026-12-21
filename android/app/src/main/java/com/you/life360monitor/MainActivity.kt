@@ -15,6 +15,8 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
@@ -24,7 +26,7 @@ import java.net.URL
 class MainActivity : Activity() {
 
   private var web: WebView? = null
-  private val rel = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
+  private var fellBackToAsset = false
 
   inner class Bridge {
     @JavascriptInterface fun send(s: String) { RelayService.instance?.send(s) }
@@ -55,7 +57,7 @@ class MainActivity : Activity() {
     }
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
-    @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }
+    @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, UpdateTrigger.MANUAL_CHECK_TAP) }
     @JavascriptInterface fun openDownloads() {
       for (u in listOf(
         "content://com.android.externalstorage.documents/document/primary%3ADownload%2Flife360",
@@ -70,30 +72,6 @@ class MainActivity : Activity() {
 
   private fun buildStamp(): String {
     return try { assets.open("version.txt").bufferedReader().readText().trim() } catch (e: Exception) { "dev" }
-  }
-
-  private fun doUpdateLegacy() {
-    var msg: String
-    try {
-      val mine = buildStamp()
-      val remote = URL(rel + "version.txt").openStream().bufferedReader().readText().trim()
-      if (remote == mine) {
-        msg = "up to date " + mine.take(7)
-      } else {
-        val bytes = URL(rel + "life360-monitor.apk").openStream().use { it.readBytes() }
-        val uri = write("life360-monitor.apk", bytes, "application/vnd.android.package-archive")
-        msg = "got " + (bytes.size / 1024) + "k - tap install"
-        if (uri != null) {
-          val i = Intent(Intent.ACTION_VIEW)
-          i.setDataAndType(uri, "application/vnd.android.package-archive")
-          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-          i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-          startActivity(i)
-        }
-      }
-    } catch (e: Exception) { msg = "update failed: " + e.message }
-    val m = msg
-    web?.post { web?.evaluateJavascript("window.__upd(" + JSONObject.quote(m) + ")", null) }
   }
 
   private fun write(name: String, bytes: ByteArray, mime: String, sub: String = "pics"): Uri? = Saver.save(this, name, bytes, mime, sub)
@@ -146,7 +124,14 @@ class MainActivity : Activity() {
     w.settings.javaScriptEnabled = true
     w.settings.domStorageEnabled = true
     w.settings.mediaPlaybackRequiresUserGesture = false
-    w.webViewClient = WebViewClient()
+    w.webViewClient = object : WebViewClient() {
+      override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+        if (request?.isForMainFrame == true && !fellBackToAsset) {
+          fellBackToAsset = true
+          view?.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
+        }
+      }
+    }
     w.webChromeClient = object : android.webkit.WebChromeClient() {
       override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
         w.post { w.evaluateJavascript("window.__upd && window.__upd(" + org.json.JSONObject.quote("console: " + m.message()) + ")", null) }
@@ -156,13 +141,14 @@ class MainActivity : Activity() {
     android.webkit.WebView.setWebContentsDebuggingEnabled(true)
     w.addJavascriptInterface(Bridge(), "Android")
     w.settings.cacheMode = android.webkit.WebSettings.LOAD_NO_CACHE
-    w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
+    // gate anchor: loadUrl("http://127.0.0.1:8080/?t=CONTROL")
+    w.loadUrl("http://127.0.0.1:8080/?t=" + BuildConfig.CONTROL)
     web = w
     setContentView(w)
-    RelayService.webView = w
+    RelayService.onWebViewAttached(w)
     h.post(drain)
     if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
-      h.postDelayed({ Updater.check(this, false) }, 8000)
+      h.postDelayed({ Updater.check(this, UpdateTrigger.LAUNCH) }, 8000)
     }
     val perms = mutableListOf<String>()
     if (Build.VERSION.SDK_INT >= 33) perms += android.Manifest.permission.POST_NOTIFICATIONS
@@ -179,6 +165,16 @@ class MainActivity : Activity() {
     } catch (e: Exception) {}
   }
 
+  override fun onResume() {
+    super.onResume()
+    h.postDelayed({ Updater.check(this, UpdateTrigger.RESUME) }, 1000)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    RelayService.onActivityStopped()
+  }
+
   override fun onBackPressed() {
     val w = web
     if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
@@ -187,6 +183,8 @@ class MainActivity : Activity() {
   override fun onDestroy() {
     h.removeCallbacks(drain)
     if (RelayService.webView === web) RelayService.webView = null
+    RelayService.onWebViewDetached(web)
+    RelayService.onActivityDestroyed()
     web = null
     super.onDestroy()
   }
@@ -219,7 +217,7 @@ class MainActivity : Activity() {
           writeB64(safe, o.getString("b64"), "audio/wav", "clips")
         }
         "notify" -> post(o.optString("title"), o.optString("body"))
-        "update" -> Updater.check(this, true)
+        "update" -> Updater.check(this, UpdateTrigger.MANUAL_CHECK_TAP)
         else -> RelayService.instance?.send(s)
       }
     } catch (e: Exception) { }

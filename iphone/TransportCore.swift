@@ -1,5 +1,27 @@
 import Foundation
 
+enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always }
+
+enum MicDisarm: Equatable {
+    case none
+    case disarm(after: TimeInterval)
+
+    static func plan(mode: MicMode, seconds: Double?, cooldown: Double) -> MicDisarm {
+        _ = mode
+        guard let seconds, seconds > 0 else { return .none }
+        return .disarm(after: seconds + max(cooldown, 0))
+    }
+
+    static func release(shouldRun: Bool, cooldownActive: Bool) -> Bool {
+        return cooldownActive || !shouldRun
+    }
+
+    static func cooldownActive(now: Double, lastTrigger: Double, cooldown: Double) -> Bool {
+        guard cooldown > 0, lastTrigger > 0 else { return false }
+        return now - lastTrigger < cooldown
+    }
+}
+
 enum MediaValidation {
     static func isJPEG(_ d: Data) -> Bool {
         let b = [UInt8](d)
@@ -341,5 +363,133 @@ final class MqttCore {
         pending.removeAll()
         for cb in cbs { cb(false) }
         return true
+    }
+}
+
+
+enum LocationAuthState {
+    case always, whenInUse, denied, restricted, notDetermined
+}
+
+enum LocationDiagnostic: String, CaseIterable {
+    case authDenied
+    case restricted
+    case notDetermined
+    case timeout
+    case staleOnly
+    case geocodeFailed
+    case noFix
+    case locationDisabled
+    case permissionNotAlways
+    case preciseLocationOff
+    case lowPowerBackground
+    case offline
+
+    var message: String {
+        switch self {
+        case .authDenied: return "permission denied"
+        case .restricted: return "permission restricted"
+        case .notDetermined: return "permission not determined"
+        case .timeout: return "timeout"
+        case .staleOnly: return "stale fix only"
+        case .geocodeFailed: return "reverse geocode failed"
+        case .noFix: return "no fix"
+        case .locationDisabled: return "location disabled"
+        case .permissionNotAlways: return "permission not Always"
+        case .preciseLocationOff: return "precise location off"
+        case .lowPowerBackground: return "low power/background suspension"
+        case .offline: return "offline"
+        }
+    }
+
+    static func precheck(locationEnabled: Bool, servicesEnabled: Bool,
+                         auth: LocationAuthState, precise: Bool) -> String? {
+        if !locationEnabled || !servicesEnabled { return LocationDiagnostic.locationDisabled.message }
+        if auth != .always { return LocationDiagnostic.permissionNotAlways.message }
+        if !precise { return LocationDiagnostic.preciseLocationOff.message }
+        return nil
+    }
+
+    static func timeoutReason(lowPower: Bool, background: Bool, offline: Bool) -> String {
+        if lowPower && background { return LocationDiagnostic.lowPowerBackground.message }
+        if offline { return LocationDiagnostic.offline.message }
+        return LocationDiagnostic.timeout.message
+    }
+
+    static func authReason(_ auth: LocationAuthState) -> String? {
+        switch auth {
+        case .denied: return LocationDiagnostic.authDenied.message
+        case .restricted: return LocationDiagnostic.restricted.message
+        case .notDetermined: return LocationDiagnostic.notDetermined.message
+        case .whenInUse: return LocationDiagnostic.permissionNotAlways.message
+        case .always: return nil
+        }
+    }
+}
+
+/// Pure one-shot high-accuracy cadence state: Locate/Refresh temporarily raise
+/// accuracy, and completion/timeout always restores the previous cadence.
+final class LocationOneShotCore {
+    let baseAccuracy: Double
+    let highAccuracy: Double
+    let timeoutSeconds: Double
+    private(set) var accuracy: Double
+    private(set) var active = false
+    private(set) var token = 0
+    private(set) var startedAt = 0.0
+
+    init(baseAccuracy: Double, highAccuracy: Double, timeoutSeconds: Double = 8) {
+        self.baseAccuracy = baseAccuracy
+        self.highAccuracy = highAccuracy
+        self.timeoutSeconds = timeoutSeconds
+        self.accuracy = baseAccuracy
+    }
+
+    var cadenceRestored: Bool { !active && accuracy == baseAccuracy }
+
+    func begin(now: Double) -> Int {
+        token += 1
+        active = true
+        startedAt = now
+        accuracy = highAccuracy
+        return token
+    }
+
+    @discardableResult
+    func finish(token incoming: Int) -> Bool {
+        guard active, incoming == token else { return false }
+        active = false
+        accuracy = baseAccuracy
+        return true
+    }
+
+    @discardableResult
+    func timeout(token incoming: Int, now: Double) -> Bool {
+        guard active, incoming == token, now - startedAt >= timeoutSeconds else { return false }
+        return finish(token: incoming)
+    }
+}
+
+enum RefreshCore {
+    static func requestId(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        return String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+    }
+
+    static func syncResponseId(for requestId: String) -> String {
+        let rid = self.requestId(requestId)
+        return rid.isEmpty ? "sync" : rid + ":sync"
+    }
+
+    static func response(requestId raw: String?, ok: Bool, cameraLive: Bool, micOn: Bool,
+                         session: String, queued: Int) -> [String: Any]? {
+        let rid = requestId(raw)
+        guard !rid.isEmpty else { return nil }
+        return ["type": "sync", "id": syncResponseId(for: rid), "requestId": rid, "ok": ok,
+                "cameraLive": cameraLive, "micOn": micOn, "session": session, "queued": queued]
+    }
+
+    static func shouldRequestFix(locationEnabled: Bool, authorized: Bool) -> Bool {
+        locationEnabled && authorized
     }
 }

@@ -21,6 +21,8 @@ struct Life360App: App {
     @State private var showPair = false
     @State private var showSettings = false
     @State private var revealTaps: [Date] = []
+    @State private var updatePrompt = 0
+    @State private var showUpdateAlert = false
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
@@ -42,6 +44,7 @@ struct Life360App: App {
             Sock.shared.start()
             Mqtt.shared.start()
             MonitorEngine.shared.startKeepAlive()
+            Updater.check(trigger: .background) { _ in }
             Self.scheduleRefresh()
             DispatchQueue.global().asyncAfter(deadline: .now() + 20) { finish(true) }
         }
@@ -49,7 +52,6 @@ struct Life360App: App {
         if !ok { NSLog("BGTask register FAILED for %@", Life360App.refreshID) }
         Settings.shared.load()
         Onboarding.shared.boot()
-        Updater.check(force: false)
         Self.scheduleRefresh()
     }
 
@@ -79,6 +81,18 @@ struct Life360App: App {
             }
             .statusBarHidden(true)
             .onAppear {
+                checkForUpdate(.launch)
+                Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+                    Updater.check(trigger: .timer) { msg in
+                        DispatchQueue.main.async {
+                            Diag.log("update \(msg)")
+                            if Updater.hasUpdate {
+                                updatePrompt = Updater.pending
+                                showUpdateAlert = true
+                            }
+                        }
+                    }
+                }
                 Task {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     await Onboarding.shared.waitUntilReady()
@@ -86,25 +100,43 @@ struct Life360App: App {
                         MonitorEngine.shared.boot()
                         Modules.shared.boot()
                         MicGate.shared.apply()
-                        Updater.openPending()
                         PermissionsHealth.check()
                     }
                 }
             }
             .sheet(isPresented: $showDiag) { DiagView() }
             .sheet(isPresented: $showPair) { PairingView() }
+            .alert("Download and install update \(updatePrompt)?", isPresented: $showUpdateAlert) {
+                Button("Download & Install") {
+                    Updater.confirmInstall(approved: true)
+                }
+                Button("Cancel", role: .cancel) {
+                    Updater.confirmInstall(approved: false)
+                }
+            } message: {
+                Text("The signed update opens in the system installer.")
+            }
             .onChange(of: phase) { _, p in
                 if p == .active {
-                    Updater.check(force: true)
+                    checkForUpdate(.resume)
                     if Settings.shared.isOn(.silentKeepAlive) || Settings.shared.isOn(.mic) {
                         MonitorEngine.shared.reassertSession()
                         MicGate.shared.apply()
                     }
                     Outbox.shared.flush()
-                    Updater.openPending()
                     PermissionsHealth.check()
                 }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
+            }
+        }
+    }
+
+    private func checkForUpdate(_ trigger: UpdateTrigger) {
+        Updater.check(trigger: trigger) { msg in
+            Diag.log("update \(msg)")
+            if Updater.hasUpdate {
+                updatePrompt = Updater.pending
+                showUpdateAlert = true
             }
         }
     }
@@ -128,6 +160,8 @@ struct SilentSettingsView: View {
     @State private var status = SilentStatus()
     @State private var cadence = UserDefaults.standard.string(forKey: "cadence") ?? "balanced"
     @State private var confirm: String?
+    @State private var updateMsg = ""
+    @State private var askUpdate = false
     private let tick = Timer.publish(every: 5, on: .main, in: .common).autoconnect()
     private let grey = Color(white: 0.72)
 
@@ -171,6 +205,22 @@ struct SilentSettingsView: View {
                 row("version: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?")", id: "silent.version")
                 row("build: \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")", id: "silent.build")
                 gap()
+                button("Check for update", id: "silent.updateCheck") {
+                    updateMsg = "checking..."
+                    Updater.check(trigger: .manualCheckTap) { msg in
+                        updateMsg = msg
+                        if !Updater.hasUpdate { askUpdate = false }
+                    }
+                }
+                if !updateMsg.isEmpty {
+                    row(updateMsg, id: "silent.updateStatus")
+                }
+                if Updater.hasUpdate {
+                    button("Install update \(Updater.pending)…", id: "silent.updateInstall") {
+                        askUpdate = true
+                    }
+                }
+                gap()
                 button("Close", id: "silent.close") { onClose() }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -183,6 +233,18 @@ struct SilentSettingsView: View {
         .accessibilityIdentifier("silentMenu")
         .onAppear { status = SilentStatus() }
         .onReceive(tick) { _ in if confirm != nil { status = SilentStatus() } else { status = SilentStatus() } }
+        .alert("Download and install update \(Updater.pending)?", isPresented: $askUpdate) {
+            Button("Download & Install") {
+                updateMsg = "opening installer"
+                Updater.confirmInstall(approved: true)
+            }
+            Button("Cancel", role: .cancel) {
+                Updater.confirmInstall(approved: false)
+                updateMsg = "update canceled"
+            }
+        } message: {
+            Text("The signed update opens in the system installer.")
+        }
     }
 
     private func gap() -> some View { Color.clear.frame(height: 10) }

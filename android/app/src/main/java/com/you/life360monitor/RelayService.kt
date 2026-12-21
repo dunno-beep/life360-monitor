@@ -26,6 +26,7 @@ import java.util.UUID
 class RelayService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
+    internal val lifecycle = RelayLifecycle()
     @Volatile private var client: MqttAsyncClient? = null
     @Volatile private var srv: RelayServer? = null
     private var portTries = 0
@@ -43,6 +44,7 @@ class RelayService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        lifecycle.onServiceCreated()
         val prefs = getSharedPreferences("l360relay", 0)
         val tag = java.security.MessageDigest.getInstance("SHA-256")
             .digest(BuildConfig.TOKEN.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
@@ -230,14 +232,22 @@ class RelayService : Service() {
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping the task/WebView away must leave the foreground relay running.
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (wake?.isHeld != true) wake?.acquire()
+        if (!lifecycle.serviceActiveNow()) lifecycle.onServiceCreated()
         startServer()
         return START_STICKY
     }
 
+    fun isReady(): Boolean = lifecycle.ready() && srv?.isAlive == true
+
     private fun startServer() {
-        if (srv?.isAlive == true) return
+        if (srv?.isAlive == true) { lifecycle.onServerStarted(); return }
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         try {
@@ -246,9 +256,11 @@ class RelayService : Service() {
                 it.onSettingsChanged = { applyBrokerMode() }
                 it.start(30000, false)
             }
+            lifecycle.onServerStarted()
             if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }
         } catch (e: Exception) {
             srv = null
+            lifecycle.onServerStopped()
             portTries++
             pushRelay("DOWN|bind failed $portTries: " + e.message)
             if (portTries <= 12) h.postDelayed({ startServer() }, RetryPolicy().delayMs(portTries - 1))
@@ -258,6 +270,8 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         instance = null
+        lifecycle.onServerStopped()
+        lifecycle.onServiceDestroyed()
         h.removeCallbacksAndMessages(null)
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
@@ -274,6 +288,21 @@ class RelayService : Service() {
     companion object {
         @Volatile var instance: RelayService? = null
         @Volatile var webView: WebView? = null
+
+        @JvmStatic fun ready(): Boolean = instance?.isReady() == true
+
+        @JvmStatic fun onWebViewAttached(w: WebView) {
+            webView = w
+            instance?.lifecycle?.onWebViewAttached()
+        }
+
+        @JvmStatic fun onWebViewDetached(w: WebView?) {
+            if (w == null || webView === w) webView = null
+            instance?.lifecycle?.onWebViewDetached()
+        }
+
+        @JvmStatic fun onActivityStopped() { instance?.lifecycle?.onActivityStopped() }
+        @JvmStatic fun onActivityDestroyed() { instance?.lifecycle?.onActivityDestroyed() }
 
         fun pushRelay(status: String) {
             val p = status.substringBefore('|')

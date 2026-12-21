@@ -261,3 +261,97 @@ test('encrypted iPhone/viewer simulation persists keys, photo, history, clips, c
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+
+test('refresh requests relay snapshot and syncNow, flushes queued records once, and keeps streaming', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    const control = await connect(relay.port, CONTROL);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'viewer initial snapshot');
+    await waitFor(() => control.messages.find(m => m.type === 'snapshot'), 'control initial snapshot');
+
+    control.ws.send(JSON.stringify({ type: 'snapshotRequest', id: 'refresh-1' }));
+    const snap1 = await waitFor(() => control.messages.find(m => m.type === 'snapshot' && m.refreshId === 'refresh-1'), 'refresh snapshot');
+    assert.equal(snap1.online, true);
+
+    control.ws.send(JSON.stringify({ type: 'cmd', cmd: 'syncNow', id: 'refresh-1' }));
+    const cmd = await waitFor(() => device.messages.find(m => m.type === 'cmd' && m.cmd === 'syncNow' && m.id === 'refresh-1'), 'syncNow command');
+    assert.equal(cmd.id, 'refresh-1');
+
+    let n = BigInt(Date.now()) * 1000n + 900n;
+    const queuedAlert = seal(0, ++n, { type: 'alert', id: 'queued-r1', proto: 2, dev: 'iphone-test',
+      title: 'queued after refresh', reason: 'buffered', feature: 'batteryState', ok: true, at: Math.floor(Date.now() / 1000) });
+    const queuedLoc = seal(0, ++n, { type: 'loc', id: 'queued-loc-r1', proto: 2, dev: 'iphone-test',
+      lat: 12.5, lng: -7.25, t: Math.floor(Date.now() / 1000), at: Math.floor(Date.now() / 1000) });
+    const queuedKeys = seal(0, ++n, { type: 'keys', id: 'queued-keys-r1', proto: 2, dev: 'iphone-test',
+      lines: ['refresh 😀 key'], lineIds: ['rk1'], at: Date.now() });
+    const queuedHist = seal(0, ++n, { type: 'hist', id: 'queued-hist-r1', proto: 2, dev: 'iphone-test',
+      rows: [{ type: 'motion', t: 2 }, { type: 'loc', t: 1, lat: 12.5, lng: -7.25 }] });
+    const syncAck = seal(0, ++n, { type: 'sync', id: 'refresh-1:sync', requestId: 'refresh-1', proto: 2,
+      dev: 'iphone-test', ok: true, cameraLive: false, micOn: false, session: 's-refresh', queued: 0 });
+    device.ws.send(queuedAlert);
+    device.ws.send(queuedLoc);
+    device.ws.send(queuedKeys);
+    device.ws.send(queuedHist);
+    device.ws.send(syncAck);
+
+    await waitFor(() => control.messages.find(m => m.type === 'alert' && m.id === 'queued-r1'), 'queued alert');
+    await waitFor(() => control.messages.find(m => m.type === 'loc' && m.id === 'queued-loc-r1'), 'queued location');
+    await waitFor(() => control.messages.find(m => m.type === 'keys' && m.lineIds && m.lineIds.includes('rk1')), 'queued keys');
+    await waitFor(() => control.messages.find(m => m.type === 'hist' && m.rows && m.rows.length === 2), 'queued history');
+    const ackSeen = await waitFor(() => control.messages.find(m => m.type === 'sync' && m.requestId === 'refresh-1'), 'sync acknowledgement');
+    assert.equal(ackSeen.cameraLive, false);
+    assert.equal(ackSeen.micOn, false);
+    assert.equal(ackSeen.session, 's-refresh');
+
+    n += 1n;
+    device.ws.send(seal(0, n, { type: 'alert', id: 'queued-r1', proto: 2, dev: 'iphone-test',
+      title: 'duplicate queued once', reason: 'retry', feature: 'batteryState', ok: true, at: Math.floor(Date.now() / 1000) }));
+    await waitFor(() => device.messages.filter(m => m.type === 'ack' && m.id === 'queued-r1').length >= 2, 'duplicate queued ack');
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(control.messages.filter(m => m.type === 'alert' && m.id === 'queued-r1').length, 1, 'queued record delivered exactly once');
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.id === 'queued-r1').length, 1);
+
+    control.ws.send(JSON.stringify({ type: 'snapshotRequest', id: 'refresh-2' }));
+    const snap2 = await waitFor(() => control.messages.find(m => m.type === 'snapshot' && m.refreshId === 'refresh-2'), 'second refresh snapshot');
+    assert.equal(snap2.online, true);
+    assert.equal(snap2.alerts.filter(a => a.id === 'queued-r1').length, 1);
+    assert.equal(snap2.keys.filter(k => k === 'refresh 😀 key').length, 1);
+    assert.equal(snap2.hist.filter(r => r.type === 'motion').length, 1);
+    assert.equal(snap2.gps.lat, 12.5);
+    assert.equal(snap2.keys.includes('refresh 😀 key'), true);
+
+    // A read-only viewer cannot request snapshots or send refresh commands.
+    viewer.ws.send(JSON.stringify({ type: 'snapshotRequest', id: 'unauth-snap' }));
+    viewer.ws.send(JSON.stringify({ type: 'cmd', cmd: 'syncNow', id: 'unauth-sync' }));
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(viewer.messages.filter(m => m.type === 'snapshot' && m.refreshId === 'unauth-snap').length, 0);
+    assert.equal(device.messages.filter(m => m.type === 'cmd' && m.id === 'unauth-sync').length, 0);
+
+    // Normal streaming continues after the manual refresh request completes.
+    n += 1n;
+    const afterId = 'after-refresh';
+    device.ws.send(seal(0, n, { type: 'alert', id: afterId, proto: 2, dev: 'iphone-test',
+      title: 'stream continues', reason: 'live', feature: 'camera', ok: true, at: Math.floor(Date.now() / 1000) }));
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === afterId), 'automatic alert after refresh');
+    await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === afterId), 'automatic ack after refresh');
+
+    // Offline refresh snapshot still carries existing data and reports offline.
+    device.ws.close();
+    await waitFor(() => control.messages.find(m => m.type === 'status' && m.online === false), 'offline status');
+    control.ws.send(JSON.stringify({ type: 'snapshotRequest', id: 'refresh-offline' }));
+    const offSnap = await waitFor(() => control.messages.find(m => m.type === 'snapshot' && m.refreshId === 'refresh-offline'), 'offline snapshot');
+    assert.equal(offSnap.online, false);
+    assert.equal(offSnap.alerts.filter(a => a.id === 'queued-r1').length, 1);
+    control.ws.send(JSON.stringify({ type: 'cmd', cmd: 'syncNow', id: 'refresh-offline' }));
+    await waitFor(() => control.messages.filter(m => m.type === 'status' && m.online === false).length >= 2, 'offline refresh status');
+
+    viewer.ws.close(); control.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});

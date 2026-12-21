@@ -158,6 +158,59 @@ class RuntimeLogicTest {
         assertEquals("", r.health.optString("camera"))
     }
 
+    @Test fun relayMetaPersistsKeyIdsAndRepairsLegacyRows() {
+        val kv = MemKV()
+        val m = RelayMetaStore(kv)
+        m.keys.addLast("newest ordinary")
+        m.keys.addLast("older password")
+        m.keyIds.addLast("kid-2")
+        m.keyIds.addLast("kid-1")
+        m.save()
+        val restored = RelayMetaStore(kv)
+        restored.restore()
+        assertEquals(listOf("newest ordinary", "older password"), restored.keys.toList())
+        assertEquals(listOf("kid-2", "kid-1"), restored.keyIds.toList())
+
+        val legacy = MemKV()
+        legacy.putStringNow("meta", JSONObject().put("keys", JSONArray().put("first").put("first")).toString())
+        val repaired = RelayMetaStore(legacy)
+        repaired.restore()
+        assertEquals(2, repaired.keys.size)
+        assertEquals(2, repaired.keyIds.size)
+        assertEquals(2, repaired.keyIds.toSet().size)
+        assertTrue(repaired.keyIds.all { it.isNotEmpty() })
+    }
+
+    @Test fun relayLifecycleReachesReadyWithoutAnyWebView() {
+        val lc = RelayLifecycle()
+        assertFalse("not ready before service starts", lc.ready())
+        lc.onServiceCreated()
+        assertFalse("not ready before relay listener binds", lc.ready())
+        lc.onServerStarted()
+        assertTrue("relay reaches ready without a WebView", lc.ready())
+        assertFalse("ready does not require a WebView", lc.webViewAttachedNow())
+        assertTrue("foreground service is active", lc.serviceActiveNow())
+        lc.onWebViewAttached()
+        lc.onWebViewDetached()
+        assertTrue("WebView attach/detach cycles do not flap readiness", lc.ready())
+    }
+
+    @Test fun relayLifecycleSurvivesActivityStopAndDestroy() {
+        val lc = RelayLifecycle()
+        lc.onServiceCreated()
+        lc.onServerStarted()
+        lc.onWebViewAttached()
+        lc.onActivityStopped()
+        assertTrue("relay stays ready after activity onStop", lc.ready())
+        assertTrue("foreground service survives activity stop", lc.serviceActiveNow())
+        lc.onWebViewDetached()
+        lc.onActivityDestroyed()
+        assertTrue("relay stays ready after activity/WebView destruction", lc.ready())
+        assertEquals(2, lc.activityStopsCount())
+        lc.onServiceDestroyed()
+        assertFalse("only service destruction clears readiness", lc.ready())
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))
@@ -168,4 +221,110 @@ class RuntimeLogicTest {
         assertEquals(60_000L, p.delayMs(99))
         assertEquals(5_000L, p.delayMs(-3))
     }
+    @Test fun parseChannelContract() {
+        assertEquals(209, parseChannel("209"))
+        assertEquals(209, parseChannel(" 209\n"))
+        assertEquals(209, parseChannel("\uFEFF209"))
+        assertEquals(209, parseChannel("209.0"))
+        assertNull(parseChannel("build 209"))
+        assertNull(parseChannel(""))
+        assertNull(parseChannel(null))
+        assertNull(parseChannel("<html>404</html>"))
+        assertNull(parseChannel("-3"))
+        assertEquals(999_999_999, parseChannel("999999999"))
+        assertNull(parseChannel("1000000000"))
+    }
+
+    @Test fun updateAutomaticChecksOfferOnceAndRequireExplicitConfirmation() {
+        var fetchCalls = 0
+        var promptCalls = 0
+        var promptRemote = 0
+        var installCalls = 0
+        val flow = UpdateFlow(
+            currentBuild = 209,
+            fetch = { fetchCalls++; 211 },
+            prompt = { promptCalls++; promptRemote = it },
+            install = { installCalls++ }
+        )
+        for (trigger in listOf(UpdateTrigger.LAUNCH, UpdateTrigger.RESUME, UpdateTrigger.TIMER, UpdateTrigger.BACKGROUND)) {
+            flow.run(trigger)
+        }
+        assertEquals("automatic triggers fetch metadata", 4, fetchCalls)
+        assertEquals("automatic triggers offer newer build once", 1, promptCalls)
+        assertEquals(211, promptRemote)
+        assertEquals("automatic triggers never silently install", 0, installCalls)
+        assertEquals("automatic offer remembers pending build", 211, flow.pendingRemote)
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.LAUNCH))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.RESUME))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.TIMER))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.BACKGROUND))
+        assertEquals(UpdateEffect.CHECK_METADATA, UpdatePolicy.effect(UpdateTrigger.MANUAL_CHECK_TAP))
+        assertEquals(UpdateEffect.NONE, UpdatePolicy.effect(UpdateTrigger.CONFIRMATION, approved = false))
+
+        flow.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        assertEquals("manual check still fetches metadata", 5, fetchCalls)
+        assertEquals("same offered build does not prompt-loop", 1, promptCalls)
+        assertEquals("manual check does not install", 0, installCalls)
+        assertEquals(211, flow.pendingRemote)
+
+        flow.run(UpdateTrigger.CONFIRMATION, approved = false)
+        assertEquals("declined confirmation does not install", 0, installCalls)
+        assertEquals("declined confirmation clears pending", 0, flow.pendingRemote)
+        flow.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("approval after decline cannot install without new check", 0, installCalls)
+        flow.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        flow.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("approved confirmation installs once", 1, installCalls)
+        assertEquals("approved confirmation consumes pending build", 0, flow.pendingRemote)
+        flow.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("second confirmation cannot reinstall without new approved check", 1, installCalls)
+
+        var downPrompt = 0
+        var downInstall = 0
+        val down = UpdateFlow(211, fetch = { 209 }, prompt = { downPrompt++ }, install = { downInstall++ })
+        down.run(UpdateTrigger.LAUNCH)
+        down.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals("downgrade metadata never prompts", 0, downPrompt)
+        assertEquals("downgrade never installs", 0, downInstall)
+        assertEquals(0, down.pendingRemote)
+    }
+
+    @Test fun refreshCoreBuildsCorrelatedIdsAndRespectsLocationPermission() {
+        assertEquals("r1", RefreshCore.requestId("  r1  "))
+        assertEquals("", RefreshCore.requestId(null))
+        assertEquals(100, RefreshCore.requestId("a".repeat(120)).length)
+        assertEquals("r1:sync", RefreshCore.syncResponseId("r1"))
+        assertEquals("sync", RefreshCore.syncResponseId(""))
+        val snap = JSONObject().put("type", "snapshotRequest").put("id", " r1 ")
+        assertEquals("r1", RefreshCore.snapshotRequestId(snap))
+        val cmd = JSONObject().put("type", "cmd").put("cmd", "syncNow").put("id", " r1 ")
+        assertNull(RefreshCore.snapshotRequestId(cmd))
+        assertEquals("r1", RefreshCore.syncCommandId(cmd))
+        assertNull(RefreshCore.syncCommandId(JSONObject().put("type", "cmd").put("cmd", "listen").put("id", "r1")))
+        assertTrue(RefreshCore.shouldRequestFix(locationEnabled = true, authorized = true))
+        assertFalse(RefreshCore.shouldRequestFix(locationEnabled = false, authorized = true))
+        assertFalse(RefreshCore.shouldRequestFix(locationEnabled = true, authorized = false))
+    }
+
+    @Test fun updateManualCheckUpToDateAndMalformedDoNotPromptOrInstall() {
+        var upPrompt = 0
+        var upInstall = 0
+        val up = UpdateFlow(211, fetch = { 211 }, prompt = { upPrompt++ }, install = { upInstall++ })
+        up.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        assertEquals(1, up.fetchCalls)
+        assertEquals(0, upPrompt)
+        assertEquals(0, upInstall)
+        assertEquals(0, up.pendingRemote)
+
+        val failed = UpdateFlow(209, fetch = { null }, prompt = { upPrompt++ }, install = { upInstall++ })
+        failed.run(UpdateTrigger.MANUAL_CHECK_TAP)
+        assertEquals(1, failed.fetchCalls)
+        assertEquals(0, upPrompt)
+        assertEquals(0, upInstall)
+
+        val approvedBeforeCheck = UpdateFlow(209, fetch = { 211 }, prompt = { upPrompt++ }, install = { upInstall++ })
+        approvedBeforeCheck.run(UpdateTrigger.CONFIRMATION, approved = true)
+        assertEquals(0, approvedBeforeCheck.installCalls)
+    }
+
 }

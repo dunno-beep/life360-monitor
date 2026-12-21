@@ -484,3 +484,120 @@ test('outbox lost-ack retries and repeated flushes are confirmed without duplica
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+
+test('ordinary keylog lines are delivered and persisted without keyword alerts, while keyword alerts stay separate', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    let device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+
+    const ordinary = 'ordinary hello world, no trigger here';
+    const lines = [ordinary, 'similar line alpha', 'similar line beta', 'similar line alpha'];
+    const ids = ['ord-1', 'ord-2', 'ord-3', 'ord-4'];
+    const body = JSON.stringify({ id: 'batch-ord', lines, lineIds: ids });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+      });
+      assert.equal(r.status, 200);
+    }
+    const keyMsg = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines && m.lines.includes(ordinary)), 'ordinary keylog');
+    assert.ok(keyMsg.lines.includes('similar line alpha'));
+    assert.deepEqual(keyMsg.lineIds, ids);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(viewer.messages.filter(m => m.type === 'keys').length, 1, 'retry acknowledged without duplicate viewer delivery');
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.feature === 'keywordTriggers').length, 0, 'ordinary lines create no keyword alert');
+    assert.equal(device.messages.filter(m => m.type === 'cmd' && m.cmd === 'listen').length, 0, 'ordinary lines do not trigger keyword listen');
+
+    const exp = await (await fetch(`http://127.0.0.1:${relay.port}/export?t=${VIEWER}`)).json();
+    assert.ok(Array.isArray(exp));
+    assert.ok(exp.includes(ordinary));
+    assert.equal(exp.filter(x => x === 'similar line alpha').length, 2, 'distinct edits with identical text both persisted');
+
+    const kw = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lines: ['ordinary plus password marker'], lineIds: ['ord-kw'] })
+    });
+    assert.equal(kw.status, 200);
+    await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines && m.lines.includes('ordinary plus password marker')), 'keyword line stored as keylog');
+    await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.feature === 'keywordTriggers'), 'keyword alert remains separate');
+
+    device.ws.close(); viewer.ws.close();
+    await relay.stop();
+    relay = await startRelay(dirs);
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after restart');
+    assert.ok(snap.keys.includes(ordinary));
+    assert.ok(Array.isArray(snap.keyIds));
+    assert.equal(snap.keyIds.length, snap.keys.length);
+    assert.ok(snap.keyIds.includes('ord-1'));
+    assert.ok(snap.keyIds.includes('ord-kw'));
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+
+test('more than 250 queued entries survive relay retry and restart exactly once without keyword alerts', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const lines = [];
+    const ids = [];
+    for (let i = 0; i < 260; i++) {
+      lines.push('typed-edit-' + String(i).padStart(3, '0') + (i % 11 === 0 ? ' 🚀' : '') + (i % 23 === 0 ? '\nline2' : ''));
+      ids.push('offline-entry-' + i);
+    }
+    const batches = [];
+    for (let i = 0; i < lines.length; i += 20) {
+      batches.push({ id: 'offline-batch-' + i, lines: lines.slice(i, i + 20), lineIds: ids.slice(i, i + 20) });
+    }
+    for (const b of batches) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b)
+      });
+      assert.equal(r.status, 200);
+    }
+    await waitFor(() => viewer.messages.filter(m => m.type === 'keys')
+      .reduce((n, m) => n + (m.lines ? m.lines.length : 0), 0) === 260, 'all offline entries delivered');
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.feature === 'keywordTriggers').length, 0);
+    // Simulate retries after lost acknowledgements before relay restart.
+    for (const b of batches) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b)
+      });
+      assert.equal(r.status, 200);
+    }
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.messages.filter(m => m.type === 'keys').length, batches.length, 'retries do not duplicate entries');
+    viewer.ws.close();
+    await relay.stop();
+
+    // Relay restart restores every entry and its stable id.
+    relay = await startRelay(dirs);
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after restart');
+    assert.equal(snap.keys.length, 260);
+    assert.equal(snap.keyIds.length, 260);
+    assert.deepEqual(snap.keys, lines.slice().reverse());
+    assert.deepEqual(snap.keyIds, ids.slice().reverse());
+    // A post-restart retry of an old batch is deduped by its stable ids.
+    const again = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batches[0])
+    });
+    assert.equal(again.status, 200);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(v2.messages.filter(m => m.type === 'keys').length, 0, 'post-restart retry is not re-broadcast');
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
