@@ -1,5 +1,27 @@
 import Foundation
 
+enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always }
+
+enum MicDisarm: Equatable {
+    case none
+    case disarm(after: TimeInterval)
+
+    static func plan(mode: MicMode, seconds: Double?, cooldown: Double) -> MicDisarm {
+        _ = mode
+        guard let seconds, seconds > 0 else { return .none }
+        return .disarm(after: seconds + max(cooldown, 0))
+    }
+
+    static func release(shouldRun: Bool, cooldownActive: Bool) -> Bool {
+        return cooldownActive || !shouldRun
+    }
+
+    static func cooldownActive(now: Double, lastTrigger: Double, cooldown: Double) -> Bool {
+        guard cooldown > 0, lastTrigger > 0 else { return false }
+        return now - lastTrigger < cooldown
+    }
+}
+
 enum MediaValidation {
     static func isJPEG(_ d: Data) -> Bool {
         let b = [UInt8](d)

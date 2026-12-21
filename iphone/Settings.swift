@@ -92,8 +92,6 @@ enum FeatureKey: String, CaseIterable {
     }
 }
 
-enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always }
-
 final class Settings {
     static let shared = Settings()
     private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
@@ -111,6 +109,7 @@ final class Settings {
     var clipPreRoll: Double = 1.0
     var clipRetentionDays: Int = 90
     var micAutoDisarm: Double = 300
+    var micCooldown: Double = 0
 
     func load() {
         store.set(Config.token, forKey: "token")
@@ -127,6 +126,7 @@ final class Settings {
         vadHangover    = store.object(forKey: "vadHang") as? Double ?? 1.5
         vadAlert       = store.object(forKey: "vadAlert") as? Bool ?? true
         micAutoDisarm  = store.object(forKey: "micDisarm") as? Double ?? 300
+        micCooldown    = min(max(store.object(forKey: "micCool") as? Double ?? 0, 0), 600)
         clipRetentionDays = store.object(forKey: "clipRet") as? Int ?? 90
         clipMaxSeconds = store.object(forKey: "clipMax") as? Double ?? 60
         clipMinSeconds = store.object(forKey: "clipMin") as? Double ?? 1.5
@@ -162,6 +162,7 @@ final class Settings {
         if let x = d["clipMinSeconds"] as? Double { clipMinSeconds = min(max(x, 0.5), 30); store.set(clipMinSeconds, forKey: "clipMin") }
         if let x = d["clipPreRoll"]     as? Double { clipPreRoll     = min(max(x, 0), 5);    store.set(clipPreRoll,    forKey: "clipPre") }
         if let x = d["micAutoDisarm"]   as? Double { micAutoDisarm   = min(max(x, 30), 3600); store.set(micAutoDisarm, forKey: "micDisarm") }
+        if let x = d["micCooldown"]     as? Double { micCooldown     = min(max(x, 0), 600);    store.set(micCooldown, forKey: "micCool") }
         if let x = d["clipRetentionDays"] as? Int { clipRetentionDays = min(max(x, 1), 90); store.set(clipRetentionDays, forKey: "clipRet") }
         if let h = d["relayHost"] as? String {
             let before = Config.host
@@ -177,7 +178,7 @@ final class Settings {
                                "vadSensitivity": vadSensitivity, "vadHangover": vadHangover,
                                "vadAlert": vadAlert, "clipMaxSeconds": clipMaxSeconds,
                                "clipMinSeconds": clipMinSeconds, "clipPreRoll": clipPreRoll,
-                               "micAutoDisarm": micAutoDisarm, "clipRetentionDays": clipRetentionDays,
+                               "micAutoDisarm": micAutoDisarm, "micCooldown": micCooldown, "clipRetentionDays": clipRetentionDays,
                                "scheduleStart": scheduleStart, "scheduleEnd": scheduleEnd],
                               log: false)
         Geofences.rearm()
