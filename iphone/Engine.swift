@@ -404,6 +404,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private var silence: AVAudioPlayer?
     private var configured = false
     private var livePending = false
+    private var refreshFixPending = false
     private var tapInstalled = false
     private var snapping = false
     private let videoOut = AVCaptureVideoDataOutput()
@@ -420,6 +421,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     var cameraPosition: AVCaptureDevice.Position = .back {
         didSet { if configured { swapCamera() } }
     }
+
+    var cameraLiveActive: Bool { videoOn }
+    var micActive: Bool { engine.isRunning }
 
     func boot() {
         startKeepAlive()
@@ -707,6 +711,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
+        if refreshFixPending {
+            refreshFixPending = false
+            if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+        }
         guard Settings.shared.isOn(.location), Settings.shared.inWindow(), let l = locs.last else { return }
         let mph = max(l.speed, 0) * 2.23694
         if mph > 25, Date().timeIntervalSince(lastSpeedAlert) > 120 {
@@ -725,7 +733,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         if Settings.shared.isOn(.mic) { MicGate.shared.listen(seconds: 60) }
     }
     func locationManager(_ m: CLLocationManager, didExitRegion r: CLRegion)  { geo("Left", r) }
-    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { HealthMon.fail(.location, e.localizedDescription) }
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {
+        if refreshFixPending {
+            refreshFixPending = false
+            if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+        }
+        HealthMon.fail(.location, e.localizedDescription)
+    }
 
     private func geo(_ verb: String, _ r: CLRegion) {
         Relay.shared.sendJSON(["type": "alert", "title": "Geofence", "reason": "\(verb): \(r.identifier)",
@@ -763,6 +777,14 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             guard !self.snapping else { return }
             self.capture.beginConfiguration(); self.attachCamera(self.cameraPosition); self.capture.commitConfiguration()
         }
+    }
+
+    func refreshLocationFix() {
+        let status = location.authorizationStatus
+        let authorized = status == .authorizedAlways || status == .authorizedWhenInUse
+        guard RefreshCore.shouldRequestFix(locationEnabled: Settings.shared.isOn(.location), authorized: authorized) else { return }
+        refreshFixPending = true
+        location.requestLocation()
     }
 
     func locateNow() {

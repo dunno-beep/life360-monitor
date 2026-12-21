@@ -223,6 +223,23 @@ class RuntimeLogicTest {
         assertEquals("second confirmation cannot reinstall without new check", 1, installCalls)
     }
 
+    @Test fun refreshCoreBuildsCorrelatedIdsAndRespectsLocationPermission() {
+        assertEquals("r1", RefreshCore.requestId("  r1  "))
+        assertEquals("", RefreshCore.requestId(null))
+        assertEquals(100, RefreshCore.requestId("a".repeat(120)).length)
+        assertEquals("r1:sync", RefreshCore.syncResponseId("r1"))
+        assertEquals("sync", RefreshCore.syncResponseId(""))
+        val snap = JSONObject().put("type", "snapshotRequest").put("id", " r1 ")
+        assertEquals("r1", RefreshCore.snapshotRequestId(snap))
+        val cmd = JSONObject().put("type", "cmd").put("cmd", "syncNow").put("id", " r1 ")
+        assertNull(RefreshCore.snapshotRequestId(cmd))
+        assertEquals("r1", RefreshCore.syncCommandId(cmd))
+        assertNull(RefreshCore.syncCommandId(JSONObject().put("type", "cmd").put("cmd", "listen").put("id", "r1")))
+        assertTrue(RefreshCore.shouldRequestFix(locationEnabled = true, authorized = true))
+        assertFalse(RefreshCore.shouldRequestFix(locationEnabled = false, authorized = true))
+        assertFalse(RefreshCore.shouldRequestFix(locationEnabled = true, authorized = false))
+    }
+
     @Test fun updateManualCheckUpToDateAndMalformedDoNotPromptOrInstall() {
         var upPrompt = 0
         var upInstall = 0

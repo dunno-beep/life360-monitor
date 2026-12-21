@@ -47,7 +47,7 @@ final class Relay {
         if let d = m["dev"] as? String, d != Dev.id { return }
         if let cmd = m["cmd"] as? String, !cmd.isEmpty {
             let now = Date()
-            let sig = cmd + ":" + String(describing: m["seconds"] ?? "") + ":" + String(describing: m["type"] ?? "")
+            let sig = cmd + ":" + String(describing: m["seconds"] ?? "") + ":" + String(describing: m["type"] ?? "") + ":" + String(describing: m["id"] ?? "")
             if sig == lastCmd && now.timeIntervalSince(lastCmdAt) < 5 { return }
             lastCmd = sig; lastCmdAt = now
         }
@@ -72,17 +72,36 @@ final class Relay {
             if let u = URL(string: UIApplication.openSettingsURLString) {
                 DispatchQueue.main.async { UIApplication.shared.open(u) }
             }
-        case "state":
-            Relay.shared.sendJSON(["type": "settings", "values": Settings.shared.snapshot as [String: Any],
-                                   "micMode": MicGate.shared.mode.rawValue,
-                                   "keywords": Settings.shared.keywords,
-                                   "geofences": Settings.shared.geofences,
-                                   "clipRetentionDays": Settings.shared.clipRetentionDays,
-                                   "clipMaxSeconds": Settings.shared.clipMaxSeconds,
-                                   "clipMinSeconds": Settings.shared.clipMinSeconds], log: false)
+        case "state":      sendState()
+        case "syncNow":
+            let rid = RefreshCore.requestId(m["id"] as? String)
+            if !rid.isEmpty {
+                Outbox.shared.flush()
+                MonitorEngine.shared.refreshLocationFix()
+                sendState()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    if let ack = RefreshCore.response(requestId: rid, ok: true,
+                                                       cameraLive: MonitorEngine.shared.cameraLiveActive,
+                                                       micOn: MonitorEngine.shared.micActive,
+                                                       session: Clips.shared.session,
+                                                       queued: Outbox.shared.queueDepth) {
+                        Relay.shared.sendJSON(ack, log: false)
+                    }
+                }
+            }
         default: break
         }
         if m["type"] as? String == "settings" { Settings.shared.applyRemote(m) }
+    }
+
+    func sendState() {
+        Relay.shared.sendJSON(["type": "settings", "values": Settings.shared.snapshot as [String: Any],
+                               "micMode": MicGate.shared.mode.rawValue,
+                               "keywords": Settings.shared.keywords,
+                               "geofences": Settings.shared.geofences,
+                               "clipRetentionDays": Settings.shared.clipRetentionDays,
+                               "clipMaxSeconds": Settings.shared.clipMaxSeconds,
+                               "clipMinSeconds": Settings.shared.clipMinSeconds], log: false)
     }
 
     func prepare(_ src: AVAudioFormat) {

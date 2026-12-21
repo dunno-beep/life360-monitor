@@ -740,6 +740,11 @@ wss.on('connection', (ws, req) => {
     }
     if (!canControl) return;
     let m; try { m = JSON.parse(data.toString()); } catch { return; }
+    if (m.type === 'snapshotRequest') {
+      const rid = typeof m.id === 'string' ? m.id.trim().slice(0, 100) : '';
+      ws.send(JSON.stringify({ type: 'snapshot', ...snapshotState(), ...(rid ? { refreshId: rid } : {}) }));
+      return;
+    }
     if (m.type === 'settings') {
       Object.assign(state.settings, m.values || {});
       for (const [k, v] of Object.entries(m)) if (k !== 'type' && k !== 'values' && k !== 'proto' && k !== 'dev' && k !== 'id') state.settings[k] = v;

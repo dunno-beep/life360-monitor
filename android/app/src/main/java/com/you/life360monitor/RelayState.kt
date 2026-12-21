@@ -176,3 +176,22 @@ class RetryPolicy(private val baseMs: Long = 5_000L, private val maxMs: Long = 6
         return d.coerceAtMost(maxMs)
     }
 }
+
+object RefreshCore {
+    fun requestId(raw: String?): String =
+        (raw ?: "").trim().take(100)
+
+    fun snapshotRequestId(o: JSONObject?): String? =
+        if (o != null && o.optString("type") == "snapshotRequest") requestId(o.optString("id")).takeIf { it.isNotEmpty() } else null
+
+    fun syncCommandId(o: JSONObject?): String? =
+        if (o != null && o.optString("type") == "cmd" && o.optString("cmd") == "syncNow") requestId(o.optString("id")).takeIf { it.isNotEmpty() } else null
+
+    fun syncResponseId(requestId: String): String {
+        val rid = this.requestId(requestId)
+        return if (rid.isEmpty()) "sync" else "$rid:sync"
+    }
+
+    fun shouldRequestFix(locationEnabled: Boolean, authorized: Boolean): Boolean =
+        locationEnabled && authorized
+}

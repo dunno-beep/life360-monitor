@@ -441,3 +441,108 @@ test('saveResult renders Downloads success and error string', () => {
   assert.equal(s.saveResult(false, 'EACCES: permission denied'), 'EACCES: permission denied');
   assert.equal(s.saveResult(false, ''), 'save failed');
 });
+
+
+test('refresh asks relay snapshot and device sync, reports truthful results, and blocks duplicate taps', () => {
+  const s = load();
+  const out = s.refreshOutgoing('r1');
+  assert.deepEqual(Array.from(out.map(x => x.type)), ['snapshotRequest', 'cmd']);
+  assert.equal(out[0].id, 'r1');
+  assert.equal(out[1].cmd, 'syncNow');
+  assert.equal(out[1].id, 'r1');
+
+  assert.equal(s.refreshBegin(1000, 'r1').active, true);
+  assert.equal(s.refreshBegin(1001, 'r2'), null, 'second tap while active is ignored');
+  assert.equal(s.refreshOnSnapshot({ type: 'snapshot', refreshId: 'r1', online: true }, 1100), null);
+  assert.equal(s.refreshState.active, true, 'receiving snapshot alone does not claim success');
+  assert.equal(s.refreshOnSync({ type: 'sync', requestId: 'r1', ok: true }, 1200), 'No new data');
+  assert.equal(s.refreshState.active, false);
+
+  assert.equal(s.refreshBegin(2000, 'r2').id, 'r2');
+  s.appendKeys({ type: 'snapshot', dev: 'd1', at: 0, keys: ['new-key'] }, 2005);
+  assert.equal(s.refreshState.changed, true);
+  assert.equal(s.refreshOnSnapshot({ type: 'snapshot', refreshId: 'r2', online: true }, 2100), null);
+  assert.equal(s.refreshOnSync({ type: 'sync', requestId: 'r2', ok: true }, 2200), 'Refreshed');
+});
+
+test('refresh offline, unauthorized, error and timeout paths keep existing data and release the lock', () => {
+  const original = {
+    clips: [{ t: 3000, name: 'keep.wav', session: 's1', seconds: 4 }],
+    alerts: [{ t: 3000, text: 'keep alert', d: 'd1' }],
+    log: [{ t: 3000, text: 'keep 😀', d: 'd1', kind: 'key', key: 'k' }],
+    shots: [{ t: 3000, b64: 'AA==', d: 'd1' }]
+  };
+  const before = JSON.stringify(original);
+  const s = load({ state: original });
+  assert.equal(s.refreshBegin(1000, 'off').active, true);
+  assert.equal(s.refreshOnSnapshot({ type: 'snapshot', refreshId: 'off', online: false }, 1010),
+    'Device offline — showing last data');
+  assert.equal(JSON.stringify(s.state), before);
+  assert.equal(s.refreshState.active, false);
+  assert.ok(s.refreshBegin(1100, 'after-offline'), 'later tap allowed after offline result');
+
+  assert.equal(s.refreshOnStatus({ type: 'status', online: false, note: 'bad token' }, 1110),
+    'Refresh failed — unauthorized');
+  assert.equal(JSON.stringify(s.state), before);
+
+  s.refreshBegin(2000, 'err');
+  assert.equal(s.refreshOnSnapshot({ type: 'snapshot', refreshId: 'err', online: true }, 2010), null);
+  assert.equal(s.refreshOnSync({ type: 'sync', requestId: 'err', ok: false, error: 'denied' }, 2020),
+    'Refresh failed — denied');
+  assert.equal(JSON.stringify(s.state), before);
+
+  s.refreshBegin(3000, 'slow');
+  assert.equal(s.refreshTimeout(3000 + 11999), null);
+  assert.equal(s.refreshTimeout(3000 + 12000), 'Refresh timed out — showing last data');
+  assert.equal(s.refreshState.active, false);
+  assert.ok(s.refreshBegin(3000 + 12001, 'later'), 'later tap allowed after timeout');
+});
+
+test('refresh dedupes Unicode keylog, clips and history while preserving old rows and newest-first order', () => {
+  const s = load({
+    state: {
+      clips: [{ t: 1000, name: 'old.wav', session: 's0', seconds: 2, url: '/clips/old.wav?t=v' }],
+      alerts: [],
+      log: [{ t: 900, text: 'already 😀', d: 'd1', kind: 'key', key: 'snapshot-key' }],
+      shots: []
+    }
+  });
+  s.state.log[0].key = s.logKey('already 😀', 'd1', 0);
+  assert.equal(s.refreshBegin(1000, 'dedupe').active, true);
+  assert.equal(s.appendKeys({ type: 'snapshot', dev: 'd1', keys: ['already 😀', 'fresh 🚀'] }, 1005), 1);
+  assert.equal(s.state.log.filter(x => x.text === 'already 😀').length, 1);
+  assert.equal(s.state.log.filter(x => x.text === 'fresh 🚀').length, 1);
+  assert.equal(s.state.log[0].text, 'already 😀', 'old keylog row stays first');
+  assert.equal(s.refreshState.changed, true);
+
+  const added = s.mergeHistRows([
+    { t: 100, type: 'a' },
+    { t: 300, type: 'c' },
+    { t: 200, type: 'b' },
+    { t: 200, type: 'b' }
+  ]);
+  assert.equal(added.length, 3);
+  assert.deepEqual(Array.from(s.histRows.map(r => r.t)), [300, 200, 100]);
+  assert.equal(s.mergeHistRows([{ t: 100, type: 'a' }]).length, 0);
+
+  s.mergeClips([
+    { at: 1000, name: 'old.wav', session: 's0', seconds: 9, url: '/clips/old.wav?t=v' },
+    { at: 2000, name: 'new.wav', session: 's1', seconds: 3, url: '/clips/new.wav?t=v' },
+    { at: 2000, name: 'new.wav', session: 's1', seconds: 3, url: '/clips/new.wav?t=v' }
+  ]);
+  assert.deepEqual(Array.from(s.state.clips.map(c => c.name)), ['new.wav', 'old.wav']);
+  assert.equal(s.state.clips.find(c => c.name === 'old.wav').seconds, 9);
+  assert.equal(s.state.clips.find(c => c.name === 'old.wav').session, 's0');
+  assert.equal(s.alertInsertIndex([{ t: 300 }, { t: 100 }], 200), 1);
+});
+
+test('location freshness helpers keep current fix and reject stale snapshots', () => {
+  const s = load();
+  assert.equal(s.locationTimeMs({ t: 1700000000 }), 1700000000000);
+  assert.equal(s.locationTimeMs({ at: 1700000000 }), 1700000000000);
+  const current = { lat: 40, lng: -105, dev: 'd1', t: 2000 };
+  assert.equal(s.locationAccept(current, { lat: 40, lng: -105, dev: 'd1', t: 1000 }), false, 'older snapshot rejected');
+  assert.equal(s.locationAccept(current, { lat: 40, lng: -105, dev: 'd1', t: 2000 }), false, 'same fix deduped');
+  assert.equal(s.locationAccept(current, { lat: 40, lng: -105, dev: 'd1', t: 3000 }), true, 'newer fix accepted');
+  assert.equal(s.locationAccept(current, { lat: 41, lng: -105, dev: 'd1', t: 2000 }), true, 'moved same-time fix accepted');
+});

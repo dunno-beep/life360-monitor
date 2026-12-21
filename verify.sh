@@ -348,5 +348,10 @@ ck "android no timed update check" "! grep -qE 'postDelayed.*Updater\\.check|Upd
 ck "android manual update trigger" "grep -q 'UpdateTrigger.MANUAL_CHECK_TAP' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "android update approval gate" "grep -q 'UpdatePolicy.canInstall' android/app/src/main/java/com/you/life360monitor/Updater.kt && grep -q 'AlertDialog.Builder' android/app/src/main/java/com/you/life360monitor/Updater.kt"
 ck "dashboard fallback update confirm" "grep -q 'Confirm: open release page' server/public/index.html"
+ck "dashboard refresh control"        "grep -q '<button id=\"refresh\"' server/public/index.html && grep -q 'function startRefresh()' server/public/index.html"
+ck "dashboard refresh protocol"       "grep -q \"type: 'snapshotRequest'\" server/public/index.html && grep -q \"cmd: 'syncNow'\" server/public/index.html && grep -q 'flushSendQueue()' server/public/index.html"
+ck "node refresh snapshot request"    "grep -q \"m.type === 'snapshotRequest'\" server/server.js && grep -q 'refreshId: rid' server/server.js"
+ck "android refresh snapshot request" "grep -q 'snapshotRequest' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'RefreshCore.requestId' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'object RefreshCore' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
+ck "ios refresh outbox and location"  "grep -q 'case \"syncNow\":' iphone/Relay.swift && grep -q 'Outbox.shared.flush()' iphone/Relay.swift && grep -q 'refreshLocationFix()' iphone/Relay.swift && grep -q 'location.requestLocation()' iphone/Engine.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

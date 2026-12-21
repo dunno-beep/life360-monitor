@@ -290,4 +290,28 @@ let failedCheck = UpdateFlow(currentBuild: 209, fetch: { nil }, prompt: { _ in }
 failedCheck.run(.manualCheckTap)
 check(failedCheck.fetchCalls == 1 && failedCheck.promptCalls == 0 && failedCheck.installCalls == 0,
       "malformed manual check does not prompt or install")
+// Refresh protocol core: request ids are bounded, sync responses are correlated,
+// and location refresh only requests a fix when enabled and authorized.
+check(RefreshCore.requestId("  r1  ") == "r1", "refresh request id trims")
+check(RefreshCore.requestId(nil) == "", "refresh nil id empty")
+check(RefreshCore.requestId(String(repeating: "a", count: 120)).count == 100, "refresh request id bounded")
+check(RefreshCore.syncResponseId(for: "r1") == "r1:sync", "refresh sync response id")
+check(RefreshCore.syncResponseId(for: "") == "sync", "refresh empty sync response id")
+let refreshAck = RefreshCore.response(requestId: "r1", ok: true, cameraLive: true, micOn: false,
+                                     session: "s1", queued: 2)
+check(refreshAck != nil, "refresh sync response built")
+check(refreshAck?["type"] as? String == "sync", "refresh sync response type")
+check(refreshAck?["id"] as? String == "r1:sync", "refresh sync response id field")
+check(refreshAck?["requestId"] as? String == "r1", "refresh sync response request id")
+check(refreshAck?["ok"] as? Bool == true, "refresh sync response ok")
+check(refreshAck?["cameraLive"] as? Bool == true, "refresh reports current camera state")
+check(refreshAck?["micOn"] as? Bool == false, "refresh reports current mic state")
+check(refreshAck?["session"] as? String == "s1", "refresh reports current session")
+check(refreshAck?["queued"] as? Int == 2, "refresh reports projected outbox depth")
+check(RefreshCore.response(requestId: "  ", ok: true, cameraLive: false, micOn: false,
+                           session: "-", queued: 0) == nil, "refresh rejects empty request id")
+check(RefreshCore.shouldRequestFix(locationEnabled: true, authorized: true), "refresh fix when permitted")
+check(!RefreshCore.shouldRequestFix(locationEnabled: false, authorized: true), "refresh fix respects disabled location")
+check(!RefreshCore.shouldRequestFix(locationEnabled: true, authorized: false), "refresh fix respects denied permission")
+
 print("swift transport tests passed: \(passed) checks")

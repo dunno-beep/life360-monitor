@@ -432,7 +432,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
     }
 
-    private fun snapshot(): String {
+    private fun snapshot(refreshId: String = ""): String {
         val a = JSONArray()
         synchronized(lock) {
             clips.forEach { c ->
@@ -450,6 +450,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("keys", org.json.JSONArray().also { a -> synchronized(lock) { keysList.take(200).forEach { a.put(it) } } })
             .put("hist", JSONArray().also { a -> synchronized(lock) { meta.hist.forEach { a.put(it) } } })
             .put("health", healthMap)
+        if (refreshId.isNotEmpty()) s.put("refreshId", refreshId)
         photo?.let { s.put("photo", it) }
         gps?.let { s.put("gps", it) }
         return s.toString()
@@ -466,6 +467,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     fun handleControl(plain: String): Boolean {
         val m = try { JSONObject(plain) } catch (e: Exception) { null }
+        if (m != null && m.optString("type") == "snapshotRequest") {
+            pushText(snapshot(RefreshCore.requestId(m.optString("id"))))
+            return true
+        }
         if (m != null && m.optString("type") == "settings") {
             synchronized(lock) {
                 val s = settings ?: JSONObject().also { settings = it }
@@ -865,6 +870,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 if (!canControl) return
                 val t = String(frame.binaryPayload)
                 runCatching { JSONObject(t) }.getOrNull()?.let { m ->
+                    if (m.optString("type") == "snapshotRequest") {
+                        sendText(snapshot(RefreshCore.requestId(m.optString("id"))))
+                        return
+                    }
                     if (m.optString("type") == "settings") {
                         synchronized(lock) {
                             val s = settings ?: JSONObject().also { settings = it }
