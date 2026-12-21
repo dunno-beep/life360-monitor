@@ -330,5 +330,11 @@ ck "keylog full 2000 chars" "grep -q 'white-space:pre-wrap' server/public/index.
 ck "keylog rows carry kind" "grep -q \"row.kind = 'key'\" server/public/index.html && grep -q \"kind === 'key'\" server/public/index.html"
 ck "keylog dedupe by key" "grep -q 'function logKey' server/public/index.html"
 ck "keylog keeps emoji" "grep -q 'Noto Color Emoji' server/public/index.html"
+ck "ios version floor file"   "test -s ios-version-floor.txt && grep -qE '^[0-9]+$' ios-version-floor.txt"
+ck "ios resolve step"         "grep -q 'name: resolve version' .github/workflows/ios-signed.yml"
+ck "ios version env used"     "grep -qF 'CFBundleVersion: \\\"\$VERSION\\\"' .github/workflows/ios-signed.yml"
+ck "ios publish uses env"     "grep -q 'echo \"\$VERSION\" > \"\$TMP/version-ios.txt\"' .github/workflows/ios-signed.yml"
+ck "ios manifest uses env"    "grep -q 'bundle-version</key><string>\$VERSION<' .github/workflows/ios-signed.yml"
+ck "ios no bare run_number"   "! grep -qE 'CFBundleVersion:.*github\.run_number' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
