@@ -13,11 +13,11 @@ final class Calls: NSObject, CXCallObserverDelegate {
         guard !started else { return }
         started = true
         obs.setDelegate(self, queue: .main)
+        for call in obs.calls where !call.hasEnded { callObserver(obs, callChanged: call) }
     }
 
     func callObserver(_ o: CXCallObserver, callChanged call: CXCall) {
         let logOn = Settings.shared.isOn(.calls)
-        guard logOn || Settings.shared.isOn(.callRec) else { return }
         if !call.hasEnded {
             guard open[call.uuid] == nil else { return }
             let dir = call.isOutgoing ? "outgoing" : "incoming"
@@ -26,13 +26,9 @@ final class Calls: NSObject, CXCallObserverDelegate {
                 Outbox.shared.send(["type": "call", "dir": dir, "state": "start",
                                     "t": Date().timeIntervalSince1970])
             }
-            if Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) {
-                for delay in [1.5, 5.0, 12.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        guard Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) else { return }
-                        MicGate.shared.callStart()
-                    }
-                }
+            if open.count == 1 {
+                MicGate.shared.callStart(id: call.uuid, direction: dir,
+                                         recordCalls: Settings.shared.isOn(.callRec))
             }
         } else if let (dir, at) = open.removeValue(forKey: call.uuid) {
             if logOn {
@@ -40,7 +36,7 @@ final class Calls: NSObject, CXCallObserverDelegate {
                                     "seconds": Int(Date().timeIntervalSince(at)),
                                     "t": Date().timeIntervalSince1970])
             }
-            MicGate.shared.callEnd()
+            if open.isEmpty { MicGate.shared.callEnd() }
         }
     }
 }

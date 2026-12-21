@@ -365,10 +365,34 @@ app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
       return res.status(400).json({ error: 'decrypt failed', bytes: b.length, name });
     }
     if (!isValidWav(plain)) return res.status(400).json({ error: 'invalid wav', bytes: plain.length });
+    const hash = crypto.createHash('sha256').update(plain).digest('hex');
+    let duplicate = state.clips.find(c => c && c.hash === hash);
+    if (!duplicate) {
+      for (const c of state.clips) {
+        if (!c || c.hash || !c.name) continue;
+        try {
+          const legacy = crypto.createHash('sha256').update(fs.readFileSync(path.join(CLIP_DIR, c.name))).digest('hex');
+          c.hash = legacy;
+          if (legacy === hash) { duplicate = c; saveDown(); break; }
+        } catch {}
+      }
+    }
+    if (duplicate) return res.status(200).end();
+    const recovered = String(req.query.recovered || '').toLowerCase() === '1' || String(req.query.recovered || '').toLowerCase() === 'true';
+    const rawCaptured = Number(req.query.capturedAt || req.query.at || req.query.t);
+    const capturedAt = Number.isFinite(rawCaptured) && rawCaptured > 0
+      ? (rawCaptured < 1e11 ? Math.round(rawCaptured * 1000) : Math.round(rawCaptured))
+      : Date.now();
+    const callID = String(req.query.call || req.query.callID || '').slice(0, 64);
+    const direction = String(req.query.direction || '').slice(0, 16);
     fs.writeFileSync(path.join(CLIP_DIR, name), plain);
     const clip = { type: 'clip', name, dev: String(req.query.dev || '').slice(0, 64),
                    seconds: Math.max(0, Math.min(3600, Number(req.query.seconds) || 0)),
-                   session: String(req.query.session || '-').slice(0, 64), bytes: plain.length, at: Date.now(),
+                   session: String(req.query.session || '-').slice(0, 64), bytes: plain.length,
+                   at: capturedAt, hash, recovered,
+                   ...(callID ? { call: callID } : {}),
+                   ...(direction ? { direction } : {}),
+                   uploadedAt: Date.now(), ...(recovered ? { recoveredAt: Date.now() } : {}),
                    url: clipUrl(name) };
     state.clips = state.clips.filter(c => c.name !== name);
     state.clips.unshift(clip);
@@ -807,7 +831,7 @@ const sweepClips = () => {
     total -= x.size;
     try { fs.unlinkSync(x.p); removed.add(x.f); } catch {}
   }
-  state.clips = state.clips.filter(c => c.at > cut && !removed.has(c.name));
+  state.clips = state.clips.filter(c => ((c.recovered ? (c.recoveredAt || c.uploadedAt || c.at) : c.at) > cut) && !removed.has(c.name));
   bumpSave();
 };
 sweepClips();

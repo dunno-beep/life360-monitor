@@ -333,9 +333,21 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (body.size < 29) return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "body too short")
         val plain = RelayCrypto.openClip(name, body) ?: return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "decrypt failed")
         if (!SavePolicy.isWav(plain)) return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "invalid wav")
+        val hash = sha256Hex(plain)
+        val duplicate = synchronized(lock) { clips.firstOrNull { it.optString("hash") == hash } }
+        if (duplicate != null) return status(NanoHTTPD.Response.Status.OK)
         val safeName = SavePolicy.safeName(name, "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
         File(clipsDir, safeName).writeBytes(plain)
         val downloadSaved = Saver.save(ctx, safeName, plain, "audio/wav", "clips") != null
+        val recoveredRaw = session.parameters["recovered"]?.firstOrNull()?.lowercase().orEmpty()
+        val recovered = recoveredRaw == "1" || recoveredRaw == "true"
+        val rawCaptured = session.parameters["capturedAt"]?.firstOrNull()?.toDoubleOrNull()
+            ?: session.parameters["at"]?.firstOrNull()?.toDoubleOrNull()
+            ?: session.parameters["t"]?.firstOrNull()?.toDoubleOrNull()
+        val capturedAt = if (rawCaptured != null && rawCaptured > 0)
+            (if (rawCaptured < 1e11) Math.round(rawCaptured * 1000) else Math.round(rawCaptured)) else System.currentTimeMillis()
+        val callID = (session.parameters["call"]?.firstOrNull() ?: session.parameters["callID"]?.firstOrNull() ?: "").take(64)
+        val direction = (session.parameters["direction"]?.firstOrNull() ?: "").take(16)
         val item = JSONObject()
             .put("type", "clip")
             .put("name", safeName)
@@ -344,8 +356,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("session", (session.parameters["session"]?.firstOrNull() ?: "-").take(64))
             .put("downloadSaved", downloadSaved)
             .put("bytes", plain.size)
-            .put("at", System.currentTimeMillis())
+            .put("hash", hash)
+            .put("recovered", recovered)
+            .put("at", capturedAt)
+            .put("uploadedAt", System.currentTimeMillis())
             .put("url", "/clips/" + safeName + "?t=" + BuildConfig.VIEWER)
+        if (recovered) item.put("recoveredAt", System.currentTimeMillis())
+        if (callID.isNotEmpty()) item.put("call", callID)
+        if (direction.isNotEmpty()) item.put("direction", direction)
         synchronized(lock) {
             clipCatalog.upsert(item)
             clipCatalog.save()
@@ -445,7 +463,12 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             if (f.delete()) removed.add(f.name)
         }
         synchronized(lock) {
-            clipCatalog.remove { removed.contains(it.optString("name")) || it.optLong("at") < cut }
+            clipCatalog.remove {
+                val keepTime = if (it.optBoolean("recovered", false))
+                    it.optLong("recoveredAt", it.optLong("uploadedAt", it.optLong("at")))
+                else it.optLong("at")
+                removed.contains(it.optString("name")) || keepTime < cut
+            }
             clipCatalog.save()
         }
     }

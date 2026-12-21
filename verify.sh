@@ -364,5 +364,14 @@ ck "keyboard network reconnect"        "grep -q 'NWPathMonitor' iphone/Keyboard.
 ck "ios refresh signals live keylog" "grep -q 'KeylogFlushSignal.post()' iphone/Relay.swift && grep -q 'CFNotificationCenterAddObserver' iphone/Keyboard.swift"
 ck "keyboard activation flush" "grep -q 'override func viewWillAppear' iphone/Keyboard.swift && grep -q 'if core.hasPending { flush() }' iphone/Keyboard.swift"
 ck "keylog refresh docs truthful" "grep -q 'no public API to launch or wake an inactive' README.md && grep -q 'does not flush keylog data' README.md && grep -q 'Without a shared App Group' docs/LIMITS.md"
+ck "call audio suppression" "grep -q 'guard !MicGate.shared.callSuppressed' iphone/Engine.swift && grep -q 'callSuppressed' iphone/Engine.swift"
+ck "call no speakerphone" "! grep -q 'defaultToSpeaker' iphone/Engine.swift && ! grep -q 'overrideOutputAudioPort' iphone/Engine.swift"
+ck "call unavailable honest" "grep -q 'call audio unavailable' iphone/Engine.swift && grep -q 'callAudioUnavailable' iphone/Engine.swift"
+ck "call single session" "grep -q 'CallAudioCore.maxRecordingAttempts' iphone/Engine.swift && grep -q 'planCallRecording' iphone/CallRecoveryCore.swift && grep -q 'beginCallSession' iphone/Engine.swift"
+ck "clip recovery inventory" "grep -q 'func recoverPending' iphone/Engine.swift && grep -q 'temporaryDirectory' iphone/Engine.swift && grep -q 'ClipRecoveryCore.validate' iphone/Engine.swift"
+ck "clip recovery metadata" "grep -q 'capturedAt' iphone/Engine.swift && grep -q 'recovered' iphone/Engine.swift && grep -q 'direction' iphone/Engine.swift && grep -q 'hash' iphone/Engine.swift"
+ck "clip trim protects call" "grep -q 'if isCallPending(f) { continue }' iphone/Engine.swift"
+ck "relay hash dedupe" "grep -q 'sha256' server/server.js && grep -q 'sha256Hex' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
+ck "dashboard recovered marker" "grep -q '>recovered</span>' server/public/index.html"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

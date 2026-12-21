@@ -4,6 +4,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+fun sha256Hex(bytes: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
 interface RelayKV {
     fun getString(key: String): String?
     fun putStringNow(key: String, value: String)
@@ -82,6 +85,7 @@ class ClipCatalog(
             if (bytes == null || !SavePolicy.isWav(bytes)) { seen.remove(name); continue }
             if (!o.has("at")) o.put("at", f.lastModified())
             if (!o.has("bytes")) o.put("bytes", bytes.size)
+            if (!o.has("hash")) o.put("hash", sha256Hex(bytes))
             clips.addLast(o)
         }
         dir.listFiles()?.sortedBy { it.lastModified() }?.forEach { f ->
@@ -95,6 +99,7 @@ class ClipCatalog(
                 .put("seconds", (bytes.size - 44).coerceAtLeast(0) / 32000.0)
                 .put("session", "-")
                 .put("bytes", bytes.size)
+                .put("hash", sha256Hex(bytes))
                 .put("at", f.lastModified()))
         }
         val sorted = clips.sortedByDescending { it.optLong("at") }

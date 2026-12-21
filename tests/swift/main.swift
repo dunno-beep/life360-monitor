@@ -494,4 +494,53 @@ check(hardCeiling.storageGap && hardCeiling.gapNotice.contains("none discarded")
 check(hardCeiling.pendingLines.joined().contains("1") && hardCeiling.pendingLines.joined().contains("2") && hardCeiling.pendingLines.joined().contains("3"),
       "all oversized entries remain durable")
 
+// Call audio core: Record calls OFF suppresses all audio-session/mic work for
+// the entire call; Record calls ON allows at most one recording attempt/session
+// per call; failure is reported once and restore waits until every call ends.
+var callOff = CallAudioCore()
+check(callOff.beginCall(id: "call-a", mode: .always, listening: false, manualStop: false), "first active call begins once")
+check(!callOff.beginCall(id: "call-a", mode: .always, listening: false, manualStop: false), "duplicate CallKit event ignored")
+check(!callOff.planCallRecording(callID: "call-a", direction: "incoming", recordCalls: false), "record calls off starts no call recording")
+check(!callOff.isRecordingCall && callOff.shouldSuppressMicStart && callOff.shouldSuppressAudioSession, "active call off suppresses mic and audio session")
+check(!callOff.endCall(id: "unknown"), "unknown duplicate end ignored")
+check(callOff.endCall(id: "call-a"), "last call end reported once")
+check(callOff.planRestore(), "restore waits for call end")
+check(callOff.restorePending && callOff.shouldSuppressAudioSession, "route settle keeps audio session suppressed")
+let offRestored = callOff.consumeRestore()
+check(offRestored?.mode == .always && offRestored?.listening == false && offRestored?.manualStop == false, "previous microphone mode restored after call")
+check(callOff.consumeRestore() == nil, "restore consumed once")
+
+var callOn = CallAudioCore()
+_ = callOn.beginCall(id: "call-b", mode: .voiceTrigger, listening: true, manualStop: false)
+check(callOn.planCallRecording(callID: "call-b", direction: "outgoing", recordCalls: true), "record calls on plans one call recording")
+check(!callOn.planCallRecording(callID: "call-b", direction: "outgoing", recordCalls: true), "duplicate call start cannot create second session")
+check(callOn.isRecordingCall && callOn.recordingDirection == "outgoing", "call session keeps direction")
+check(CallAudioCore.maxRecordingAttempts == 1, "call recording performs at most one activation attempt")
+check(callOn.markRecordingUnavailable(), "microphone failure reports once")
+check(!callOn.markRecordingUnavailable(), "repeated microphone failure does not loop/report again")
+check(callOn.recordUnavailable, "call audio unavailable state retained")
+check(!callOn.endCall(id: "unknown"), "unrelated end does not finish active call")
+check(callOn.endCall(id: "call-b") && callOn.planRestore(), "call end plans restore only after final call")
+check(CallAudioCore.routeSettleDelay > 0, "restore delay lets audio route settle")
+let onRestored = callOn.consumeRestore()
+check(onRestored?.mode == .voiceTrigger && onRestored?.listening == true, "call restore returns pre-call mode")
+check(!callOn.hasActiveCall && !callOn.isRecordingCall && !callOn.recordAttempted, "call state resets after restore")
+
+// Call recovery validation and content identity.
+let recoveryWav = validWav(dataBytes: 64_000)
+let recoveryCheck = ClipRecoveryCore.validate(recoveryWav, minSeconds: 1.5)
+if case .valid(let seconds, let hash) = recoveryCheck {
+    check(seconds >= 1.9 && hash.count == 64, "valid WAV recording accepted with content hash")
+} else {
+    check(false, "valid WAV recording accepted with content hash")
+}
+check(ClipRecoveryCore.hash(recoveryWav) == ClipRecoveryCore.hash(recoveryWav), "content hash deterministic across filenames")
+check(ClipRecoveryCore.validate(Data(), minSeconds: 1.5) == .unrecoverable(reason: "empty"), "empty recovery reports exact reason")
+check(ClipRecoveryCore.validate(Data(repeating: 1, count: 44), minSeconds: 1.5) == .unrecoverable(reason: "too short"), "tiny recovery reports too short")
+check(ClipRecoveryCore.validate(validWav(dataBytes: 100), minSeconds: 1.5) == .unrecoverable(reason: "too short"), "short WAV recovery reports too short")
+check(ClipRecoveryCore.validate(Data("not a wav".utf8), minSeconds: 1.5) == .unrecoverable(reason: "corrupt"), "corrupt recovery reports corrupt")
+check(ClipRecoveryReason.alreadyTrimmed.rawValue == "already trimmed", "already trimmed reason documented")
+check(ClipRecoveryCore.capturedAt(name: "clip-call-incoming-1700000000-abcd.wav", modified: nil) == 1700000000, "recovery preserves capture timestamp from name")
+check(ClipRecoveryCore.direction(name: "clip-call-outgoing-1700000000-abcd.wav") == "outgoing", "recovery preserves call direction from name")
+
 print("swift transport tests passed: \(passed) checks")

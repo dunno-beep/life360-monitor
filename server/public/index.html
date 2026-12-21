@@ -488,9 +488,12 @@ function micLabel(state) {
 }
 function clearMicAckTimer() { if (micAckTimer) { clearTimeout(micAckTimer); micAckTimer = null; } }
 function normalizeClip(c) {
+  var rec = c.recovered === true || c.recovered === 1 || c.recovered === '1' || c.recovered === 'true';
   return { t: c.at || c.t || Date.now(), name: c.name || 'clip', d: c.dev || c.d || '',
            url: c.url || '', b64: c.b64 || '', seconds: c.seconds || 0,
-           session: c.session || '-', bytes: c.bytes || 0 };
+           session: c.session || '-', bytes: c.bytes || 0,
+           recovered: rec, call: c.call || c.callID || '', direction: c.direction || '',
+           hash: c.hash || '', uploadedAt: c.uploadedAt || 0 };
 }
 function clipKey(c) { return (c && (c.name || c.url || c.t)) || ''; }
 function mergeClips(list) {
@@ -506,6 +509,10 @@ function mergeClips(list) {
     if ((!o.session || o.session === '-') && c.session && c.session !== '-') { o.session = c.session; changed = true; }
     if (!o.bytes && c.bytes) { o.bytes = c.bytes; changed = true; }
     if (!o.d && c.d) { o.d = c.d; changed = true; }
+    if (c.recovered && !o.recovered) { o.recovered = true; changed = true; }
+    if (!o.call && c.call) { o.call = c.call; changed = true; }
+    if (!o.direction && c.direction) { o.direction = c.direction; changed = true; }
+    if (!o.hash && c.hash) { o.hash = c.hash; changed = true; }
   });
   if (out.length !== state.clips.length) changed = true;
   list.forEach(function (raw) {
@@ -519,6 +526,11 @@ function mergeClips(list) {
       if (c.seconds && old.seconds !== c.seconds) { old.seconds = c.seconds; changed = true; }
       if (c.session && c.session !== '-' && old.session !== c.session) { old.session = c.session; changed = true; }
       if (c.bytes && old.bytes !== c.bytes) { old.bytes = c.bytes; changed = true; }
+      if (c.recovered && !old.recovered) { old.recovered = true; changed = true; }
+      if (c.call && !old.call) { old.call = c.call; changed = true; }
+      if (c.direction && !old.direction) { old.direction = c.direction; changed = true; }
+      if (c.hash && !old.hash) { old.hash = c.hash; changed = true; }
+      if (c.uploadedAt && !old.uploadedAt) { old.uploadedAt = c.uploadedAt; changed = true; }
     } else {
       by[k] = c; out.push(c); changed = true;
     }
@@ -827,7 +839,8 @@ var src = clipSrc(c);
 var head = document.createElement('div');
 head.style.flex = '1';
 var safe = String(c.name || 'clip').replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + (c.session && c.session !== '-' ? ' <span class="status">' + String(c.session).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + '</span>' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
+var escC = function (v) { return String(v).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }); };
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + escC(c.d) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + (c.session && c.session !== '-' ? ' <span class="status">' + escC(c.session) + '</span>' : '') + (c.recovered ? ' <span class="status">recovered</span>' : '') + (c.direction ? ' <span class="status">' + escC(c.direction) + '</span>' : '') + (c.call ? ' <span class="status">call ' + escC(c.call) + '</span>' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
 if (src) {
   var aud = head.querySelector('audio');
   aud.src = src;
