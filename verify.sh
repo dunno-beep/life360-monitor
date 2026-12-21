@@ -340,5 +340,7 @@ ck "dashboard keylog capture sort" "grep -q 'function keylogSort' server/public/
 ck "location per device" "grep -q 'var locState' server/public/index.html && grep -q 'LAST KNOWN LOCATION' server/public/index.html && grep -q 'locUpdateLayers' server/public/index.html"
 ck "location geocode guard" "grep -q 'isCurrent' server/public/index.html && grep -q 'locGeocodeSeq' server/public/index.html"
 ck "location one-shot diagnostics" "grep -q 'LocationOneShotCore' iphone/Engine.swift && grep -q 'locationPrecheckReason' iphone/Engine.swift && grep -q 'locationDiagnostic' iphone/Engine.swift && grep -q 'permission not Always' iphone/TransportCore.swift"
+ck "smoke keylog burst" "grep -q '500-entry keylog burst' tests/relay.test.mjs && grep -q 'restart' tests/relay.test.mjs"
+ck "smoke matrix documented" "test -s docs/SMOKE.md && grep -q 'Cold start with WebView never opened' docs/SMOKE.md && grep -q 'Tier C blocked' docs/SMOKE.md"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

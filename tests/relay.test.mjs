@@ -531,3 +531,33 @@ test('ordinary keylog lines are delivered once, keep ids and capture times, and 
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+
+test('smoke: 500-entry keylog burst survives relay restart without loss or duplicates', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const lines = [], ids = [];
+    for (let i = 0; i < 500; i++) { lines.push('burst-' + i + (i % 9 === 0 ? ' 😀' : '')); ids.push('burst-id-' + i); }
+    for (let i = 0; i < 500; i += 50) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines: lines.slice(i, i + 50), lineIds: ids.slice(i, i + 50) })
+      });
+      assert.equal(r.status, 200);
+      if (i === 200) { viewer.ws.close(); await relay.stop(); relay = await startRelay(dirs); }
+    }
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after mid-burst restart');
+    assert.equal(snap.keys.length, 500);
+    assert.equal(snap.keyIds.length, 500);
+    assert.deepEqual(snap.keys.slice().sort(), lines.slice().sort());
+    assert.equal(new Set(snap.keyIds).size, 500);
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
