@@ -43,6 +43,7 @@ final class KeyboardLogCore {
     private(set) var storageGap = false
     private(set) var gapNotice = ""
     private var sessionSeq = 0
+    private var lastStamp: TimeInterval = 0
     private var nextToken = 0
     private var attemptedIds = Set<String>()
     let maxPending: Int
@@ -71,6 +72,7 @@ final class KeyboardLogCore {
             }
         }
         var seen = Set<String>()
+        for entry in restored { if entry.at > lastStamp { lastStamp = entry.at } }
         for var entry in restored {
             var id = entry.id.trimmingCharacters(in: .whitespacesAndNewlines)
             if id.isEmpty || seen.contains(id) { id = idFactory() }
@@ -134,7 +136,10 @@ final class KeyboardLogCore {
     }
 
     private func append(_ text: String) -> KeyboardEntry {
-        let entry = KeyboardEntry(id: idFactory(), text: text, at: now(), session: session)
+        let raw = now()
+        let stamp = max(raw, lastStamp + 0.000001)
+        lastStamp = stamp
+        let entry = KeyboardEntry(id: idFactory(), text: text, at: stamp, session: session)
         pending.append(entry)
         if pending.count > maxPending {
             coalesceFreshEntries()

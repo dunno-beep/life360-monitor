@@ -145,8 +145,11 @@ class MainActivity : Activity() {
     w.loadUrl("http://127.0.0.1:8080/?t=" + BuildConfig.CONTROL)
     web = w
     setContentView(w)
-    RelayService.webView = w
+    RelayService.onWebViewAttached(w)
     h.post(drain)
+    if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
+      h.postDelayed({ Updater.check(this, UpdateTrigger.LAUNCH) }, 8000)
+    }
     val perms = mutableListOf<String>()
     if (Build.VERSION.SDK_INT >= 33) perms += android.Manifest.permission.POST_NOTIFICATIONS
     perms += "com.termux.permission.RUN_COMMAND"
@@ -162,6 +165,16 @@ class MainActivity : Activity() {
     } catch (e: Exception) {}
   }
 
+  override fun onResume() {
+    super.onResume()
+    h.postDelayed({ Updater.check(this, UpdateTrigger.RESUME) }, 1000)
+  }
+
+  override fun onStop() {
+    super.onStop()
+    RelayService.onActivityStopped()
+  }
+
   override fun onBackPressed() {
     val w = web
     if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
@@ -170,6 +183,8 @@ class MainActivity : Activity() {
   override fun onDestroy() {
     h.removeCallbacks(drain)
     if (RelayService.webView === web) RelayService.webView = null
+    RelayService.onWebViewDetached(web)
+    RelayService.onActivityDestroyed()
     web = null
     super.onDestroy()
   }

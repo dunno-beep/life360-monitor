@@ -624,3 +624,12 @@ test('reconnect snapshot with more than 250 keylog entries replays without dupli
   assert.equal(rows[1].text, 'ordinary edit 259');
   assert.equal(rows[260].text, 'ordinary edit 000');
 });
+
+
+test('Refresh surfaces iOS location diagnostic reason instead of hiding it behind success text', () => {
+  const s = load();
+  assert.equal(s.refreshBegin(1000, 'rloc').active, true);
+  assert.equal(s.refreshOnSnapshot({ type: 'snapshot', refreshId: 'rloc', online: true }, 1010), null);
+  assert.equal(s.refreshOnLocationDiagnostic({ type: 'locationDiagnostic', label: 'Refresh', ok: false, reason: 'permission not Always' }, 1020), null);
+  assert.equal(s.refreshOnSync({ type: 'sync', requestId: 'rloc', ok: true }, 1030), 'No new data — location: permission not Always');
+});

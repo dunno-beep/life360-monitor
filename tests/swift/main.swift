@@ -244,8 +244,9 @@ check(MicDisarm.cooldownActive(now: 1000, lastTrigger: 980, cooldown: 30) == tru
 check(MicDisarm.cooldownActive(now: 1000, lastTrigger: 960, cooldown: 30) == false, "mic cooldown expired")
 check(MicDisarm.cooldownActive(now: 1000, lastTrigger: 0, cooldown: 0) == false, "mic cooldown zero")
 
-// Update approval freeze: automatic paths never fetch/prompt/install; manual check only reports;
-// installation happens only after explicit approval.
+// Normal safe updater: automatic paths fetch and offer a strictly newer valid build
+// once, never loop prompts, never offer downgrades/malformed channels, and install
+// only after explicit confirmation.
 var autoFetch = 0, autoPrompt = 0, autoInstall = 0, autoPromptRemote = 0
 let autoFlow = UpdateFlow(currentBuild: 209,
                           fetch: { autoFetch += 1; return 211 },
@@ -254,42 +255,51 @@ let autoFlow = UpdateFlow(currentBuild: 209,
 for trigger in [UpdateTrigger.launch, .resume, .timer, .background] {
     autoFlow.run(trigger)
 }
-check(autoFetch == 0, "automatic update triggers make no network request")
-check(autoPrompt == 0, "automatic update triggers produce no prompt")
-check(autoInstall == 0, "automatic update triggers install nothing")
-check(autoFlow.pendingRemote == 0, "automatic update triggers record no pending build")
-check(UpdatePolicy.effect(.manualCheckTap) == .checkMetadata, "manual tap only checks metadata")
-check(UpdatePolicy.effect(.launch) == .none && UpdatePolicy.effect(.resume) == .none &&
-      UpdatePolicy.effect(.timer) == .none && UpdatePolicy.effect(.background) == .none,
-      "automatic triggers have no update effect")
+check(autoFetch == 4, "automatic update triggers fetch version metadata")
+check(autoPrompt == 1 && autoPromptRemote == 211, "automatic triggers offer strictly newer build once")
+check(autoInstall == 0, "automatic triggers never silently install")
+check(autoFlow.pendingRemote == 211, "automatic offer remembers pending build")
+autoFlow.run(.resume)
+check(autoFetch == 5 && autoPrompt == 1, "repeated automatic checks do not prompt-loop for same build")
+check(UpdatePolicy.effect(.launch) == .checkMetadata && UpdatePolicy.effect(.resume) == .checkMetadata &&
+      UpdatePolicy.effect(.timer) == .checkMetadata && UpdatePolicy.effect(.background) == .checkMetadata,
+      "automatic triggers check metadata")
+check(UpdatePolicy.effect(.manualCheckTap) == .checkMetadata, "manual tap checks metadata")
 check(UpdatePolicy.effect(.confirmation, approved: false) == .none, "unapproved confirmation has no effect")
-
-autoFlow.run(.manualCheckTap)
-check(autoFetch == 1, "manual check still fetches version metadata")
-check(autoPrompt == 1 && autoPromptRemote == 211, "manual check reports available build")
-check(autoInstall == 0, "manual check does not install or open installer")
-check(autoFlow.pendingRemote == 211, "manual check remembers pending build")
-
-autoFlow.run(.confirmation, approved: false)
-check(autoInstall == 0, "declined confirmation does not install")
 autoFlow.run(.confirmation, approved: true)
 check(autoInstall == 1, "approved confirmation installs once")
 check(autoFlow.pendingRemote == 0, "approved confirmation consumes pending build")
 autoFlow.run(.confirmation, approved: true)
 check(autoInstall == 1, "second confirmation cannot reinstall without a new approved check")
 
+var downFetch = 0, downPrompt = 0, downInstall = 0
+let downFlow = UpdateFlow(currentBuild: 211, fetch: { downFetch += 1; return 209 },
+                          prompt: { _ in downPrompt += 1 }, install: { downInstall += 1 })
+downFlow.run(.launch)
+downFlow.run(.confirmation, approved: true)
+check(downFetch == 1 && downPrompt == 0 && downInstall == 0 && downFlow.pendingRemote == 0,
+      "downgrade build is never offered or installed")
+
+var declinePrompt = 0, declineInstall = 0
+let declineFlow = UpdateFlow(currentBuild: 209, fetch: { 211 }, prompt: { _ in declinePrompt += 1 }, install: { declineInstall += 1 })
+declineFlow.run(.launch)
+declineFlow.run(.confirmation, approved: false)
+declineFlow.run(.confirmation, approved: true)
+check(declinePrompt == 1 && declineInstall == 0 && declineFlow.pendingRemote == 0,
+      "declined update clears pending and cannot install without a new approved flow")
+
 var upFetch = 0, upPrompt = 0, upInstall = 0
 let upFlow = UpdateFlow(currentBuild: 211,
                         fetch: { upFetch += 1; return 211 },
                         prompt: { _ in upPrompt += 1 },
                         install: { upInstall += 1 })
-upFlow.run(.manualCheckTap)
+upFlow.run(.launch)
 check(upFetch == 1 && upPrompt == 0 && upInstall == 0 && upFlow.pendingRemote == 0,
-      "manual check reports up to date without prompt or install")
+      "up-to-date automatic check reports no update")
 let failedCheck = UpdateFlow(currentBuild: 209, fetch: { nil }, prompt: { _ in }, install: { })
 failedCheck.run(.manualCheckTap)
 check(failedCheck.fetchCalls == 1 && failedCheck.promptCalls == 0 && failedCheck.installCalls == 0,
-      "malformed manual check does not prompt or install")
+      "malformed version metadata does not prompt or install")
 // Refresh protocol core: request ids are bounded, sync responses are correlated,
 // and location refresh only requests a fix when enabled and authorized.
 check(RefreshCore.requestId("  r1  ") == "r1", "refresh request id trims")
@@ -542,5 +552,55 @@ check(ClipRecoveryCore.validate(Data(repeating: 0, count: 64), minSeconds: 1.5) 
 check(ClipRecoveryReason.alreadyTrimmed.rawValue == "already trimmed", "already trimmed reason documented")
 check(ClipRecoveryCore.capturedAt(name: "clip-call-incoming-1700000000-abcd.wav", modified: nil) == 1700000000, "recovery preserves capture timestamp from name")
 check(ClipRecoveryCore.direction(name: "clip-call-outgoing-1700000000-abcd.wav") == "outgoing", "recovery preserves call direction from name")
+
+// Location diagnostics and one-shot cadence restoration.
+check(LocationDiagnostic.precheck(locationEnabled: false, servicesEnabled: true, auth: .always, precise: true) == "location disabled",
+      "locate reports location disabled")
+check(LocationDiagnostic.precheck(locationEnabled: true, servicesEnabled: false, auth: .always, precise: true) == "location disabled",
+      "locate reports system location services disabled")
+check(LocationDiagnostic.precheck(locationEnabled: true, servicesEnabled: true, auth: .whenInUse, precise: true) == "permission not Always",
+      "locate reports permission not Always")
+check(LocationDiagnostic.precheck(locationEnabled: true, servicesEnabled: true, auth: .always, precise: false) == "precise location off",
+      "locate reports precise location off")
+check(LocationDiagnostic.precheck(locationEnabled: true, servicesEnabled: true, auth: .always, precise: true) == nil,
+      "locate precheck passes when enabled")
+check(LocationDiagnostic.timeoutReason(lowPower: true, background: true, offline: false) == "low power/background suspension",
+      "timeout reports low power/background suspension")
+check(LocationDiagnostic.timeoutReason(lowPower: false, background: false, offline: true) == "offline",
+      "timeout reports offline")
+check(LocationDiagnostic.timeoutReason(lowPower: true, background: false, offline: false) == "timeout",
+      "timeout reports plain timeout when background is active")
+check(LocationDiagnostic.authDenied.message == "permission denied", "location diagnostic authDenied case")
+check(LocationDiagnostic.restricted.message == "permission restricted", "location diagnostic restricted case")
+check(LocationDiagnostic.notDetermined.message == "permission not determined", "location diagnostic notDetermined case")
+check(LocationDiagnostic.timeout.message == "timeout", "location diagnostic timeout case")
+check(LocationDiagnostic.staleOnly.message == "stale fix only", "location diagnostic staleOnly case")
+check(LocationDiagnostic.geocodeFailed.message == "reverse geocode failed", "location diagnostic geocodeFailed case")
+check(LocationDiagnostic.noFix.message == "no fix", "location diagnostic noFix case")
+check(LocationDiagnostic.allCases.count >= 7, "all locate failure paths represented")
+check(LocationDiagnostic.authReason(.whenInUse) == "permission not Always", "whenInUse maps to permission not Always")
+let oneShot = LocationOneShotCore(baseAccuracy: 100, highAccuracy: 5, timeoutSeconds: 8)
+check(oneShot.accuracy == 100 && oneShot.cadenceRestored, "one-shot starts at base cadence")
+let oneToken = oneShot.begin(now: 100)
+check(oneShot.active && oneShot.accuracy == 5 && !oneShot.cadenceRestored, "one-shot raises accuracy temporarily")
+check(!oneShot.timeout(token: oneToken, now: 107), "one-shot does not time out early")
+check(oneShot.timeout(token: oneToken, now: 108) && oneShot.cadenceRestored, "one-shot timeout restores base cadence")
+let oneToken2 = oneShot.begin(now: 200)
+check(oneShot.finish(token: oneToken2) && oneShot.cadenceRestored, "fresh fix restores one-shot cadence")
+check(!oneShot.finish(token: oneToken2), "stale one-shot completion ignored")
+
+// Keyboard capture timestamps are monotonic and survive JSON restart.
+let tsCore = KeyboardLogCore(idFactory: kbId, now: { 8000 })
+_ = tsCore.ingest(context: "a", edit: .insert("a"))
+_ = tsCore.ingest(context: "ab", edit: .insert("b"))
+_ = tsCore.ingest(context: "abc", edit: .insert("c"))
+check(tsCore.pending.count == 3, "three keylog edits buffered")
+check(tsCore.pending[0].at < tsCore.pending[1].at && tsCore.pending[1].at < tsCore.pending[2].at,
+      "keylog capture timestamps are monotonic even with constant clock")
+let tsJSON = tsCore.encodedState()
+let tsRestored = KeyboardLogCore(persistedJSON: tsJSON, idFactory: kbId, now: { 9000 })
+check(tsRestored.pending.map { $0.id } == tsCore.pending.map { $0.id }, "keylog ids survive JSON restart")
+check(tsRestored.pending.map { $0.at } == tsCore.pending.map { $0.at }, "keylog capture timestamps survive JSON restart")
+check(tsRestored.pending.map { $0.session } == tsCore.pending.map { $0.session }, "keylog sessions survive JSON restart")
 
 print("swift transport tests passed: \(passed) checks")

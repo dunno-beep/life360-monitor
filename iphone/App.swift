@@ -21,6 +21,8 @@ struct Life360App: App {
     @State private var showPair = false
     @State private var showSettings = false
     @State private var revealTaps: [Date] = []
+    @State private var updatePrompt = 0
+    @State private var showUpdateAlert = false
 
     init() {
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
@@ -42,6 +44,7 @@ struct Life360App: App {
             Sock.shared.start()
             Mqtt.shared.start()
             MonitorEngine.shared.startKeepAlive()
+            Updater.check(trigger: .background) { _ in }
             Self.scheduleRefresh()
             DispatchQueue.global().asyncAfter(deadline: .now() + 20) { finish(true) }
         }
@@ -78,6 +81,18 @@ struct Life360App: App {
             }
             .statusBarHidden(true)
             .onAppear {
+                checkForUpdate(.launch)
+                Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+                    Updater.check(trigger: .timer) { msg in
+                        DispatchQueue.main.async {
+                            Diag.log("update \(msg)")
+                            if Updater.hasUpdate {
+                                updatePrompt = Updater.pending
+                                showUpdateAlert = true
+                            }
+                        }
+                    }
+                }
                 Task {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     await Onboarding.shared.waitUntilReady()
@@ -91,8 +106,19 @@ struct Life360App: App {
             }
             .sheet(isPresented: $showDiag) { DiagView() }
             .sheet(isPresented: $showPair) { PairingView() }
+            .alert("Download and install update \(updatePrompt)?", isPresented: $showUpdateAlert) {
+                Button("Download & Install") {
+                    Updater.confirmInstall(approved: true)
+                }
+                Button("Cancel", role: .cancel) {
+                    Updater.confirmInstall(approved: false)
+                }
+            } message: {
+                Text("The signed update opens in the system installer.")
+            }
             .onChange(of: phase) { _, p in
                 if p == .active {
+                    checkForUpdate(.resume)
                     if Settings.shared.isOn(.silentKeepAlive) || Settings.shared.isOn(.mic) {
                         MonitorEngine.shared.reassertSession()
                         MicGate.shared.apply()
@@ -101,6 +127,16 @@ struct Life360App: App {
                     PermissionsHealth.check()
                 }
                 if p == .background { UIApplication.shared.applicationIconBadgeNumber = 0; Life360App.scheduleRefresh() }
+            }
+        }
+    }
+
+    private func checkForUpdate(_ trigger: UpdateTrigger) {
+        Updater.check(trigger: trigger) { msg in
+            Diag.log("update \(msg)")
+            if Updater.hasUpdate {
+                updatePrompt = Updater.pending
+                showUpdateAlert = true
             }
         }
     }

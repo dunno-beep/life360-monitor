@@ -25,12 +25,10 @@ enum UpdateEffect: Equatable {
 enum UpdatePolicy {
     static func effect(_ trigger: UpdateTrigger, approved: Bool = false) -> UpdateEffect {
         switch trigger {
-        case .manualCheckTap:
+        case .launch, .resume, .timer, .background, .manualCheckTap:
             return .checkMetadata
         case .confirmation:
             return approved ? .installAfterApproval : .none
-        case .launch, .resume, .timer, .background:
-            return .none
         }
     }
 
@@ -46,6 +44,7 @@ final class UpdateFlow {
     let prompt: (Int) -> Void
     let install: () -> Void
     private(set) var pendingRemote = 0
+    private(set) var lastOfferedRemote = 0
     private(set) var fetchCalls = 0
     private(set) var promptCalls = 0
     private(set) var installCalls = 0
@@ -59,6 +58,10 @@ final class UpdateFlow {
     }
 
     func run(_ trigger: UpdateTrigger, approved: Bool = false) {
+        if trigger == .confirmation && !approved {
+            pendingRemote = 0
+            return
+        }
         switch UpdatePolicy.effect(trigger, approved: approved) {
         case .none:
             return
@@ -70,6 +73,8 @@ final class UpdateFlow {
                 return
             }
             pendingRemote = remote
+            guard remote != lastOfferedRemote else { return }
+            lastOfferedRemote = remote
             promptCalls += 1
             prompt(remote)
         case .installAfterApproval:
@@ -88,6 +93,7 @@ import UIKit
 enum Updater {
     private static let pages = "https://dunno-beep.github.io/life360-monitor/"
     private(set) static var pending = 0
+    private static var offeredRemote = 0
 
     static var hasUpdate: Bool {
         UpdatePolicy.canInstall(.confirmation, approved: true, pendingRemote: pending, currentBuild: build)
@@ -117,6 +123,11 @@ enum Updater {
                     return
                 }
                 pending = remote
+                guard remote != offeredRemote else {
+                    completion("update \(remote) already offered")
+                    return
+                }
+                offeredRemote = remote
                 completion("update \(remote) available")
             }
         }

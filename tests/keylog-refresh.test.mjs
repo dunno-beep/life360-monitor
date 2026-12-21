@@ -228,3 +228,44 @@ test('ordinary pending keylog survives Refresh and reconnect, then arrives once 
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+test('keylog capture timestamps and sessions propagate through relay snapshot and restart', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const body = JSON.stringify({
+      id: 'ts-batch', lines: ['older edit', 'newer edit'],
+      lineIds: ['ts-old', 'ts-new'],
+      ats: [1700000001000, 1700000003000],
+      sessions: ['s1', 's2']
+    });
+    let r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+    });
+    assert.equal(r.status, 200);
+    const live = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lineIds && m.lineIds.includes('ts-old')), 'live timestamped keylog');
+    assert.deepEqual(live.ats, [1700000001000, 1700000003000]);
+    assert.deepEqual(live.sessions, ['s1', 's2']);
+    await new Promise(res => setTimeout(res, 200));
+    viewer.ws.close();
+    await relay.stop();
+    relay = await startRelay(dirs);
+    const control = await connect(relay.port, CONTROL);
+    await waitFor(() => control.messages.find(m => m.type === 'snapshot'), 'restarted snapshot');
+    control.ws.send(JSON.stringify({ type: 'snapshotRequest', id: 'ts-snap' }));
+    const snap = await waitFor(() => control.messages.find(m => m.type === 'snapshot' && m.refreshId === 'ts-snap'), 'timestamp snapshot');
+    const iOld = snap.keyIds.indexOf('ts-old');
+    const iNew = snap.keyIds.indexOf('ts-new');
+    assert.ok(iOld >= 0 && iNew >= 0);
+    assert.equal(snap.keyAts[iOld], 1700000001000);
+    assert.equal(snap.keyAts[iNew], 1700000003000);
+    assert.equal(snap.keySessions[iOld], 's1');
+    assert.equal(snap.keySessions[iNew], 's2');
+    control.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});

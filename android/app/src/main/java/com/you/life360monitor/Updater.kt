@@ -34,9 +34,9 @@ internal enum class UpdateEffect { NONE, CHECK_METADATA, DOWNLOAD_INSTALL }
 
 internal object UpdatePolicy {
     fun effect(trigger: UpdateTrigger, approved: Boolean = false): UpdateEffect = when (trigger) {
+        UpdateTrigger.LAUNCH, UpdateTrigger.RESUME, UpdateTrigger.TIMER, UpdateTrigger.BACKGROUND,
         UpdateTrigger.MANUAL_CHECK_TAP -> UpdateEffect.CHECK_METADATA
         UpdateTrigger.CONFIRMATION -> if (approved) UpdateEffect.DOWNLOAD_INSTALL else UpdateEffect.NONE
-        UpdateTrigger.LAUNCH, UpdateTrigger.RESUME, UpdateTrigger.TIMER, UpdateTrigger.BACKGROUND -> UpdateEffect.NONE
     }
 
     fun canInstall(trigger: UpdateTrigger, approved: Boolean, pendingRemote: Int, currentBuild: Int): Boolean =
@@ -51,6 +51,8 @@ internal class UpdateFlow(
 ) {
     var pendingRemote = 0
         private set
+    var lastOfferedRemote = 0
+        private set
     var fetchCalls = 0
         private set
     var promptCalls = 0
@@ -59,6 +61,10 @@ internal class UpdateFlow(
         private set
 
     fun run(trigger: UpdateTrigger, approved: Boolean = false) {
+        if (trigger == UpdateTrigger.CONFIRMATION && !approved) {
+            pendingRemote = 0
+            return
+        }
         when (UpdatePolicy.effect(trigger, approved)) {
             UpdateEffect.NONE -> return
             UpdateEffect.CHECK_METADATA -> {
@@ -66,6 +72,8 @@ internal class UpdateFlow(
                 val remote = fetch() ?: return
                 if (remote > currentBuild) {
                     pendingRemote = remote
+                    if (remote == lastOfferedRemote) return
+                    lastOfferedRemote = remote
                     promptCalls++
                     prompt(remote)
                 } else {
@@ -90,6 +98,8 @@ object Updater {
 
     @Volatile
     private var pendingRemote = 0
+    @Volatile
+    private var offeredRemote = 0
 
     private fun local(ctx: Activity): Int = try {
         ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionCode
@@ -115,6 +125,11 @@ object Updater {
             return
         }
         pendingRemote = remote
+        if (remote == offeredRemote) {
+            say(ctx, "update $remote already offered")
+            return
+        }
+        offeredRemote = remote
         say(ctx, "update $remote available")
         ctx.runOnUiThread { askApproval(ctx, remote) }
     }

@@ -260,7 +260,9 @@ final class KeyboardViewController: UIInputViewController {
         r.httpBody = try? JSONSerialization.data(withJSONObject: [
             "id": UUID().uuidString,
             "lines": batch.lines,
-            "lineIds": batch.lineIds
+            "lineIds": batch.lineIds,
+            "ats": batch.entries.map { Int(($0.at * 1000).rounded()) },
+            "sessions": batch.entries.map { $0.session }
         ] as [String: Any])
         sending = true
         URLSession.shared.dataTask(with: r) { [weak self] _, resp, _ in
