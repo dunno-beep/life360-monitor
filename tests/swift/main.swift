@@ -598,7 +598,7 @@ check(tsCore.pending.count == 3, "three keylog edits buffered")
 check(tsCore.pending[0].at < tsCore.pending[1].at && tsCore.pending[1].at < tsCore.pending[2].at,
       "keylog capture timestamps are monotonic even with constant clock")
 let tsJSON = tsCore.encodedState()
-let tsRestored = KeyboardLogCore(persistedJSON: tsJSON, idFactory: kbId, now: { 9000 })
+let tsRestored = KeyboardLogCore(idFactory: kbId, now: { 9000 }, persistedJSON: tsJSON)
 check(tsRestored.pending.map { $0.id } == tsCore.pending.map { $0.id }, "keylog ids survive JSON restart")
 check(tsRestored.pending.map { $0.at } == tsCore.pending.map { $0.at }, "keylog capture timestamps survive JSON restart")
 check(tsRestored.pending.map { $0.session } == tsCore.pending.map { $0.session }, "keylog sessions survive JSON restart")

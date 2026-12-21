@@ -145,7 +145,10 @@ class RelayMetaStore(private val kv: RelayKV? = null, private val key: String = 
     val health = JSONObject()
 
     fun restore() {
-        photo = null; gps = null; locations.clear(); keys.clear(); keyIds.clear(); keyAts.clear(); keySessions.clear(); hist.clear(); alerts.clear()
+        photo = null; gps = null
+        val locKeys = locations.keys()
+        while (locKeys.hasNext()) locations.remove(locKeys.next())
+        keys.clear(); keyIds.clear(); keyAts.clear(); keySessions.clear(); hist.clear(); alerts.clear()
         val root = try { JSONObject(kv?.getString(key) ?: "{}") } catch (e: Exception) { JSONObject() }
         val p = root.optString("photo")
         if (p.isNotEmpty()) {
