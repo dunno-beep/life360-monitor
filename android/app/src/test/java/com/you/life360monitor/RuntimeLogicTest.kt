@@ -183,16 +183,16 @@ class RuntimeLogicTest {
 
     @Test fun relayLifecycleReachesReadyWithoutAnyWebView() {
         val lc = RelayLifecycle()
-        assertFalse(lc.ready(), "not ready before service starts")
+        assertFalse("not ready before service starts", lc.ready())
         lc.onServiceCreated()
-        assertFalse(lc.ready(), "not ready before relay listener binds")
+        assertFalse("not ready before relay listener binds", lc.ready())
         lc.onServerStarted()
-        assertTrue(lc.ready(), "relay reaches ready without a WebView")
-        assertFalse(lc.webViewAttachedNow(), "ready does not require a WebView")
-        assertTrue(lc.serviceActiveNow(), "foreground service is active")
+        assertTrue("relay reaches ready without a WebView", lc.ready())
+        assertFalse("ready does not require a WebView", lc.webViewAttachedNow())
+        assertTrue("foreground service is active", lc.serviceActiveNow())
         lc.onWebViewAttached()
         lc.onWebViewDetached()
-        assertTrue(lc.ready(), "WebView attach/detach cycles do not flap readiness")
+        assertTrue("WebView attach/detach cycles do not flap readiness", lc.ready())
     }
 
     @Test fun relayLifecycleSurvivesActivityStopAndDestroy() {
@@ -201,14 +201,14 @@ class RuntimeLogicTest {
         lc.onServerStarted()
         lc.onWebViewAttached()
         lc.onActivityStopped()
-        assertTrue(lc.ready(), "relay stays ready after activity onStop")
-        assertTrue(lc.serviceActiveNow(), "foreground service survives activity stop")
+        assertTrue("relay stays ready after activity onStop", lc.ready())
+        assertTrue("foreground service survives activity stop", lc.serviceActiveNow())
         lc.onWebViewDetached()
         lc.onActivityDestroyed()
-        assertTrue(lc.ready(), "relay stays ready after activity/WebView destruction")
+        assertTrue("relay stays ready after activity/WebView destruction", lc.ready())
         assertEquals(2, lc.activityStopsCount())
         lc.onServiceDestroyed()
-        assertFalse(lc.ready(), "only service destruction clears readiness")
+        assertFalse("only service destruction clears readiness", lc.ready())
     }
 
     @Test fun retryPolicyBacksOffAndCaps() {
