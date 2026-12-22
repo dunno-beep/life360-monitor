@@ -259,7 +259,7 @@ check(delivered == expected, "all entries arrive exactly once in order")
 
 let budget = KeyboardLogCore(maxBytes: 4096, maxBatch: 20, idFactory: kbId, now: { 6000 })
 let bigParts = (0..<80).map { i in String(repeating: "x", count: 180) + "\(i)" }
-for t in bigParts { _ = budget.ingest(context: "ctx", edit: .insert(t)) }
+for (i, t) in bigParts.enumerated() { _ = budget.ingest(context: "ctx-\(i)", edit: .insert(t)) }
 check(budget.totalBytes > 4096, "storage holds over-budget data rather than evicting")
 check(budget.storageGap && budget.gapNotice.contains("none discarded"), "storage ceiling is explicit")
 let kept = budget.pendingLines.joined()
