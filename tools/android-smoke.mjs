@@ -253,6 +253,8 @@ async function cmdSeedClipsPlay() {
   })()`));
   if (!/^Playing /.test(String(status))) throw new Error('playback did not start: status=' + status);
   console.log('three clips seeded; play status=' + status);
+  // Let the dashboard's debounced IndexedDB persist settle before refresh assertions.
+  await sleep(1500);
 }
 
 async function reloadOnce() {
