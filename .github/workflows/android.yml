@@ -2,7 +2,6 @@ name: Build Android APK
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -65,3 +64,52 @@ jobs:
           gh release upload latest life360-monitor.apk --clobber
           gh release upload latest life360-monitor.apk.sha256 --clobber
           gh release upload latest android/app/src/main/assets/version.txt --clobber
+
+  # Soft gate: this job stays non-blocking until it has passed three consecutive
+  # runs and the repository variable ANDROID_EMULATOR_SMOKE_BLOCKING is set to true.
+  emulator-smoke:
+    name: Android emulator smoke (non-blocking gate until 3 consecutive passes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: ${{ vars.ANDROID_EMULATOR_SMOKE_BLOCKING != 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: install relay deps
+        run: cd server && npm ci
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Accept licences
+        run: |
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SM="${SDK}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SM"
+          yes | "$SM" --licenses >/dev/null
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+      - name: Build debug APK
+        run: cd android && gradle assembleDebug
+      - name: "Android emulator smoke: Cold start with WebView never opened: relay service running and ready within 5 s; background relay at 30 s; force-stop restart restores; dashboard renders + keylog newest-first; three clips playback starts; two refreshes no duplicates; no FATAL EXCEPTION"
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: |
+            bash tools/android-smoke.sh
+      - name: Upload Android emulator smoke evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-emulator-smoke-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: android-smoke-evidence/
+          if-no-files-found: warn
+          retention-days: 30
