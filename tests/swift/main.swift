@@ -277,7 +277,7 @@ let offStart = offCalls.event(id: "ck-off", peer: "+15550100", direction: "outgo
 let offDup = offCalls.event(id: "tel-off", peer: "+15550100", direction: "outgoing", phase: "start", at: 101, recordCalls: false)
 let offEnd = offCalls.event(id: "ck-off", peer: "+15550100", direction: "outgoing", phase: "end", at: 110, recordCalls: false)
 let offEndDup = offCalls.event(id: "tel-off", peer: "+15550100", direction: "outgoing", phase: "end", at: 111, recordCalls: false)
-check(offStart.action == "" && offDup.duplicate && offEnd.action == "" && offEndDup.duplicate, "record calls OFF never touches audio session")
+check(offStart.action == "" && offDup.duplicate && offEnd.action == "" && offEndDup.action == "", "record calls OFF never touches audio session")
 let onCalls = CallAudioCore()
 let s1 = onCalls.event(id: "ck-1", peer: "+15550101", direction: "outgoing", phase: "start", at: 200, recordCalls: true)
 let s2 = onCalls.event(id: "tel-1", peer: "+15550101", direction: "outgoing", phase: "start", at: 201, recordCalls: true)
