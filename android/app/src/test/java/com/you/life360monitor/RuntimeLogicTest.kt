@@ -222,6 +222,31 @@ class RuntimeLogicTest {
         assertTrue(updateBannerText(211, 209).contains("comparison offered < installed"))
     }
 
+    @Test fun callAudioCoreReconcilesDuplicateEventsAndRecordOffIsInert() {
+        val off = CallAudioCore()
+        val offStart = off.event("ck-off", "+15550100", "outgoing", "start", 100, false)
+        val offDup = off.event("tel-off", "+15550100", "outgoing", "start", 101, false)
+        val offEnd = off.event("ck-off", "+15550100", "outgoing", "end", 110, false)
+        assertEquals("", offStart.action)
+        assertTrue(offDup.duplicate)
+        assertEquals("", offEnd.action)
+        val on = CallAudioCore()
+        val s1 = on.event("ck-1", "+15550101", "outgoing", "start", 200, true)
+        val s2 = on.event("tel-1", "+15550101", "outgoing", "start", 201, true)
+        val e1 = on.event("ck-1", "+15550101", "outgoing", "end", 320, true)
+        val e2 = on.event("tel-1", "+15550101", "outgoing", "end", 321, true)
+        val e3 = on.event("tel-1", "+15550101", "outgoing", "end", 322, true)
+        assertEquals("start", s1.action)
+        assertEquals("call-1", s1.session)
+        assertTrue(s2.duplicate)
+        assertEquals("", e1.action)
+        assertEquals("stop", e2.action)
+        assertEquals(121.0, e2.seconds, 0.001)
+        assertEquals("", e3.action)
+        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234.5, "bg").contains("ts=1234.500"))
+        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234.5, "bg").contains("thread=bg"))
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))

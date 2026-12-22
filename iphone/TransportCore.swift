@@ -482,3 +482,88 @@ enum RefreshCore {
         locationEnabled && authorized
     }
 }
+
+
+/// Timestamp/thread trace line shared by iOS diagnostics and logcat-facing tags.
+enum AudioTraceCore {
+    static func line(event: String, detail: String, at: Double, thread: String) -> String {
+        let ts = String(format: "%.3f", at)
+        let d = detail.isEmpty ? "" : " " + detail
+        return "audio \(event)\(d) ts=\(ts) thread=\(thread)"
+    }
+}
+
+/// Pure call-session reconciliation. Recording OFF must never emit start/stop actions.
+final class CallAudioCore {
+    struct Transition: Equatable {
+        let action: String
+        let session: String
+        let direction: String
+        let duplicate: Bool
+        let seconds: Double
+    }
+
+    private struct ActiveCall {
+        let session: String
+        let direction: String
+        let startedAt: Double
+        var aliases: Set<String>
+        let recorded: Bool
+    }
+
+    private var active: [String: ActiveCall] = [:]
+    private var aliasGroup: [String: String] = [:]
+    private var closedAt: [String: Double] = [:]
+    private var sequence = 0
+
+    private func groupKey(peer: String, direction: String, id: String) -> String {
+        let p = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return p.isEmpty ? direction + "|id:" + id : direction + "|" + p
+    }
+
+    func event(id rawId: String, peer: String = "", direction: String,
+               phase: String, at: Double, recordCalls: Bool) -> Transition {
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alias = id.isEmpty ? groupKey(peer: peer, direction: direction, id: rawId) : id
+        let group = groupKey(peer: peer, direction: direction, id: id)
+        let none = Transition(action: "", session: "", direction: direction,
+                              duplicate: false, seconds: 0)
+        if phase == "start" {
+            if active[group] != nil {
+                active[group]?.aliases.insert(alias)
+                aliasGroup[alias] = group
+                return Transition(action: "", session: active[group]?.session ?? "",
+                                  direction: direction, duplicate: true, seconds: 0)
+            }
+            if let closed = closedAt[alias], at <= closed + 5 {
+                return Transition(action: "", session: "", direction: direction,
+                                  duplicate: true, seconds: 0)
+            }
+            sequence += 1
+            let session = "call-\(sequence)"
+            let rec = recordCalls
+            active[group] = ActiveCall(session: session, direction: direction,
+                                       startedAt: at, aliases: [alias], recorded: rec)
+            aliasGroup[alias] = group
+            return Transition(action: rec ? "start" : "", session: rec ? session : "",
+                              direction: direction, duplicate: false, seconds: 0)
+        }
+        guard phase == "end", let g = aliasGroup[alias], var call = active[g] else {
+            return Transition(action: "", session: "", direction: direction,
+                              duplicate: true, seconds: 0)
+        }
+        call.aliases.remove(alias)
+        closedAt[alias] = at
+        aliasGroup.removeValue(forKey: alias)
+        if !call.aliases.isEmpty {
+            active[g] = call
+            return Transition(action: "", session: call.session, direction: call.direction,
+                              duplicate: true, seconds: 0)
+        }
+        active.removeValue(forKey: g)
+        for (a, grp) in aliasGroup where grp == g { aliasGroup.removeValue(forKey: a) }
+        let elapsed = max(0, at - call.startedAt)
+        return Transition(action: call.recorded ? "stop" : "", session: call.session,
+                          direction: call.direction, duplicate: false, seconds: elapsed)
+    }
+}

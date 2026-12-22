@@ -24,6 +24,7 @@ import java.net.URL
 class MainActivity : Activity() {
 
   private var web: WebView? = null
+  private var routeMonitor: AudioRouteMonitor? = null
   private val rel = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
 
   inner class Bridge {
@@ -161,6 +162,7 @@ class MainActivity : Activity() {
     w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
     web = w
     setContentView(w)
+    routeMonitor = AudioRouteMonitor(this).also { it.start() }
     RelayService.onWebViewAttached(w)
     h.post(drain)
     if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
@@ -193,6 +195,7 @@ class MainActivity : Activity() {
 
   override fun onDestroy() {
     h.removeCallbacks(drain)
+    routeMonitor?.stop(); routeMonitor = null
     if (RelayService.webView === web) RelayService.webView = null
     RelayService.onWebViewDetached(web)
     RelayService.onActivityDestroyed()

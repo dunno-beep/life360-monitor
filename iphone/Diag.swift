@@ -48,3 +48,14 @@ enum Diag {
         URLSession.shared.dataTask(with: r).resume()
     }
 }
+
+
+enum AudioStateTrace {
+    static func log(_ event: String, _ detail: String = "") {
+        let thread = Thread.isMainThread ? "main" : "bg"
+        let line = AudioTraceCore.line(event: event, detail: detail,
+                                       at: Date().timeIntervalSince1970, thread: thread)
+        Diag.log(line)
+        NSLog("AudioState %@", line)
+    }
+}
