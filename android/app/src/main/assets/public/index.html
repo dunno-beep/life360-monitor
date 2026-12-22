@@ -118,6 +118,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div id="alerts"></div>
 <details style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Toggles</summary><div id="toggles"></div></details>
 <details id="diagBox" style="margin:12px 0"><summary style="font-size:13px;opacity:.75">Diagnostics</summary><div class="row"><button id="diagLoad" style="width:auto;padding:5px 9px;font-size:12px">Refresh</button><button id="diagDoctor" style="width:auto;padding:5px 9px;font-size:12px">Doctor</button><button id="diagCopy" style="width:auto;padding:5px 9px;font-size:12px">Copy</button><span id="diagInfo" class="status" style="flex:1"></span></div><div id="diag"></div></details>
+<button id="pairBtn">Pair device</button>
 <h3 id="clipsHead">Clips</h3>
 <div id="clips"></div>
 <h3 id="logHead">Keylog</h3>
@@ -1613,7 +1614,10 @@ var f = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
 if (!f || !map) { setStatus('no fix yet'); return; }
 window.__centred = 1; map.setView([f.lat, f.lng], 16);
 };
-document.getElementById('histBtn').onclick = function () { act('history', { type: 'cmd', cmd: 'hist' }); };
+document.getElementById('histBtn').onclick = function () {
+  act('history', { type: 'cmd', cmd: 'hist' });
+  window.showPane && window.showPane('history');
+};
 window.__upd = function (s) { setStatus(s); };
 window.__relay = function (s) {
 var p = String(s).split('|'), st = p[0], note = p[1] || '';
@@ -1937,7 +1941,7 @@ var PANELS=[
 ['keylog','Keylog',function(){return [byId('logHead'),byId('log')];}],
 ['clips','Clips',function(){return [byId('clipsHead'),byId('clips')];}],
 ['places','Places',function(){return [byId('placesHead'),byId('places'),byId('addPlace').parentNode];}],
-['config','Config',function(){return [byId('micMode').parentNode,byId('retDays').parentNode,byId('capMb').parentNode,byId('kwsHead'),byId('kws'),byId('addKw').parentNode,byId('saveSnap').parentNode,byId('toggles').parentNode,byId('diagBox')];}]
+['config','Config',function(){return [byId('micMode').parentNode,byId('retDays').parentNode,byId('capMb').parentNode,byId('kwsHead'),byId('kws'),byId('addKw').parentNode,byId('placesHead'),byId('places'),byId('addPlace').parentNode,byId('saveSnap').parentNode,byId('toggles').parentNode,byId('diagBox'),byId('pairBtn')];}]
 ];
 PANELS.forEach(function(p){
 var s=document.createElement('section');s.className='pane';s.id='pane-'+p[0];
@@ -1975,60 +1979,6 @@ function renderArrival() {
 }
 renderArrival();
 setInterval(renderArrival, 1000);
-</script>
-<style id="logv">
-#log{max-height:none;height:auto;overflow:visible;position:relative;padding:0;background:transparent}
-#logInner{position:absolute;inset:0}
-.lrow{position:absolute;left:0;right:0;height:18px;line-height:18px;white-space:pre;overflow:hidden;text-overflow:ellipsis;font:12px ui-monospace,monospace}
-.lrow b{opacity:.5;font-weight:400}
-.lrow i{opacity:.6}
-.q{position:sticky;top:0;z-index:2;margin:0 0 6px;width:100%}
-</style>
-<script>
-(function(){
-var byId=function(i){return document.getElementById(i);};
-trim=function(){
-if(state.log.length>20000)state.log.splice(0,state.log.length-20000);
-if(state.alerts.length>5000)state.alerts.length=5000;
-if(state.clips.length>2000)state.clips.length=2000;
-};
-var ROW=18,WIN=160;
-var logPane=byId('pane-keylog'),logBox=byId('log');
-var logInner=document.createElement('div');logInner.id='logInner';
-var logSpacer=document.createElement('div');logSpacer.id='logSpacer';
-logBox.textContent='';logBox.append(logSpacer,logInner);
-var logQ=document.createElement('input');
-logQ.className='q';logQ.placeholder='filter keylog...';logQ.autocomplete='off';
-var logCount=document.createElement('div');logCount.className='status';logCount.style.textAlign='left';
-logPane.prepend(logCount);logPane.prepend(logQ);
-var hits=[];
-function refilter(){
-var q=logQ.value.trim().toLowerCase();
-var rows=state.log.filter(visible);
-hits=q?rows.filter(function(l){return l.text.toLowerCase().indexOf(q)>=0;}):rows;
-var hid=state.log.length-rows.length;
-logCount.textContent=hits.length+' shown \u00b7 '+state.log.length+' held'+(q?' \u00b7 filtered':'')+(hid?' \u00b7 '+hid+' hidden by device':'');
-}
-function logPaint(){
-var top=Math.max(0,logPane.scrollTop-logBox.offsetTop);
-var first=Math.max(0,Math.floor(top/ROW)-8);
-var end=Math.min(hits.length,first+WIN);
-var h='';
-for(var i=first;i<end;i++){
-var l=hits[i];
-h+='<div class="lrow" style="top:'+(i*ROW)+'px"><b>'+esc(hhmm(l.t))+'</b> '+esc(l.text)+(l.d?' <i>['+esc(l.d)+']</i>':'')+'</div>';
-}
-logInner.innerHTML=h;
-}
-renderLog=function(){
-refilter();
-logSpacer.style.height=(hits.length*ROW)+'px';
-logPaint();
-};
-logPane.addEventListener('scroll',logPaint,{passive:true});
-logQ.addEventListener('input',function(){renderLog();});
-renderLog();
-})();
 </script>
 <script>
 (function(){
@@ -2291,6 +2241,7 @@ document.addEventListener('keydown', function (e) {
   var tab = document.createElement('button'); tab.className = 'tab'; tab.dataset.p = 'pair'; tab.textContent = 'Pair'; tab.setAttribute('role','tab'); tab.setAttribute('aria-selected','false'); tab.setAttribute('aria-controls','pane-pair');
   tab.onclick = function(){ window.showPane('pair'); };
   document.getElementById('tabs').append(tab);
+  document.getElementById('pairBtn').onclick = function(){ window.showPane('pair'); };
   fetch(base + '/pair?t=' + encodeURIComponent(TOK)).then(function(r){ return r.json(); }).then(function(j){
     info.textContent = 'SAS ' + j.sas + '\n' + j.url + '\nrelay ' + j.host + ':' + j.port + (j.tls ? ' TLS' : ' no-TLS (Tailscale-only v1)');
   }).catch(function(e){ info.textContent = 'pairing failed: ' + e.message; });
@@ -2323,6 +2274,11 @@ document.addEventListener('keydown', function (e) {
   var hdr = document.getElementById('hdr') || document.body;
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
+trim=function(){
+if(state.log.length>20000)state.log.splice(0,state.log.length-20000);
+if(state.alerts.length>5000)state.alerts.length=5000;
+if(state.clips.length>2000)state.clips.length=2000;
+};
   function entries() {
     var out = keylogSort(state.log);
     var q = (search.value || '').toLowerCase();
