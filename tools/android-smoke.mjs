@@ -137,8 +137,9 @@ async function waitReady(timeoutMs = 8000) {
         var tabs=document.querySelector('#tabs');
         return {
           ok: !!tabs && tabs.children.length >= 5 &&
-            !!document.querySelector('#clips') && !!document.querySelector('#log') &&
-            !!document.querySelector('#pane-keylog') && !!document.getElementById('keyList'),
+            !!document.querySelector('#clips') &&
+            !!document.querySelector('#pane-keylog') && !!document.getElementById('keyList') &&
+            !!document.getElementById('keySummary'),
           ready: document.readyState, title: document.title,
           tabs: tabs ? tabs.children.length : 0
         };
