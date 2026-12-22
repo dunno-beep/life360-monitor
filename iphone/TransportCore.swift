@@ -631,3 +631,19 @@ enum ClipRecoveryCore {
         return Plan(recover: recover, removeInvalid: removeInvalid, trim: trimNames)
     }
 }
+
+
+/// Live-mic disarm releases the audio session immediately and keeps keepalive off
+/// for a short grace window so an incoming/outgoing call can take the session.
+enum SessionReleaseCore {
+    static let graceSeconds: TimeInterval = 5
+
+    static func suppressedUntil(at: TimeInterval) -> TimeInterval {
+        at + graceSeconds
+    }
+
+    static func canReassert(suppressedUntil: TimeInterval, callHold: Bool, at: TimeInterval) -> Bool {
+        guard !callHold else { return false }
+        return at >= suppressedUntil
+    }
+}

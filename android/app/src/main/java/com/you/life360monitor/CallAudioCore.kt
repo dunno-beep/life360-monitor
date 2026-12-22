@@ -130,3 +130,46 @@ object AudioRecorderTrace {
         AudioStateTrace.log("session-activation", "api=$api active=$active mode=$mode")
     }
 }
+
+
+data class PcmWav(val sampleRate: Int, val channels: Int, val pcm: ByteArray)
+
+object ClipPlaybackCore {
+    fun parsePcm16Wav(bytes: ByteArray): PcmWav? {
+        if (bytes.size <= 44) return null
+        fun ascii(off: Int) = String(ByteArray(4) { bytes[off + it] }, Charsets.US_ASCII)
+        fun u32(off: Int): Int = (bytes[off].toInt() and 0xff) or
+            ((bytes[off + 1].toInt() and 0xff) shl 8) or
+            ((bytes[off + 2].toInt() and 0xff) shl 16) or
+            ((bytes[off + 3].toInt() and 0xff) shl 24)
+        fun u16(off: Int): Int = (bytes[off].toInt() and 0xff) or ((bytes[off + 1].toInt() and 0xff) shl 8)
+        if (ascii(0) != "RIFF" || ascii(8) != "WAVE") return null
+        var off = 12
+        var rate = 0
+        var channels = 0
+        var bits = 0
+        var dataOff = -1
+        var dataLen = 0
+        while (off + 8 <= bytes.size) {
+            val id = ascii(off)
+            val len = u32(off + 4)
+            off += 8
+            if (len < 0 || off + len > bytes.size) return null
+            if (id == "fmt ") {
+                if (len < 16) return null
+                val fmt = u16(off)
+                channels = u16(off + 2)
+                rate = u32(off + 4)
+                bits = u16(off + 14)
+                if (fmt != 1 || channels !in 1..2 || rate <= 0 || bits != 16) return null
+            } else if (id == "data") {
+                dataOff = off
+                dataLen = len
+                break
+            }
+            off += len + (len and 1)
+        }
+        if (channels == 0 || rate <= 0 || dataOff < 0 || dataLen <= 0 || dataOff + dataLen > bytes.size) return null
+        return PcmWav(rate, channels, bytes.copyOfRange(dataOff, dataOff + dataLen))
+    }
+}

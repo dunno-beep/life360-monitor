@@ -556,3 +556,38 @@ test('audio state changes emit one logcat-captured diagnostic line', () => {
   assert.match(main, /Log\.i\("AudioState", msg\)/);
   assert.match(html, /audioDiag\('button'/);
 });
+
+
+test('clip rows expose one-tap Play and Save with speaker playback and route restore', () => {
+  const s = load();
+  assert.equal(s.reconnectDelay(0), 1000);
+  assert.equal(s.reconnectDelay(1), 2000);
+  assert.equal(s.reconnectDelay(2), 4000);
+  assert.equal(s.reconnectDelay(99), 15000);
+  assert.match(html, /play\.textContent = 'Play'/);
+  assert.match(html, /save\.textContent = 'Save'/);
+  assert.match(html, /function playClip\(/);
+  assert.match(html, /function saveClip\(/);
+  assert.match(html, /\.playClip\(/);
+  const main = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/MainActivity.kt', import.meta.url), 'utf8');
+  const player = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/ClipPlayer.kt', import.meta.url), 'utf8');
+  assert.match(main, /fun playClip\(/);
+  assert.match(player, /TYPE_BUILTIN_SPEAKER/);
+  assert.match(player, /setPreferredDevice/);
+  assert.match(player, /AudioStateTrace\.log\("playback-end"/);
+  assert.match(player, /route-restored/);
+});
+
+test('live stream reconnects in place and teardown closes the audio context', () => {
+  const s = load();
+  assert.equal(s.teardownReset().listening, false);
+  assert.equal(s.teardownReset().playhead, 0);
+  assert.match(html, /function attachWs\(/);
+  assert.match(html, /function scheduleWsReconnect\(/);
+  assert.match(html, /function teardownLive\(/);
+  assert.match(html, /ac\.close\(\)/);
+  assert.doesNotMatch(html, /location\.reload\(\)/);
+  const engine = fs.readFileSync(new URL('../iphone/Engine.swift', import.meta.url), 'utf8');
+  assert.match(engine, /SessionReleaseCore\.canReassert/);
+  assert.match(engine, /releaseSessionForDisarm/);
+});

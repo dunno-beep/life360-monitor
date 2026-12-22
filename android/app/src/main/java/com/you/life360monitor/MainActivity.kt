@@ -54,6 +54,8 @@ class MainActivity : Activity() {
       val safe = SavePolicy.safeName(name, "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
       return writeB64(safe, b64, "audio/wav", "clips")
     }
+    @JavascriptInterface fun playClip(name: String, b64: String): Boolean =
+      ClipPlayer.play(this@MainActivity, name, b64)
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
     @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }
@@ -196,6 +198,7 @@ class MainActivity : Activity() {
   override fun onDestroy() {
     h.removeCallbacks(drain)
     routeMonitor?.stop(); routeMonitor = null
+    ClipPlayer.stop()
     if (RelayService.webView === web) RelayService.webView = null
     RelayService.onWebViewDetached(web)
     RelayService.onActivityDestroyed()

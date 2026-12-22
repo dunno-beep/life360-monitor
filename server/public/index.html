@@ -165,13 +165,11 @@ var B = window.Android || {
 };
 var TOK = (function () { try { var u = new URLSearchParams(location.search).get('t'); if (u) { localStorage.setItem('l360.tok', u); return u; } } catch (e) {} return localStorage.getItem('l360.tok') || ''; })();
 if (!TOK && window.Android && window.Android.token) TOK = window.Android.token();
-var ws;
+var ws = null;
 if (window.Android && window.Android.send) {
 ws = { readyState: 1, send: function (o) { window.Android.send(o); } };
 } else {
 if (!TOK) { TOK = (prompt('viewer token') || '').trim(); try { localStorage.setItem('l360.tok', TOK); } catch (e) {} }
-ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
-ws.binaryType = 'arraybuffer';
 }
 var last = null;
 var outq = [];
@@ -893,6 +891,13 @@ function keylogSort(rows) {
   });
   return out.map(function (x) { return x.r; });
 }
+function reconnectDelay(attempt) {
+  var n = Math.max(0, Math.min(20, Math.floor(Number(attempt) || 0)));
+  return Math.min(15000, 1000 * Math.pow(2, n));
+}
+function teardownReset() {
+  return { listening: false, micOn: false, micHeard: false, audioBlocked: false, muted: false, playhead: 0 };
+}
 /* l360-testable-end */
 function send(o) {
 var p = {};
@@ -945,6 +950,66 @@ box.appendChild(d);
 function renderLog() {
 document.getElementById('log').textContent = state.log.filter(visible).slice(-250).map(function (l) { return displayKeylogText(l.text); }).join('\n');
 }
+function stopClipAudio() {
+  if (window.__clipAudio) { try { window.__clipAudio.pause(); } catch (e) {} window.__clipAudio = null; }
+}
+function playClip(c, src) {
+  if (!src) { setStatus('no clip audio'); return; }
+  stopClipAudio();
+  var name = (c && c.name) || 'clip.wav';
+  setStatus('Playing ' + name);
+  var bridge = (typeof B !== 'undefined' && B) ? B : (window.Android || null);
+  function playBrowser() {
+    try {
+      var aud = new Audio(src);
+      window.__clipAudio = aud;
+      aud.onended = function () { if (window.__clipAudio === aud) window.__clipAudio = null; setStatus('Playback ended'); };
+      aud.onerror = function () { setStatus('Audio playback error: ' + name); };
+      var p = aud.play();
+      if (p && p.catch) p.catch(function (e) { setStatus('Playback blocked: ' + (e && e.message ? e.message : e)); });
+    } catch (e) { setStatus('Playback error: ' + (e && e.message ? e.message : e)); }
+  }
+  if (bridge && typeof bridge.playClip === 'function') {
+    if (src.indexOf('data:') === 0) {
+      try {
+        var ok = bridge.playClip(name, src.slice(src.indexOf(',') + 1));
+        if (ok === true) { setStatus('Playing ' + name + ' on speaker'); return; }
+      } catch (e) {}
+    } else {
+      setStatus('loading clip...');
+      fetch(src).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+        .then(function (ab) {
+          var u = new Uint8Array(ab), s = '';
+          for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+          var ok = bridge.playClip(name, btoa(s));
+          if (ok !== true) throw new Error('play failed');
+          setStatus('Playing ' + name + ' on speaker');
+        }).catch(function (e) { setStatus('Playback error: ' + (e && e.message ? e.message : e)); playBrowser(); });
+      return;
+    }
+  }
+  playBrowser();
+}
+function saveClip(c, src) {
+  var name = (c && c.name) || 'clip.wav';
+  if (!(B && B.saveClip)) { setStatus('save unavailable'); return; }
+  if (src.indexOf('data:') === 0) {
+    try {
+      var ok = B.saveClip(name, src.slice(src.indexOf(',') + 1));
+      setStatus(saveResult(ok === true, 'save failed: ' + name));
+    } catch (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed: ' + name)); }
+    return;
+  }
+  setStatus('saving clip...');
+  fetch(src).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
+    .then(function (ab) {
+      var u = new Uint8Array(ab), s = '';
+      for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+      var ok = B.saveClip(name, btoa(s));
+      if (ok !== true) throw new Error('save failed');
+      setStatus(saveResult(true));
+    }).catch(function (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed')); });
+}
 function renderClips() {
 var box = document.getElementById('clips');
 box.innerHTML = '';
@@ -958,38 +1023,19 @@ var src = clipSrc(c);
 var head = document.createElement('div');
 head.style.flex = '1';
 var safe = String(c.name || 'clip').replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; });
-head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + (c.session && c.session !== '-' ? ' <span class="status">' + String(c.session).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + '</span>' : '') + '</div>' + (src ? '<audio controls preload="none" style="width:100%;height:32px"></audio>' : '');
-if (src) {
-  var aud = head.querySelector('audio');
-  aud.src = src;
-  aud.addEventListener('error', function () { setStatus('Audio playback error: ' + (c.name || 'clip')); });
-}
+head.innerHTML = '<div>' + hhmm(c.t) + ' ' + safe + (c.d ? ' [' + String(c.d).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + ']' : '') + (c.seconds ? ' (' + Math.round(c.seconds) + 's)' : '') + (c.session && c.session !== '-' ? ' <span class="status">' + String(c.session).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }) + '</span>' : '') + '</div>';
 row.appendChild(head);
 if (src) {
-  var dl = document.createElement('a');
-  dl.href = src; dl.download = c.name || 'clip.wav'; dl.textContent = '\u2193';
-  dl.style.cssText = 'padding:0 6px;text-decoration:none';
-  dl.onclick = function (e) {
-    if (!(B && B.saveClip)) return;
-    e.preventDefault();
-    if (src.indexOf('data:') === 0) {
-      try {
-        var ok = B.saveClip(c.name || 'clip.wav', src.slice(src.indexOf(',') + 1));
-        setStatus(saveResult(ok === true, 'save failed: ' + (c.name || 'clip')));
-      } catch (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed: ' + (c.name || 'clip'))); }
-      return;
-    }
-    setStatus('saving clip...');
-    fetch(src).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.arrayBuffer(); })
-      .then(function (ab) {
-        var u = new Uint8Array(ab), s = '';
-        for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-        var ok = B.saveClip(c.name || 'clip.wav', btoa(s));
-        if (ok !== true) throw new Error('save failed');
-        setStatus(saveResult(true));
-      }).catch(function (err) { setStatus(saveResult(false, err && err.message ? err.message : 'save failed')); });
-  };
-  row.appendChild(dl);
+  var play = document.createElement('button');
+  play.textContent = 'Play';
+  play.style.cssText = 'width:auto;padding:5px 9px;font-size:12px';
+  play.onclick = function () { playClip(c, src); };
+  var save = document.createElement('button');
+  save.textContent = 'Save';
+  save.style.cssText = 'width:auto;padding:5px 9px;font-size:12px';
+  save.onclick = function () { saveClip(c, src); };
+  row.appendChild(play);
+  row.appendChild(save);
 }
 box.appendChild(row);
 });
@@ -1242,11 +1288,72 @@ var m;
 try { m = JSON.parse(e.data); } catch (err) { return; }
 safeHandle(handle, m, function (err) { if (typeof showErrorStrip === 'function') showErrorStrip(String(err)); });
 }
-ws.onmessage = onmessage;
-var closes = parseInt(sessionStorage.getItem('l360.closes') || '0', 10) || 0;
-ws.onclose = function () { renderRelay(); closes++; sessionStorage.setItem('l360.closes', String(closes)); setTimeout(function () { location.reload(); }, Math.min(2000 * closes, 30000)); };
-ws.onerror = function () { renderRelay(); };
-ws.onopen = function () { sessionStorage.removeItem('l360.closes'); renderRelay(); resetFrameCount(); if (typeof renderArrival === 'function') renderArrival(); flushSendQueue(); };
+var closes = 0;
+try { closes = parseInt(sessionStorage.getItem('l360.closes') || '0', 10) || 0; } catch (e) {}
+var wsReconnectTimer = null;
+function attachWs(sock) {
+  if (ws === sock) { try { ws.binaryType = 'arraybuffer'; } catch (e) {} }
+  sock.onmessage = function (e) { if (ws !== sock) return; onmessage(e); };
+  sock.onclose = function () {
+    if (ws !== sock) return;
+    renderRelay();
+    closes++;
+    try { sessionStorage.setItem('l360.closes', String(closes)); } catch (e) {}
+    scheduleWsReconnect();
+  };
+  sock.onerror = function () { if (ws !== sock) return; renderRelay(); };
+  sock.onopen = function () {
+    if (ws !== sock) return;
+    try { sessionStorage.removeItem('l360.closes'); } catch (e) {}
+    closes = 0;
+    renderRelay();
+    resetFrameCount();
+    if (typeof renderArrival === 'function') renderArrival();
+    flushSendQueue();
+  };
+}
+function makeBrowserSocket() {
+  var sock = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
+  sock.binaryType = 'arraybuffer';
+  return sock;
+}
+function scheduleWsReconnect() {
+  if (window.Android && window.Android.send) return;
+  if (wsReconnectTimer) return;
+  wsReconnectTimer = setTimeout(function () {
+    wsReconnectTimer = null;
+    try {
+      ws = makeBrowserSocket();
+      attachWs(ws);
+      renderRelay();
+    } catch (e) { scheduleWsReconnect(); }
+  }, reconnectDelay(closes));
+}
+if (window.Android && window.Android.send) {
+  attachWs(ws);
+} else {
+  try { ws = makeBrowserSocket(); attachWs(ws); } catch (e) { scheduleWsReconnect(); }
+}
+function teardownLive(sendStop) {
+  clearMicAckTimer();
+  if (micTimer) { clearTimeout(micTimer); micTimer = null; }
+  if (sendStop && ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify({ type: 'cmd', cmd: 'stopListen', seconds: -1 })); } catch (e) {}
+  }
+  var reset = teardownReset();
+  listening = reset.listening; micOn = reset.micOn; micHeard = reset.micHeard;
+  audioBlocked = reset.audioBlocked; muted = reset.muted; playhead = reset.playhead;
+  micMachine = micNext(micMachine, { type: 'stop' }, Date.now());
+  if (ac) {
+    try { ac.close(); } catch (e) { try { ac.suspend(); } catch (x) {} }
+    ac = null;
+  }
+  paintMicStatus();
+  paintListen();
+  setStatus('live audio stopped');
+}
+window.addEventListener('pagehide', function () { teardownLive(true); });
+window.addEventListener('beforeunload', function () { teardownLive(true); });
 function onmsg(m) {
 noteReceivedFrame();
 if (typeof renderArrival === 'function') renderArrival();
@@ -1367,9 +1474,8 @@ function audioToggle(seconds) {
     } else {
       clearMicAckTimer();
       send({ type: 'cmd', cmd: 'stopListen', seconds: seconds });
-      micMachine = micNext(micMachine, { type: 'stop' }, Date.now());
+      teardownLive(false);
       setStatus('voice check-in ended');
-      paintMicStatus();
     }
   }, function (e) {
     audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e));
@@ -1689,11 +1795,7 @@ function showDetail(a) {
       var play = document.createElement('button');
       play.textContent = 'Play Clip';
       play.onclick = function () {
-        setStatus('Playing ' + (clip.name || 'clip'));
-        try {
-          var p = aud.play();
-          if (p && p.catch) p.catch(function (e) { setStatus('Playback blocked: ' + (e && e.message ? e.message : e)); });
-        } catch (e) { setStatus('Playback error: ' + e.message); }
+        playClip(clip, src);
       };
       var open = document.createElement('button');
       open.textContent = 'Open Clips';

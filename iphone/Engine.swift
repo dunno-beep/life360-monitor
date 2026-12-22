@@ -113,7 +113,7 @@ final class MicGate {
         listening = false
         disarm = nil
         let keep = shouldRun
-        if !keep { MonitorEngine.shared.setMic(false) }
+        MonitorEngine.shared.releaseSessionForDisarm()
         Clips.shared.flush { [weak self] in
             guard self != nil else { return }
             Relay.shared.sendJSON(["type": "mic", "on": keep,
@@ -465,6 +465,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
+    private var keepAliveSuppressedUntil: TimeInterval = 0
     private var livePending = false
     private var tapInstalled = false
     private var snapping = false
@@ -542,9 +543,32 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 
+    func releaseSessionForDisarm() {
+        micStartToken += 1
+        micStarting = false
+        let wasRunning = engine.isRunning || tapInstalled
+        if engine.isRunning { engine.stop() }
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+        silence?.stop(); silence = nil
+        keepAliveSuppressedUntil = SessionReleaseCore.suppressedUntil(at: Date().timeIntervalSince1970)
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        AudioStateTrace.log("session-release", "reason=disarm grace=\(SessionReleaseCore.graceSeconds) wasRunning=\(wasRunning)")
+        Relay.shared.sendJSON(["type": "mic", "on": false])
+        DispatchQueue.main.asyncAfter(deadline: .now() + SessionReleaseCore.graceSeconds) { [weak self] in
+            guard let self,
+                  SessionReleaseCore.canReassert(suppressedUntil: self.keepAliveSuppressedUntil,
+                                                 callHold: MicGate.shared.callHold,
+                                                 at: Date().timeIntervalSince1970) else { return }
+            if MicGate.shared.shouldRun || MicGate.shared.listening { self.setMic(true) }
+            else if Settings.shared.isOn(.silentKeepAlive) { self.startKeepAlive() }
+        }
+    }
+
     func startKeepAlive() {
         guard Settings.shared.isOn(.silentKeepAlive) else { return }
-        guard !MicGate.shared.callHold else { return }
+        guard SessionReleaseCore.canReassert(suppressedUntil: keepAliveSuppressedUntil,
+                                             callHold: MicGate.shared.callHold,
+                                             at: Date().timeIntervalSince1970) else { return }
         guard !engine.isRunning, !micStarting else { return }
         AudioStateTrace.log("keepalive-activate")
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])

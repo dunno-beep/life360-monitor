@@ -322,4 +322,12 @@ let blank = ClipRecoveryCore.plan(files: [
     ClipRecoveryCore.File(name: "x.wav", bytes: 100, modified: 1, valid: true, active: false)
 ], uploading: [], recovered: [], maxCount: 0, maxBytes: 0)
 check(blank.recover == ["x.wav"] && blank.trim.isEmpty, "newly recovered clip is protected from same-pass trim")
+
+// SessionReleaseCore: live-mic disarm gives a call-start grace window before keepalive reasserts.
+check(SessionReleaseCore.graceSeconds == 5, "disarm keepalive suppression window")
+check(SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 101), "no reassert while suppression active")
+check(!SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 100), "boundary still suppressed")
+check(SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 106), "reassert allowed after grace")
+check(!SessionReleaseCore.canReassert(suppressedUntil: 0, callHold: true, at: 999), "call hold blocks keepalive reassert")
+check(SessionReleaseCore.suppressedUntil(at: 200) == 205, "disarm suppression timestamp")
 print("swift transport tests passed: \(passed) checks")

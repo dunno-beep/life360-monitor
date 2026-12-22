@@ -247,6 +247,16 @@ class RuntimeLogicTest {
         assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234.5, "bg").contains("thread=bg"))
     }
 
+    @Test fun clipPlaybackParserAcceptsPcm16WavAndRejectsInvalid() {
+        val parsed = ClipPlaybackCore.parsePcm16Wav(wav(ByteArray(320) { 0 }))
+        assertNotNull(parsed)
+        assertEquals(16000, parsed!!.sampleRate)
+        assertEquals(1, parsed.channels)
+        assertEquals(320, parsed.pcm.size)
+        assertNull(ClipPlaybackCore.parsePcm16Wav(ByteArray(10)))
+        assertNull(ClipPlaybackCore.parsePcm16Wav(headerOnlyWav(640)))
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))
