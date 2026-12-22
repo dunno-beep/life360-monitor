@@ -243,8 +243,8 @@ class RuntimeLogicTest {
         assertEquals("stop", e2.action)
         assertEquals(121.0, e2.seconds, 0.001)
         assertEquals("", e3.action)
-        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234.5, "bg").contains("ts=1234.500"))
-        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234.5, "bg").contains("thread=bg"))
+        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234500.0, "bg").contains("ts=1234.500"))
+        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234500.0, "bg").contains("thread=bg"))
     }
 
     @Test fun clipPlaybackParserAcceptsPcm16WavAndRejectsInvalid() {
