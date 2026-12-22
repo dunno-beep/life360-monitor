@@ -446,3 +446,27 @@ final class LocationOneShotCore {
         return finish(token: incoming)
     }
 }
+
+enum RefreshCore {
+    static func requestId(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        return String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+    }
+
+    static func syncResponseId(for requestId: String) -> String {
+        let rid = self.requestId(requestId)
+        return rid.isEmpty ? "sync" : rid + ":sync"
+    }
+
+    static func response(requestId raw: String?, ok: Bool, cameraLive: Bool, micOn: Bool,
+                         session: String, queued: Int) -> [String: Any]? {
+        let rid = requestId(raw)
+        guard !rid.isEmpty else { return nil }
+        return ["type": "sync", "id": syncResponseId(for: rid), "requestId": rid, "ok": ok,
+                "cameraLive": cameraLive, "micOn": micOn, "session": session, "queued": queued]
+    }
+
+    static func shouldRequestFix(locationEnabled: Bool, authorized: Bool) -> Bool {
+        locationEnabled && authorized
+    }
+}
