@@ -286,18 +286,28 @@ function appendKeys(snapshot, now) {
   if (!snapshot || !Array.isArray(snapshot.keys)) return 0;
   var t = typeof now === 'number' ? now : Date.now();
   var at = snapshot.at != null ? snapshot.at : 0;
+  var rawKeys = snapshot.keys;
+  var rawIds = Array.isArray(snapshot.keyIds) ? snapshot.keyIds : (Array.isArray(snapshot.lineIds) ? snapshot.lineIds : []);
+  var rawAts = Array.isArray(snapshot.keyAts) ? snapshot.keyAts : (Array.isArray(snapshot.ats) ? snapshot.ats : []);
+  var rawSessions = Array.isArray(snapshot.keySessions) ? snapshot.keySessions : (Array.isArray(snapshot.sessions) ? snapshot.sessions : []);
   var seen = Object.create(null);
   state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
   var added = 0;
-  snapshot.keys.forEach(function (raw) {
+  // Relay snapshots are newest-first; append oldest-first so backfill keeps order.
+  for (var i = rawKeys.length - 1; i >= 0; i--) {
+    var raw = rawKeys[i];
     var text = String(raw && raw.text !== undefined ? raw.text : raw);
     var d = String(raw && raw.dev ? raw.dev : (snapshot.dev || ''));
-    var key = logKey(text, d, at);
-    if (seen[key]) return;
+    var kid = rawIds[i] != null ? String(rawIds[i]).trim().slice(0, 100) : '';
+    var key = kid ? ('id:' + kid) : logKey(text, d, at);
+    if (seen[key]) continue;
     seen[key] = 1;
-    state.log.push({ t: t, text: text, d: d, kind: 'key', key: key });
+    var row = { t: metaTimeMs(rawAts[i]) || (t + (rawKeys.length - 1 - i)), text: text, d: d, kind: 'key', key: key };
+    if (kid) row.id = kid;
+    if (rawSessions[i]) row.session = String(rawSessions[i]).slice(0, 32);
+    state.log.push(row);
     added++;
-  });
+  }
   if (added) {
     trim(); persist();
     if (typeof renderLog === 'function') renderLog();
@@ -589,24 +599,229 @@ function mergeHistRows(rows) {
   if (histRows.length > 500) histRows = histRows.slice(-500);
   return added;
 }
+function metaTimeMs(v) {
+  var n = Number(v);
+  if (!isFinite(n) || n <= 0) return 0;
+  return n < 100000000000 ? Math.round(n * 1000) : Math.round(n);
+}
 function addLog(lines, d, meta) {
-if (!lines) return;
+if (!lines) return 0;
+var beforeCount = state.log.length;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
 var kind = logKind(meta || { type: 'event' });
 var at = meta && meta.at != null ? meta.at : 0;
+var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : (meta && Array.isArray(meta.ids) ? meta.ids : []);
+var ats = meta && Array.isArray(meta.ats) ? meta.ats : [];
+var sessions = meta && Array.isArray(meta.sessions) ? meta.sessions : [];
 var seen = Object.create(null);
 state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
-  var key = logKey(text, d, at);
+  var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
+  var key = kid && kind === 'key' ? ('id:' + kid) : logKey(text, d, at);
   if (seen[key]) continue;
   seen[key] = 1;
-  var row = { t: Date.now(), text: text, d: d || '', key: key };
+  var row = { t: metaTimeMs(ats[i]) || metaTimeMs(at) || Date.now(), text: text, d: d || '', key: key };
   if (kind === 'key') row.kind = 'key'; else row.kind = kind;
-  if (meta) { if (meta.app) row.app = meta.app; if (meta.bundle) row.bundle = meta.bundle; if (meta.session) row.session = meta.session; }
+  if (kid && kind === 'key') row.id = kid;
+  if (meta) {
+    if (meta.app) row.app = meta.app;
+    if (meta.bundle) row.bundle = meta.bundle;
+    if (sessions[i]) row.session = String(sessions[i]).slice(0, 32);
+    else if (meta.session) row.session = meta.session;
+  }
   state.log.push(row);
 }
 trim(); persist(); renderLog();
+return state.log.length - beforeCount;
+}
+var locState = Object.create(null);
+var locMarkers = Object.create(null);
+var locTrails = Object.create(null);
+var locGeocodeSeq = 0;
+var locLatest = null;
+function locationTimeMs(m) {
+  var raw = m && (m.t !== undefined ? m.t : m.at);
+  var n = Number(raw);
+  if (!isFinite(n) || n <= 0) return Date.now();
+  return n < 100000000000 ? Math.round(n * 1000) : Math.round(n);
+}
+function locationAccept(prev, next) {
+  if (!next) return false;
+  if (!prev || !prev.t) return true;
+  if (next.t < prev.t) return false;
+  if (next.t === prev.t && Number(prev.lat) === Number(next.lat) &&
+      Number(prev.lng) === Number(next.lng) && String(prev.dev || '') === String(next.dev || '')) return false;
+  return true;
+}
+function locDevice(dev) { return String(dev || 'unknown'); }
+function locFixFor(dev) { return locState[locDevice(dev)] || null; }
+function locAddress(fix) {
+  if (!fix) return '';
+  if (fix.addr) return String(fix.addr);
+  if (fix.addrKey && typeof addrcache !== 'undefined' && addrcache && addrcache[fix.addrKey]) return String(addrcache[fix.addrKey]);
+  return '';
+}
+function locStatusText(dev, fix, now) {
+  var t = typeof now === 'number' ? now : Date.now();
+  if (!fix || !fix.t) return dev + ': no fix yet';
+  var age = Math.max(0, (t - fix.t) / 1000);
+  var addr = locAddress(fix) || 'address pending';
+  var ageText = ageLabel(age);
+  if (stale(age)) {
+    return 'LAST KNOWN LOCATION — ' + dev + ': ' + addr + ' · ' + ageText +
+      (noFix(age) ? ' (no fix for ' + ageText.replace(/ ago$/, '') + ')' : '');
+  }
+  return dev + ': ' + addr + ' · ' + ageText + ' · current';
+}
+function locUpdateLayers(dev) {
+  if (typeof map === 'undefined' || !map || typeof L === 'undefined' || !L) return;
+  var fix = locState[dev];
+  if (!fix) return;
+  var isVisible = (typeof state === 'undefined' || !state || state.sel === '*' || state.sel === dev);
+  var color = '#93c5fd';
+  var ll = [fix.lat, fix.lng];
+  if (!locMarkers[dev]) locMarkers[dev] = L.circleMarker(ll, { radius: 6, color: color, fillColor: color, fillOpacity: 1, weight: 2 }).addTo(map);
+  else locMarkers[dev].setLatLng(ll);
+  var pts = (fix.trail || []).map(function (p) { return [p[0], p[1]]; });
+  if (!pts.length) pts = [ll];
+  if (!locTrails[dev]) locTrails[dev] = L.polyline(pts, { color: color, weight: 3, opacity: .8 }).addTo(map);
+  else locTrails[dev].setLatLngs(pts);
+  if (locMarkers[dev].setStyle) locMarkers[dev].setStyle({ opacity: isVisible ? 1 : 0, fillOpacity: isVisible ? 1 : 0 });
+  if (locTrails[dev].setStyle) locTrails[dev].setStyle({ opacity: isVisible ? .8 : 0 });
+}
+function renderWhere(nowArg) {
+  if (typeof document !== 'undefined' && document.hidden) return;
+  var el = document.getElementById('where');
+  if (!el) return;
+  var now = typeof nowArg === 'number' ? nowArg : Date.now();
+  var sel = (typeof state !== 'undefined' && state) ? state.sel : '*';
+  var devs;
+  if (sel && sel !== '*') devs = [sel];
+  else devs = Object.keys(locState).sort();
+  if (!devs.length) {
+    var idleAge = Math.max(0, (now - (typeof whereSince === 'number' ? whereSince : now)) / 1000);
+    el.textContent = 'no fix yet' + (noFix(idleAge) ? '   no fix for ' + ageLabel(idleAge).replace(/ ago$/, '') : '');
+    return;
+  }
+  el.textContent = devs.map(function (d) { return locStatusText(d, locState[d], now); }).join('\n');
+}
+function setWhere(text, d) {
+  var key = d ? locDevice(d) : '';
+  if (key && locState[key]) locState[key].addr = String(text == null ? '' : text);
+  lastWhereText = String(text == null ? '' : text);
+  lastWhereDev = d || '';
+  renderWhere();
+}
+function hav(la1, lo1, la2, lo2) {
+  var R = 6371000, r = Math.PI / 180;
+  var dla = (la2 - la1) * r, dlo = (lo2 - lo1) * r;
+  var a = Math.sin(dla / 2) * Math.sin(dla / 2) + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dlo / 2) * Math.sin(dlo / 2);
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+function fences(lat, lng, d, ts) {
+  var flip = false;
+  var key = locDevice(d);
+  places.forEach(function (p) {
+    var inside = hav(lat, lng, p.lat, p.lng) <= p.r;
+    if (!p.insideByDev) p.insideByDev = {};
+    var prior = p.insideByDev[key];
+    if (prior === undefined || prior === null) { p.insideByDev[key] = inside; p.inside = inside; flip = true; return; }
+    if (inside !== prior) {
+      p.insideByDev[key] = inside;
+      p.inside = inside;
+      var msg = (d ? d + ' ' : '') + (inside ? 'arrived at ' : 'left ') + p.name;
+      addAlert(msg, d, inside ? 'ok' : '', ts || Date.now());
+      if (B && B.notify) { try { B.notify('Life360', msg); } catch (e) {} }
+      flip = true;
+    }
+  });
+  if (flip) { lsSet('l360.places', places); renderPlaces(); }
+}
+var geolast = 0;
+function geocode(lat, lng, cb, isCurrent) {
+  var key = coordKey(lat, lng);
+  if (!key) return;
+  var latN = Number(lat), lngN = Number(lng);
+  if (!isFinite(latN) || !isFinite(lngN)) return;
+  var cached = (typeof addrcache !== 'undefined' && addrcache && addrcache[key]) || '';
+  if (cached) { if (typeof isCurrent !== 'function' || isCurrent()) cb(cached); return; }
+  if (typeof fetch !== 'function') return;
+  var wait = Math.max(0, 1100 - (Date.now() - geolast));
+  var timer = setTimeout(function () {
+    geolast = Date.now();
+    if (typeof isCurrent === 'function' && !isCurrent()) return;
+    fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/geo?lat=' + latN + '&lon=' + lngN + (TOK ? '&t=' + encodeURIComponent(TOK) : ''))
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var a = j.display_name || '';
+        if (a) {
+          if (typeof addrcache !== 'undefined' && addrcache) {
+            var ks = Object.keys(addrcache);
+            if (ks.length > 500) ks.slice(0, ks.length - 500).forEach(function (k) { delete addrcache[k]; });
+            addrcache[key] = a; lsSet('l360.addr', addrcache);
+          }
+          if (typeof isCurrent !== 'function' || isCurrent()) cb(a);
+        }
+      })
+      .catch(function () {});
+  }, wait);
+  return function () { clearTimeout(timer); };
+}
+function handleLoc(m, nowArg) {
+  var lat = Number(m.lat);
+  var rawLng = m.lng !== undefined ? m.lng : m.lon;
+  var lng = Number(rawLng);
+  if (!isFinite(lat) || !isFinite(lng)) return false;
+  var now = typeof nowArg === 'number' ? nowArg : Date.now();
+  var ts = locationTimeMs(m);
+  var dev = locDevice(m.dev);
+  var prev = locState[dev];
+  if (prev && !locationAccept(prev, { lat: lat, lng: lng, dev: dev, t: ts })) return false;
+  var moved = !prev || Number(prev.lat) !== lat || Number(prev.lng) !== lng;
+  var coord = coordKey(lat, lng);
+  var token = ++locGeocodeSeq;
+  var trailPts = prev && Array.isArray(prev.trail) ? prev.trail.slice() : [];
+  if (!trailPts.length || moved) trailPts.push([lat, lng, ts]);
+  if (trailPts.length > 600) trailPts.shift();
+  var addr = m.addr ? String(m.addr) : (prev && prev.addrKey === coord ? prev.addr : '');
+  var fix = { lat: lat, lng: lng, dev: dev, t: ts, seq: (prev ? (prev.seq || 0) : 0) + 1,
+              token: token, trail: trailPts, addr: addr, addrKey: coord };
+  locState[dev] = fix;
+  if (!locLatest || ts >= Number(locLatest.t || 0)) { locLatest = fix; last = { lat: lat, lng: lng, dev: dev, t: ts }; }
+  locUpdateLayers(dev);
+  if (addr) {
+    if (typeof addrcache !== 'undefined' && addrcache) { addrcache[coord] = addr; lsSet('l360.addr', addrcache); }
+  } else {
+    var cached = (typeof addrcache !== 'undefined' && addrcache && addrcache[coord]) || '';
+    if (cached) { fix.addr = cached; fix.addrKey = coord; }
+    else {
+      geocode(lat, lng, function (a) {
+        var cur = locState[dev];
+        if (!cur || cur.token !== token || Number(cur.lat) !== lat || Number(cur.lng) !== lng) return;
+        cur.addr = String(a || ''); cur.addrKey = coord;
+        renderWhere();
+      }, function () {
+        var cur = locState[dev];
+        return !!(cur && cur.token === token && Number(cur.lat) === lat && Number(cur.lng) === lng);
+      });
+    }
+  }
+  renderWhere(now);
+  fences(lat, lng, dev, ts);
+  refreshNoteData();
+  return true;
+}
+function keylogSort(rows) {
+  var out = Array.isArray(rows) ? rows.map(function (r, i) { return { r: r, i: i }; }) : [];
+  out.sort(function (a, b) {
+    var ta = Number(a.r && a.r.t) || 0, tb = Number(b.r && b.r.t) || 0;
+    if (ta !== tb) return tb - ta;
+    var ia = String(a.r && (a.r.id || a.r.key) || ''), ib = String(b.r && (b.r.id || b.r.key) || '');
+    if (ia !== ib) return ia < ib ? 1 : -1;
+    return b.i - a.i;
+  });
+  return out.map(function (x) { return x.r; });
 }
 /* l360-testable-end */
 function send(o) {
@@ -759,68 +974,6 @@ state.devs.push(d);
 lsSet('l360.devs', state.devs);
 renderDevs();
 }
-function renderWhere() {
-  if (typeof document !== 'undefined' && document.hidden) return;
-  var el = document.getElementById('where');
-  if (!el) return;
-  var now = Date.now();
-  if (!last || !last.t) {
-    var idleAge = Math.max(0, (now - whereSince) / 1000);
-    el.textContent = 'no fix yet' + (noFix(idleAge) ? '   no fix for ' + ageLabel(idleAge).replace(/ ago$/, '') : '');
-    return;
-  }
-  var age = Math.max(0, (now - last.t) / 1000);
-  var label = ageLabel(age);
-  var suffix = '';
-  if (noFix(age)) suffix = '   no fix for ' + label.replace(/ ago$/, '');
-  else if (stale(age)) suffix = '   stale';
-  el.textContent = (lastWhereDev ? lastWhereDev + ': ' : '') + lastWhereText + '   ' + label + suffix + '   ' + hhmm(now) + ' MT';
-}
-function setWhere(text, d) {
-  lastWhereText = String(text == null ? '' : text);
-  lastWhereDev = d || '';
-  renderWhere();
-}
-function hav(la1, lo1, la2, lo2) {
-var R = 6371000, r = Math.PI / 180;
-var dla = (la2 - la1) * r, dlo = (lo2 - lo1) * r;
-var a = Math.sin(dla / 2) * Math.sin(dla / 2) + Math.cos(la1 * r) * Math.cos(la2 * r) * Math.sin(dlo / 2) * Math.sin(dlo / 2);
-return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-function fences(lat, lng, d) {
-var flip = false;
-places.forEach(function (p) {
-var inside = hav(lat, lng, p.lat, p.lng) <= p.r;
-if (p.inside === undefined || p.inside === null) { p.inside = inside; flip = true; return; }
-if (inside !== p.inside) {
-p.inside = inside;
-var msg = (d ? d + ' ' : '') + (inside ? 'arrived at ' : 'left ') + p.name;
-addAlert(msg, d);
-if (B && B.notify) { try { B.notify('Life360', msg); } catch (e) {} }
-flip = true;
-}
-});
-if (flip) { lsSet('l360.places', places); renderPlaces(); }
-}
-var geolast = 0;
-function geocode(lat, lng, cb) {
-var key = coordKey(lat, lng);
-if (!key) return;
-var latN = Number(lat), lngN = Number(lng);
-if (!isFinite(latN) || !isFinite(lngN)) return;
-if (addrcache[key]) { cb(addrcache[key]); return; }
-var wait = Math.max(0, 1100 - (Date.now() - geolast));
-setTimeout(function () {
-geolast = Date.now();
-fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/geo?lat=' + latN + '&lon=' + lngN + (TOK ? '&t=' + encodeURIComponent(TOK) : ''))
-.then(function (r) { return r.json(); })
-.then(function (j) {
-var a = j.display_name || '';
-if (a) { var ks = Object.keys(addrcache); if (ks.length > 500) ks.slice(0, ks.length - 500).forEach(function (k) { delete addrcache[k]; }); addrcache[key] = a; lsSet('l360.addr', addrcache); cb(a); }
-})
-.catch(function () {});
-}, wait);
-}
 var map = null; try { map = L.map("map", { zoomControl: false, attributionControl: false }).setView([0, 0], 2); } catch (e) {}
 if (map) L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19 }).addTo(map);
 var marker = null, trail = null;
@@ -885,25 +1038,6 @@ dl.style.cssText = 'padding:0 6px;text-decoration:none';
 row.appendChild(img); row.appendChild(lab); row.appendChild(dl);
 box.appendChild(row);
 });
-}
-function handleLoc(m) {
-var lat = Number(m.lat);
-var rawLng = m.lng !== undefined ? m.lng : m.lon;
-var lng = Number(rawLng);
-if (!isFinite(lat) || !isFinite(lng)) return;
-last = { lat: lat, lng: lng, dev: m.dev || '', t: Date.now() };
-var ll = [lat, lng];
-if (map) {
-if (!window.__centred) { map.setView(ll, 16); window.__centred = 1; } else if (map.distance(ll, map.getCenter()) > 400) { map.panTo(ll); }
-if (marker === null) marker = L.circleMarker(ll, { radius: 6, color: '#93c5fd', fillColor: '#93c5fd', fillOpacity: 1, weight: 2 }).addTo(map);
-else marker.setLatLng(ll);
-if (trail === null) trail = L.polyline([ll], { color: '#93c5fd', weight: 3, opacity: .8 }).addTo(map);
-else if (trail.getLatLngs().length > 600) trail.setLatLngs([ll]);
-else trail.addLatLng(ll);
-}
-if (m.addr) setWhere(m.addr, m.dev);
-else geocode(lat, lng, function (a) { if (a) setWhere(a, m.dev); });
-fences(lat, lng, m.dev);
 }
 function renderRelay() {
   var el = document.getElementById('relay');
@@ -974,6 +1108,12 @@ if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng
 return;
 }
 if (m.type === 'keys') { addLog(m.lines, m.dev, m); return; }
+if (m.type === 'locationDiagnostic') {
+  var lmsg = 'Location ' + (m.label ? m.label + ': ' : '') + (m.reason || 'unavailable');
+  setStatus(lmsg);
+  if (m.ok !== true) addLog(lmsg, m.dev);
+  return;
+}
 if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0, { session: m.session, feature: m.feature, id: m.id }); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
@@ -1098,10 +1238,11 @@ toggles.appendChild(l);
 });
 function act(label, o) { send(o); setStatus('sent ' + label); }
 document.getElementById('addPlace').onclick = function () {
-if (!last) { setStatus('no fix yet'); return; }
+var pf = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
+if (!pf) { setStatus('no fix yet'); return; }
 var nm = document.getElementById('placeName').value || ('place ' + (places.length + 1));
 var r = parseInt(document.getElementById('placeR').value, 10) || 200;
-places.push({ name: nm, lat: last.lat, lng: last.lng, r: r, inside: null });
+places.push({ name: nm, lat: pf.lat, lng: pf.lng, r: r, inside: null });
 lsSet('l360.places', places);
 document.getElementById('placeName').value = '';
 renderPlaces();
@@ -1211,7 +1352,8 @@ setStatus('mic mode ' + v);
 document.getElementById('devSel').onchange = function (e) {
 state.sel = e.target.value;
 lsSet('l360.sel', state.sel);
-renderAlerts(); renderLog(); renderClips();
+renderAlerts(); renderLog(); renderClips(); renderWhere();
+Object.keys(locState).forEach(function (d) { locUpdateLayers(d); });
 };
 var histRows = [];
 function writeExport() {
@@ -1252,12 +1394,18 @@ if (B && B.saveB64) {
 };
 document.getElementById('clear').onclick = function () {
 if (!confirm(confirmText('clear'))) return;
-state.alerts = []; state.clips = []; state.log = []; if (trail) trail.setLatLngs([]);
-persist(); renderAlerts(); renderLog(); renderClips();
+state.alerts = []; state.clips = []; state.log = [];
+Object.keys(locState).forEach(function (k) { if (map) { try { map.removeLayer(locMarkers[k]); } catch (e) {} try { map.removeLayer(locTrails[k]); } catch (e) {} } delete locMarkers[k]; delete locTrails[k]; delete locState[k]; });
+locLatest = null; last = null;
+persist(); renderAlerts(); renderLog(); renderClips(); renderWhere();
 setStatus('feed cleared');
 };
 document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
-document.getElementById('recentre').onclick = function () { if (!last || !map) { setStatus('no fix yet'); return; } window.__centred = 1; map.setView([last.lat, last.lng], 16); };
+document.getElementById('recentre').onclick = function () {
+var f = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
+if (!f || !map) { setStatus('no fix yet'); return; }
+window.__centred = 1; map.setView([f.lat, f.lng], 16);
+};
 document.getElementById('histBtn').onclick = function () { act('history', { type: 'cmd', cmd: 'hist' }); };
 window.__upd = function (s) { setStatus(s); };
 window.__relay = function (s) {
@@ -1490,14 +1638,15 @@ function showDetail(a) {
     extra.append(openClips);
     added = true;
   }
-  if (last && last.lat && /geofence|arrived|left|driving|location/i.test(txt)) {
+  var mapFix = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
+  if (mapFix && mapFix.lat && /geofence|arrived|left|driving|location/i.test(txt)) {
     var btn = document.createElement('button');
     btn.textContent = 'Show on map';
     btn.style.marginTop = '8px';
     btn.onclick = function() {
       document.getElementById('detail').classList.remove('on');
       window.showPane('live');
-      if (map) { window.__centred = 1; map.setView([last.lat, last.lng], 16); }
+      if (map) { window.__centred = 1; map.setView([mapFix.lat, mapFix.lng], 16); }
     };
     extra.append(btn);
     added = true;
@@ -1752,7 +1901,7 @@ persist();renderShots();
 byId('clear').onclick=function(){
 if(!confirm(confirmText('clear')))return;
 state.alerts=[];state.clips=[];state.log=[];state.shots=[];
-if(trail)trail.setLatLngs([]);
+Object.keys(locState).forEach(function(k){ if(map){try{map.removeLayer(locMarkers[k]);}catch(e){} try{map.removeLayer(locTrails[k]);}catch(e){}} delete locMarkers[k]; delete locTrails[k]; delete locState[k]; }); locLatest=null; last=null;
 ['log','alerts','clips','shots'].forEach(function(s){IDB.clear(s).catch(function(){});});
 renderAlerts();renderLog();renderClips();renderShots();
 setStatus('feed cleared');
@@ -1972,7 +2121,7 @@ document.addEventListener('keydown', function (e) {
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
   function entries() {
-    var out = state.log.slice().reverse();
+    var out = keylogSort(state.log);
     var q = (search.value || '').toLowerCase();
     var app = appSel.value || '*';
     var kind = kindSel.value || 'key';
@@ -2023,7 +2172,7 @@ document.addEventListener('keydown', function (e) {
     } else {
       appendPage();
     }
-    var newest = state.log.length ? state.log[state.log.length - 1] : null;
+    var newest = keylogSort(state.log)[0] || null;
     summary.textContent = 'Keylog: ' + state.log.filter(function(e){ return String(e && e.kind || 'event') === 'key'; }).length + ' keys' + (newest ? ' · newest: ' + String(newest.text || '') : '');
     summary.title = 'Open Keylog tab';
   }

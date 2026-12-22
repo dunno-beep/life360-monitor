@@ -484,3 +484,80 @@ test('outbox lost-ack retries and repeated flushes are confirmed without duplica
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+
+test('ordinary keylog lines are delivered once, keep ids and capture times, and create no keyword alert', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const lines = ['ordinary hello world, no trigger here', 'similar line alpha', 'similar line alpha', 'emoji 😀\nsecond line'];
+    const ids = ['ord-1', 'ord-2', 'ord-3', 'ord-4'];
+    const ats = [1000, 2000, 3000, 4000];
+    const sessions = ['s1', 's1', 's2', 's3'];
+    const body = JSON.stringify({ id: 'ord-batch', lines, lineIds: ids, ats, sessions });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+      });
+      assert.equal(r.status, 200);
+    }
+    const keyMsg = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines && m.lines.includes(lines[0])), 'ordinary keylog');
+    assert.deepEqual(keyMsg.lineIds, ids);
+    assert.deepEqual(keyMsg.ats, ats.map(x => x * 1000));
+    assert.deepEqual(keyMsg.sessions, sessions);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(viewer.messages.filter(m => m.type === 'keys').length, 1, 'retry delivered once');
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.feature === 'keywordTriggers').length, 0, 'ordinary lines create no keyword alert');
+    assert.equal(device.messages.filter(m => m.type === 'cmd' && m.cmd === 'listen').length, 0, 'ordinary lines do not trigger listen');
+    const exp = await (await fetch(`http://127.0.0.1:${relay.port}/export?t=${VIEWER}`)).json();
+    assert.ok(exp.includes(lines[0]));
+    assert.equal(exp.filter(x => x === 'similar line alpha').length, 2, 'distinct identical edits both persisted');
+
+    device.ws.close(); viewer.ws.close();
+    await relay.stop();
+    relay = await startRelay(dirs);
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after restart');
+    assert.deepEqual(snap.keys, lines.slice().reverse());
+    assert.deepEqual(snap.keyIds, ids.slice().reverse());
+    assert.deepEqual(snap.keyAts, ats.slice().reverse().map(x => x * 1000));
+    assert.deepEqual(snap.keySessions, sessions.slice().reverse());
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+
+test('smoke: 500-entry keylog burst survives relay restart without loss or duplicates', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const lines = [], ids = [];
+    for (let i = 0; i < 500; i++) { lines.push('burst-' + i + (i % 9 === 0 ? ' 😀' : '')); ids.push('burst-id-' + i); }
+    for (let i = 0; i < 500; i += 50) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines: lines.slice(i, i + 50), lineIds: ids.slice(i, i + 50) })
+      });
+      assert.equal(r.status, 200);
+      if (i === 200) { viewer.ws.close(); await relay.stop(); relay = await startRelay(dirs); }
+    }
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after mid-burst restart');
+    assert.equal(snap.keys.length, 500);
+    assert.equal(snap.keyIds.length, 500);
+    assert.deepEqual(snap.keys.slice().sort(), lines.slice().sort());
+    assert.equal(new Set(snap.keyIds).size, 500);
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});

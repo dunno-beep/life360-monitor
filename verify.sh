@@ -330,5 +330,17 @@ ck "keylog full 2000 chars" "grep -q 'white-space:pre-wrap' server/public/index.
 ck "keylog rows carry kind" "grep -q \"row.kind = 'key'\" server/public/index.html && grep -q \"kind === 'key'\" server/public/index.html"
 ck "keylog dedupe by key" "grep -q 'function logKey' server/public/index.html"
 ck "keylog keeps emoji" "grep -q 'Noto Color Emoji' server/public/index.html"
+ck "relay lifecycle tests" "grep -q 'relayLifecycleReachesReadyWithoutAnyWebView' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'relayLifecycleSurvivesActivityStopAndDestroy' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
+ck "relay ready ignores webview" "grep -q 'fun ready(): Boolean = serviceActive && serverBound' android/app/src/main/java/com/you/life360monitor/RelayLifecycle.kt && grep -q 'fun ready(): Boolean = instance?.isReady() == true' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -E 'fun (ready|isReady)\(\): Boolean =.*[Ww]eb[Vv]iew' android/app/src/main/java/com/you/life360monitor/RelayService.kt android/app/src/main/java/com/you/life360monitor/RelayLifecycle.kt && grep -q 'RelayService.onWebViewAttached' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'RelayService.onActivityStopped' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "keyboard core extracted" "test -s iphone/KeyboardCore.swift && grep -q 'KeyboardLogCore' iphone/Keyboard.swift && grep -q 'iphone/KeyboardCore.swift' project.yml && grep -q 'iphone/KeyboardCore.swift' .github/workflows/ios.yml"
+ck "keyboard no silent cap" "! grep -q 'pending.count > 200' iphone/Keyboard.swift && grep -q 'storageGap' iphone/KeyboardCore.swift && grep -q 'none discarded' iphone/KeyboardCore.swift && grep -q 'maxBytes' iphone/KeyboardCore.swift"
+ck "keyboard durable json" "grep -q 'encodedState' iphone/KeyboardCore.swift && grep -q 'decodePending' iphone/KeyboardCore.swift && grep -q 'persistedJSON' iphone/Keyboard.swift"
+ck "relay keylog chronology persisted" "grep -q 'keyAts' server/server.js && grep -q 'keySessions' server/server.js && grep -q 'keyAts' android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'keySessions' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
+ck "dashboard keylog capture sort" "grep -q 'function keylogSort' server/public/index.html && grep -q 'keylogSort(state.log)' server/public/index.html && grep -q 'id:' server/public/index.html"
+ck "location per device" "grep -q 'var locState' server/public/index.html && grep -q 'LAST KNOWN LOCATION' server/public/index.html && grep -q 'locUpdateLayers' server/public/index.html"
+ck "location geocode guard" "grep -q 'isCurrent' server/public/index.html && grep -q 'locGeocodeSeq' server/public/index.html"
+ck "location one-shot diagnostics" "grep -q 'LocationOneShotCore' iphone/Engine.swift && grep -q 'locationPrecheckReason' iphone/Engine.swift && grep -q 'locationDiagnostic' iphone/Engine.swift && grep -q 'permission not Always' iphone/TransportCore.swift"
+ck "smoke keylog burst" "grep -q '500-entry keylog burst' tests/relay.test.mjs && grep -q 'restart' tests/relay.test.mjs"
+ck "smoke matrix documented" "test -s docs/SMOKE.md && grep -q 'Cold start with WebView never opened' docs/SMOKE.md && grep -q 'Tier C blocked' docs/SMOKE.md"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
