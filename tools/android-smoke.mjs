@@ -133,13 +133,18 @@ async function waitReady(timeoutMs = 8000) {
   let last = '';
   while (Date.now() < end) {
     try {
-      const ok = await withCdp((c) => c.evaluate(`(function(){
-        return document.readyState==='complete' && document.title==='Monitor' &&
-          !!document.querySelector('#tabs') && !!document.querySelector('#clips') &&
-          !!document.querySelector('#log') && !!document.querySelector('#pane-keylog');
+      const state = await withCdp((c) => c.evaluate(`(function(){
+        var tabs=document.querySelector('#tabs');
+        return {
+          ok: !!tabs && tabs.children.length >= 5 &&
+            !!document.querySelector('#clips') && !!document.querySelector('#log') &&
+            !!document.querySelector('#pane-keylog') && !!document.getElementById('keyList'),
+          ready: document.readyState, title: document.title,
+          tabs: tabs ? tabs.children.length : 0
+        };
       })()`));
-      if (ok === true) return;
-      last = 'dashboard DOM not ready';
+      if (state && state.ok) return;
+      last = JSON.stringify(state);
     } catch (e) {
       last = e.message;
     }
