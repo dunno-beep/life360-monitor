@@ -189,6 +189,7 @@ sel: lsGet('l360.sel', '*')
 var places = lsGet('l360.places', []);
 var addrcache = lsGet('l360.addr', {});
 /* l360-testable-begin */
+var logKeys = Object.create(null);
 var frameCount = 0, lastFrameAt = 0;
 var lastRelayStatus = '', lastRelayNote = '';
 function relayStateFrom(readyState, lastStatus) {
@@ -343,8 +344,6 @@ function appendKeys(snapshot, now) {
   var rawIds = Array.isArray(snapshot.keyIds) ? snapshot.keyIds : (Array.isArray(snapshot.lineIds) ? snapshot.lineIds : []);
   var rawAts = Array.isArray(snapshot.keyAts) ? snapshot.keyAts : (Array.isArray(snapshot.ats) ? snapshot.ats : []);
   var rawSessions = Array.isArray(snapshot.keySessions) ? snapshot.keySessions : (Array.isArray(snapshot.sessions) ? snapshot.sessions : []);
-  var seen = Object.create(null);
-  state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
   var added = 0;
   // Relay snapshots are newest-first; append oldest-first so backfill keeps order.
   for (var i = rawKeys.length - 1; i >= 0; i--) {
@@ -353,8 +352,8 @@ function appendKeys(snapshot, now) {
     var d = String(raw && raw.dev ? raw.dev : (snapshot.dev || ''));
     var kid = rawIds[i] != null ? String(rawIds[i]).trim().slice(0, 100) : '';
     var key = kid ? ('id:' + kid) : logKey(text, d, at);
-    if (seen[key]) continue;
-    seen[key] = 1;
+    if (logKeys[key]) continue;
+    logKeys[key] = 1;
     var row = { t: metaTimeMs(rawAts[i]) || (t + (rawKeys.length - 1 - i)), text: text, d: d, kind: 'key', key: key };
     if (kid) row.id = kid;
     if (rawSessions[i]) row.session = String(rawSessions[i]).slice(0, 32);
@@ -669,14 +668,12 @@ var at = meta && meta.at != null ? meta.at : (meta && meta.t != null ? meta.t : 
 var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : (meta && Array.isArray(meta.ids) ? meta.ids : []);
 var ats = meta && Array.isArray(meta.ats) ? meta.ats : [];
 var sessions = meta && Array.isArray(meta.sessions) ? meta.sessions : [];
-var seen = Object.create(null);
-state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
   var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
   var key = kid && kind === 'key' ? ('id:' + kid) : logKey(text, d, at);
-  if (seen[key]) continue;
-  seen[key] = 1;
+  if (logKeys[key]) continue;
+  logKeys[key] = 1;
   var row = { t: metaTimeMs(ats[i]) || metaTimeMs(at) || Date.now(), text: text, d: d || '', key: key };
   if (kind === 'key') row.kind = 'key'; else row.kind = kind;
   if (kid && kind === 'key') row.id = kid;
@@ -951,7 +948,13 @@ function setStatus(s) { document.getElementById('status').textContent = s || '';
 function trim() {
 if (state.alerts.length > CAP.alerts) state.alerts.length = CAP.alerts;
 if (state.clips.length > CAP.clips) state.clips.length = CAP.clips;
-if (state.log.length > CAP.log) state.log.splice(0, state.log.length - CAP.log);
+if (state.log.length > CAP.log) {
+  var removed = state.log.splice(0, state.log.length - CAP.log);
+  for (var i = 0; i < removed.length; i++) {
+    var r = removed[i];
+    if (r && r.key) delete logKeys[r.key];
+  }
+}
 }
 function persist() { lsSet('l360.shots', state.shots.slice(0, 3)); lsSet('l360.alerts', state.alerts); lsSet('l360.clips', state.clips); lsSet('l360.log', state.log); }
 function renderAlerts() {
@@ -2055,6 +2058,7 @@ byId('clear').onclick=function(){
 if(!confirm(confirmText('clear')))return;
 state.alerts=[];state.clips=[];state.log=[];state.shots=[];
 Object.keys(locState).forEach(function(k){ if(map){try{map.removeLayer(locMarkers[k]);}catch(e){} try{map.removeLayer(locTrails[k]);}catch(e){}} delete locMarkers[k]; delete locTrails[k]; delete locState[k]; }); locLatest=null; last=null;
+logKeys = Object.create(null);
 ['log','alerts','clips','shots'].forEach(function(s){IDB.clear(s).catch(function(){});});
 renderAlerts();renderLog();renderClips();renderShots();
 setStatus('feed cleared');
@@ -2063,7 +2067,9 @@ setStatus('feed cleared');
 var plan=[['log','log',20000],['alerts','alerts',5000],['clips','clips',2000],['shots','shots',50]];
 var i=0;
 (function next(){
-if(i>=plan.length){renderAlerts();renderLog();renderClips();renderShots();
+if(i>=plan.length){
+state.log.forEach(function(r){ if (r && r.key) logKeys[r.key] = 1; });
+renderAlerts();renderLog();renderClips();renderShots();
 if(state.log.length)setStatus('restored '+state.log.length+' lines');return;}
 var p=plan[i++];
 IDB.get(p[1]).then(function(v){
@@ -2275,7 +2281,13 @@ document.addEventListener('keydown', function (e) {
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
 trim=function(){
-if(state.log.length>20000)state.log.splice(0,state.log.length-20000);
+if(state.log.length>20000){
+var removed=state.log.splice(0,state.log.length-20000);
+for(var i=0;i<removed.length;i++){
+var r=removed[i];
+if(r&&r.key)delete logKeys[r.key];
+}
+}
 if(state.alerts.length>5000)state.alerts.length=5000;
 if(state.clips.length>2000)state.clips.length=2000;
 };
