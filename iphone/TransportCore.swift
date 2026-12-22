@@ -642,6 +642,6 @@ enum SessionReleaseCore {
 
     static func canReassert(suppressedUntil: TimeInterval, callHold: Bool, at: TimeInterval) -> Bool {
         guard !callHold else { return false }
-        return at >= suppressedUntil
+        return at > suppressedUntil
     }
 }
