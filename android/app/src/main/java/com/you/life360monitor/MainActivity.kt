@@ -149,7 +149,9 @@ class MainActivity : Activity() {
     w.webViewClient = WebViewClient()
     w.webChromeClient = object : android.webkit.WebChromeClient() {
       override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
-        w.post { w.evaluateJavascript("window.__upd && window.__upd(" + org.json.JSONObject.quote("console: " + m.message()) + ")", null) }
+        val msg = m.message()
+        if (msg.startsWith("audio ")) android.util.Log.i("AudioState", msg)
+        w.post { w.evaluateJavascript("window.__upd && window.__upd(" + org.json.JSONObject.quote("console: " + msg) + ")", null) }
         return true
       }
     }

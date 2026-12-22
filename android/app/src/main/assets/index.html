@@ -287,6 +287,18 @@ function shortAge(seconds) {
   if (s < 86400) return Math.floor(s / 3600) + 'h';
   return Math.floor(s / 86400) + 'd';
 }
+function audioDiagText(kind, state) {
+  var out = {};
+  if (state && typeof state === 'object') {
+    ['label','listening','micOn','micHeard','liveStream','audioBlocked'].forEach(function (k) {
+      if (state[k] !== undefined) out[k] = state[k];
+    });
+  }
+  return 'audio ' + String(kind || 'state') + ' ' + JSON.stringify(out);
+}
+function audioDiag(kind, state) {
+  try { if (typeof console !== 'undefined' && console.log) console.log(audioDiagText(kind, state)); } catch (e) {}
+}
 function audioButtonLabel(listening, micOn, micHeard, liveStream) {
   if (listening || micHeard) return 'Audio ON - tap to stop';
   if (micOn) return 'Audio ON - waiting for audio';
@@ -491,6 +503,7 @@ function noteAudio() {
   clearMicAckTimer();
   if (micHeard) return;
   micHeard = true;
+  audioDiag('audio', { listening: !!listening, micOn: !!micOn, micHeard: true, audioBlocked: false });
   if (micOn) {
     var hi = document.getElementById('hi');
     if (hi) hi.textContent = 'Mic live';
@@ -1313,11 +1326,15 @@ function liveStreamToggleOn() {
   return false;
 }
 function paintListen() {
+  var live = liveStreamToggleOn();
+  var label = audioButtonLabel(!!listening, !!micOn, !!micHeard, live);
   var unlock = document.getElementById('unlock');
-  if (unlock) unlock.textContent = audioButtonLabel(!!listening, !!micOn, !!micHeard, liveStreamToggleOn());
+  if (unlock) unlock.textContent = label;
   var bar = document.getElementById('livebar');
   if (bar) bar.style.display = (listening || micOn) ? 'flex' : 'none';
   var lb = document.getElementById('listen'); if (lb) lb.textContent = (listening || micOn) ? 'Stop' : 'Listen';
+  audioDiag('button', { label: label, listening: !!listening, micOn: !!micOn,
+                        micHeard: !!micHeard, liveStream: live, audioBlocked: !!audioBlocked });
 }
 function resumeAudio() {
   try {

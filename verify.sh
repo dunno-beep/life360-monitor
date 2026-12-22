@@ -348,5 +348,6 @@ ck "dashboard audio live toggle" "grep -q 'function audioButtonLabel' server/pub
 ck "dashboard relay host real" "grep -q 'function relayHostDisplay' server/public/index.html && grep -q 'placeholder=.unset.' server/public/index.html && ! grep -q '100.x.y.z' server/public/index.html && grep -q 'updateRelayHostField' server/public/index.html"
 ck "dashboard toggle labels" "grep -q 'function settingSentStatus' server/public/index.html && grep -q 'settingSentStatus(p\[0\], p\[1\]' server/public/index.html"
 ck "update banner diagnostic log" "grep -q 'enum UpdateBanner' iphone/TransportCore.swift && grep -q 'UpdateBanner.text(installed: build, offered: remote)' iphone/Updater.swift && grep -q 'fun updateBannerText' android/app/src/main/java/com/you/life360monitor/Updater.kt && grep -q 'addLog(updateLogText(s))' server/public/index.html"
+ck "audio state diagnostics" "grep -q 'function audioDiagText' server/public/index.html && grep -q \"audioDiag('button'\" server/public/index.html && grep -q 'AudioState' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

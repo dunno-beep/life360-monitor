@@ -544,3 +544,15 @@ test('update banner logging includes installed version, offered version, and com
   assert.match(android, /updateBannerText\(mine, remote\)/);
   assert.match(html, /addLog\(updateLogText\(s\)\)/);
 });
+
+
+test('audio state changes emit one logcat-captured diagnostic line', () => {
+  const s = load();
+  assert.match(s.audioDiagText('button', { label: 'Audio ON - tap to stop', listening: true, micOn: true, liveStream: true }),
+    /^audio button /);
+  assert.match(s.audioDiagText('button', { label: 'Audio OFF - tap to start', listening: false, micOn: false, liveStream: false }),
+    /Audio OFF - tap to start/);
+  const main = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/MainActivity.kt', import.meta.url), 'utf8');
+  assert.match(main, /Log\.i\("AudioState", msg\)/);
+  assert.match(html, /audioDiag\('button'/);
+});
