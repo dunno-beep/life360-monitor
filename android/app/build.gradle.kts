@@ -11,7 +11,7 @@ android {
         applicationId = "com.you.life360monitor"
         minSdk = 26
         targetSdk = 33
-        versionCode = 102
+        versionCode = 103
         versionName = "1.0"
         buildConfigField("String", "RELAY", "\"100.94.117.23:8080\"")
         buildConfigField("String", "TOKEN", "\"400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367\"")
