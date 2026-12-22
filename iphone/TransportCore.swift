@@ -567,3 +567,67 @@ final class CallAudioCore {
                           direction: call.direction, duplicate: false, seconds: elapsed)
     }
 }
+
+
+/// Pure recovery/trim ordering for pending and crashed-temp WAV files.
+enum ClipRecoveryCore {
+    struct File: Equatable {
+        let name: String
+        let bytes: Int
+        let modified: Double
+        let valid: Bool
+        let active: Bool
+    }
+
+    struct Plan: Equatable {
+        let recover: [String]
+        let removeInvalid: [String]
+        let trim: [String]
+    }
+
+    private static func unique(_ files: [File]) -> [File] {
+        var seen = Set<String>()
+        var out: [File] = []
+        for f in files where !f.name.isEmpty {
+            if seen.insert(f.name).inserted { out.append(f) }
+        }
+        return out
+    }
+
+    static func trim(files input: [File], uploading: Set<String>, recovered: Set<String>,
+                     maxCount: Int = 40, maxBytes: Int = 50 * 1_048_576) -> [String] {
+        let files = unique(input)
+        var total = files.reduce(0) { $0 + $1.bytes }
+        var count = files.count
+        var trim: [String] = []
+        let candidates = files.filter { f in
+            f.valid && !f.active && !uploading.contains(f.name) && recovered.contains(f.name)
+        }.sorted { a, b in
+            if a.modified != b.modified { return a.modified < b.modified }
+            return a.name < b.name
+        }
+        for f in candidates {
+            if count <= maxCount && total <= maxBytes { break }
+            total -= f.bytes
+            count -= 1
+            trim.append(f.name)
+        }
+        return trim
+    }
+
+    static func plan(files input: [File], uploading: Set<String>, recovered: Set<String>,
+                     maxCount: Int = 40, maxBytes: Int = 50 * 1_048_576) -> Plan {
+        let files = unique(input)
+        let removeInvalid = files.filter { !$0.valid && !$0.active && !$0.name.isEmpty }.map { $0.name }
+        let recover = files.filter { f in
+            f.valid && !f.active && !uploading.contains(f.name) && !recovered.contains(f.name)
+        }.sorted { a, b in
+            if a.modified != b.modified { return a.modified < b.modified }
+            return a.name < b.name
+        }.map { $0.name }
+        // Newly recovered files are protected from this trim pass; upload owns them now.
+        let trimNames = trim(files: files, uploading: uploading.union(Set(recover)),
+                             recovered: recovered, maxCount: maxCount, maxBytes: maxBytes)
+        return Plan(recover: recover, removeInvalid: removeInvalid, trim: trimNames)
+    }
+}

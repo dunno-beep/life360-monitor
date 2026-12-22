@@ -139,6 +139,7 @@ final class Clips {
     private var framesWritten = 0
     private let uploadLock = NSLock()
     private var uploading = Set<String>()
+    private var recovered = Set<String>()
 
     @discardableResult
     func newSession() -> String {
@@ -146,6 +147,7 @@ final class Clips {
         statsLock.lock()
         sessionClips = 0; sessionSeconds = 0
         statsLock.unlock()
+        recoverPending(reason: "session-start")
         return session
     }
 
@@ -187,6 +189,7 @@ final class Clips {
     func flush(_ done: (() -> Void)? = nil) {
         q.async {
             if self.active { self.active = false; self.end() }
+            self.recoverPendingOnQueue(reason: "session-end")
             if let done { DispatchQueue.main.async(execute: done) }
         }
     }
@@ -195,38 +198,107 @@ final class Clips {
         guard u.deletingLastPathComponent().standardizedFileURL != pendingDir.standardizedFileURL else { return }
         try? FileManager.default.createDirectory(at: pendingDir, withIntermediateDirectories: true)
         try? FileManager.default.moveItem(at: u, to: pendingDir.appendingPathComponent(u.lastPathComponent))
-        trimPending()
+    }
+
+    private func markRecovered(_ name: String) {
+        uploadLock.lock(); recovered.insert(name); uploadLock.unlock()
+    }
+
+    private func uploadSnapshot() -> (uploading: Set<String>, recovered: Set<String>) {
+        uploadLock.lock(); defer { uploadLock.unlock() }
+        return (uploading, recovered)
+    }
+
+    private func pendingCandidates() -> [(URL, ClipRecoveryCore.File)] {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: pendingDir, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        if let pending = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) {
+            urls.append(contentsOf: pending.filter { $0.isFileURL && $0.pathExtension.lowercased() == "wav" })
+        }
+        let tmp = fm.temporaryDirectory
+        if let temps = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
+            urls.append(contentsOf: temps.filter {
+                let n = $0.lastPathComponent.lowercased()
+                return n.hasPrefix("clip-") && n.hasSuffix(".wav")
+            })
+        }
+        let activeName = url?.lastPathComponent ?? ""
+        var seen = Set<String>()
+        var out: [(URL, ClipRecoveryCore.File)] = []
+        for u in urls {
+            let name = u.lastPathComponent
+            if !seen.insert(name).inserted {
+                // Pending wins over a duplicate temp copy with the same unique clip name.
+                if u.standardizedFileURL != pendingDir.appendingPathComponent(name).standardizedFileURL {
+                    try? fm.removeItem(at: u)
+                }
+                continue
+            }
+            let rv = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let mtime = rv?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            let bytes = rv?.fileSize ?? 0
+            let data = try? Data(contentsOf: u)
+            let valid = data.map(MediaValidation.isWAV) ?? false
+            out.append((u, ClipRecoveryCore.File(name: name, bytes: bytes, modified: mtime,
+                                                 valid: valid, active: name == activeName)))
+        }
+        return out
     }
 
     private func trimPending() {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: pendingDir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }
-        let sorted = files.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return da < db
-        }
-        var total = sorted.reduce(0) { $0 + Int((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        var count = sorted.count
-        for f in sorted {
-            if count <= 40 && total <= 50 * 1_048_576 { break }
-            total -= Int((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            count -= 1
-            try? fm.removeItem(at: f)
+        let snap = uploadSnapshot()
+        let candidates = pendingCandidates()
+        let trim = ClipRecoveryCore.trim(files: candidates.map { $0.1 },
+                                         uploading: snap.uploading,
+                                         recovered: snap.recovered,
+                                         maxCount: 40, maxBytes: 50 * 1_048_576)
+        let byName = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.name, $0.0) })
+        for name in trim {
+            if let u = byName[name] {
+                try? FileManager.default.removeItem(at: u)
+                Diag.log("clip trim pending name=\(name)")
+            }
         }
     }
 
-    func retryPending() {
+    func recoverPending(reason: String = "manual") {
+        q.async { self.recoverPendingOnQueue(reason: reason) }
+    }
+
+    private func recoverPendingOnQueue(reason: String) {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
-        if session == "-" { newSession() }
-        for u in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(5) {
-            guard let d = try? Data(contentsOf: u), MediaValidation.isWAV(d) else {
-                try? fm.removeItem(at: u); continue
-            }
-            upload(u, seconds: max(Double(d.count - 44) / 32_000.0, 1.5))
+        var candidates = pendingCandidates()
+        let snap = uploadSnapshot()
+        let plan = ClipRecoveryCore.plan(files: candidates.map { $0.1 },
+                                        uploading: snap.uploading,
+                                        recovered: snap.recovered,
+                                        maxCount: 40, maxBytes: 50 * 1_048_576)
+        let byName = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.name, $0.0) })
+        for name in plan.removeInvalid {
+            if let u = byName[name] { try? fm.removeItem(at: u) }
+            Diag.log("clip recovery invalid removed name=\(name) reason=\(reason)")
         }
+        for name in plan.recover {
+            guard let src = byName[name], let data = try? Data(contentsOf: src),
+                  MediaValidation.isWAV(data) else { continue }
+            let dest = pendingDir.appendingPathComponent(name)
+            var fileURL = src
+            if src.standardizedFileURL != dest.standardizedFileURL {
+                try? fm.createDirectory(at: pendingDir, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: src, to: dest)) != nil { fileURL = dest }
+                else { continue }
+            }
+            markRecovered(name)
+            Diag.log("clip recovery name=\(name) bytes=\(data.count) reason=\(reason)")
+            upload(fileURL, seconds: max(Double(data.count - 44) / 32_000.0, 1.5))
+        }
+        trimPending()
+        candidates.removeAll()
+    }
+
+    func retryPending() {
+        recoverPending(reason: "retry")
     }
 
     func sessionSummary() -> String {
@@ -328,7 +400,7 @@ final class Clips {
     }
 
     private func endUpload(_ name: String) {
-        uploadLock.lock(); uploading.remove(name); uploadLock.unlock()
+        uploadLock.lock(); uploading.remove(name); recovered.remove(name); uploadLock.unlock()
     }
 
     private func upload(_ u: URL, seconds: Double) {
@@ -466,6 +538,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Relay.shared.connect()
         RelayHealth.shared.start()
         Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
+        Clips.shared.recoverPending(reason: "start")
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 

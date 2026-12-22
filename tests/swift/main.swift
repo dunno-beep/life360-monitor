@@ -296,4 +296,30 @@ let next = onCalls.event(id: "ck-2", peer: "+15550102", direction: "incoming", p
 check(next.action == "start" && next.session == "call-2", "next distinct call gets a fresh session")
 let trace = AudioTraceCore.line(event: "route-change", detail: "outputs=Speaker", at: 1234.5, thread: "bg")
 check(trace.contains("ts=1234.500") && trace.contains("thread=bg") && trace.contains("route-change"), "audio trace carries timestamp and thread")
+
+// ClipRecoveryCore: valid pending/temp WAVs recover once before trim; unrecovered/active/uploading never trimmed.
+let clipFiles = [
+    ClipRecoveryCore.File(name: "old.wav", bytes: 4_000_000, modified: 10, valid: true, active: false),
+    ClipRecoveryCore.File(name: "new.wav", bytes: 4_000_000, modified: 20, valid: true, active: false),
+    ClipRecoveryCore.File(name: "active.wav", bytes: 4_000_000, modified: 30, valid: true, active: true),
+    ClipRecoveryCore.File(name: "uploading.wav", bytes: 4_000_000, modified: 40, valid: true, active: false),
+    ClipRecoveryCore.File(name: "already.wav", bytes: 4_000_000, modified: 5, valid: true, active: false),
+    ClipRecoveryCore.File(name: "bad.wav", bytes: 10, modified: 1, valid: false, active: false)
+]
+let clipPlan = ClipRecoveryCore.plan(files: clipFiles, uploading: ["uploading.wav"],
+                                     recovered: ["already.wav"], maxCount: 1, maxBytes: 8_000_000)
+check(clipPlan.recover == ["old.wav", "new.wav"], "every valid new pending WAV is recovered in one pass")
+check(clipPlan.removeInvalid == ["bad.wav"], "invalid pending WAV removed without touching active/valid")
+check(clipPlan.trim == ["already.wav"], "trim runs after recovery and never trims recovered-this-pass, uploading, active or unrecovered files")
+let again = ClipRecoveryCore.plan(files: clipFiles,
+                                  uploading: ["uploading.wav", "old.wav", "new.wav"],
+                                  recovered: ["already.wav"], maxCount: 1, maxBytes: 8_000_000)
+check(again.recover.isEmpty, "duplicate recovery pass does not re-recover uploading files")
+let protectedTrim = ClipRecoveryCore.trim(files: clipFiles, uploading: ["uploading.wav"],
+                                          recovered: Set(["already.wav"]), maxCount: 0, maxBytes: 1)
+check(protectedTrim == ["already.wav"], "never trim an unrecovered pending file")
+let blank = ClipRecoveryCore.plan(files: [
+    ClipRecoveryCore.File(name: "x.wav", bytes: 100, modified: 1, valid: true, active: false)
+], uploading: [], recovered: [], maxCount: 0, maxBytes: 0)
+check(blank.recover == ["x.wav"] && blank.trim.isEmpty, "newly recovered clip is protected from same-pass trim")
 print("swift transport tests passed: \(passed) checks")
