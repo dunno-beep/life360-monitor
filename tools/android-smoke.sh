@@ -182,8 +182,17 @@ if service_present; then
   fail_assert "relay service still present immediately after force-stop"
 fi
 capture_step "03-force-stopped" "force-stopped"
-# Avoid the updater's unknown-sources install dialog covering the dashboard in smoke.
-adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && printf \"<map><boolean name=\\\"autoUpdate\\\" value=\\\"false\\\" /></map>\" > shared_prefs/l360.xml'" >/dev/null 2>&1 || true
+# Avoid updater and battery-optimization dialogs covering the dashboard in smoke.
+cat > "$EVIDENCE_DIR/l360-prefs.xml" <<'XML'
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <boolean name="autoUpdate" value="false" />
+    <boolean name="askedBatt" value="true" />
+</map>
+XML
+adb shell "run-as $PKG mkdir -p shared_prefs" >/dev/null 2>&1 || true
+adb shell "run-as $PKG tee shared_prefs/l360.xml >/dev/null" < "$EVIDENCE_DIR/l360-prefs.xml" >/dev/null 2>&1 || true
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 start_relay_service
 if ! wait_relay_ready 10; then
   fail_assert "relay service did not come back after force-stop/restart"
@@ -192,6 +201,7 @@ end_step
 
 # 4. Open dashboard — renders and seeded keylog newest-first.
 begin_step 4 "Open dashboard: renders and keylog rows appear newest-first when seeded" "dashboard-keylog-order"
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb shell am start -W -n "$ACTIVITY" >/dev/null
 sleep 1
 out="$(node "$ROOT/tools/android-smoke.mjs" dashboard-ready 2>&1)" || fail_assert "dashboard did not render: $out"
