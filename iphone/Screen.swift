@@ -80,6 +80,7 @@ final class Screen: RPBroadcastSampleHandler, URLSessionWebSocketDelegate {
         c.host = Config.host
         c.port = Config.relayPort
         c.path = "/mqtt"
+        c.queryItems = [URLQueryItem(name: "t", value: Config.viewer)]
         guard let u = c.url else { connecting = false; return }
         let t = session.webSocketTask(with: u, protocols: ["mqtt"])
         task = t

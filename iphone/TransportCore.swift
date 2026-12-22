@@ -287,6 +287,15 @@ final class SocketCore {
     }
 }
 
+enum MqttURL {
+    static func query(token: String) -> String { "t=" + token }
+
+    static func authURL(_ base: String, token: String) -> String {
+        if base.contains("?") { return base + "&t=" + token }
+        return base + "?t=" + token
+    }
+}
+
 final class MqttCore {
     private(set) var epoch = 0
     private(set) var isReady = false

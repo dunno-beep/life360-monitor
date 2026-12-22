@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
-grep -q 'tok == null || (tok != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag token gate"; exit 1; }
+sed -n '/private fun diag(s: NanoHTTPD.IHTTPSession)/,/^    }/p' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q '!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)' || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
 grep -q 'Config.host):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
 echo "PASS watchdog host"
@@ -84,7 +84,7 @@ ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase
 ck "ios updater channel"   "grep -q version-ios.txt iphone/Updater.swift"
 ck "node replay persisted"  "grep -q bumpSave server/server.js"
 ck "kotlin replay persisted" "grep -q loadSeen android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "health route gated"     "grep -q 'if (t !== DEVICE && t !== VIEWER && t !== CONTROL)' server/server.js"
+ck "health route gated"     "grep -A2 \"app.get('/health'\" server/server.js | grep -q '!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)'"
 ck "keys route present"     "grep -q \"app.post('/keys'\" server/server.js"
 ck "keyword server-side"    "grep -q keywordTriggers server/server.js"
 ck "no client keyword loop" "! grep -q 'for kw in Settings' iphone/Modules.swift"
@@ -273,9 +273,9 @@ ck "ios config receiver counter" "grep -q 'rctr.' iphone/Crypto.swift"
 
 ck "node query token auth"       "grep -q 'const httpToken' server/server.js"
 ck "android query token auth"    "grep -q 'private fun httpToken' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "node device routes token gate" "grep -q 'httpToken(req) !== DEVICE' server/server.js"
-ck "android keys token gate"     "grep -q 'httpToken(s) != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android upload token gate"   "grep -q 'httpToken(session) != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "node device routes token gate" "grep -A2 \"app.post('/upload'\" server/server.js | grep -q '!constEq(httpToken(req), DEVICE)'"
+ck "android keys token gate"     "grep -q '!constEq(httpToken(s), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android upload token gate"   "grep -q '!constEq(httpToken(session), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "android seen ids durable"    "grep -q 'key: String = \"seenIds\"' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
 ck "android seen ids loaded"     "grep -q 'loadSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "android seen saved before ack" "grep -q 'saveSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
@@ -365,5 +365,12 @@ ck "record calls iPhone authoritative" "grep -q 'callRec stays authoritative on 
 ck "record calls mid-call start finalize" "grep -q 'func setRecording' iphone/TransportCore.swift && grep -q 'func recordingSettingChanged' iphone/Access.swift && grep -q 'core.setRecording(effective' iphone/Access.swift && grep -q 'finishCallRecording(session: tr.session)' iphone/Access.swift && grep -q 'func finishCallRecording' iphone/Engine.swift && grep -q 'releaseSessionForDisarm(reassert: false)' iphone/Engine.swift && grep -q 'ON mid-call starts capture for remainder' tests/swift/main.swift"
 ck "record calls OFF no activation" "grep -q 'case .callRec:' iphone/Engine.swift && grep -q 'Calls.shared.recordingSettingChanged()' iphone/Engine.swift && grep -q 'idleOff.setRecording(false' tests/swift/main.swift && ! grep -q 'case .callRec:.*setMic' iphone/Engine.swift && grep -q 'does not itself activate' tests/dashboard.test.mjs || grep -q 'OFF does not activate session' tests/dashboard.test.mjs"
 ck "android emulator smoke workflow" "test -f .github/workflows/android.yml && grep -q 'reactivecircus/android-emulator-runner' .github/workflows/android.yml && grep -q 'api-level: 34' .github/workflows/android.yml && grep -q 'x86_64' .github/workflows/android.yml && grep -q 'swiftshader_indirect' .github/workflows/android.yml && grep -q 'disable-animations: true' .github/workflows/android.yml && grep -q 'relay service running and ready within 5 s' .github/workflows/android.yml && grep -q 'bash tools/android-smoke.sh' .github/workflows/android.yml && grep -q 'timeout-minutes: 20' .github/workflows/android.yml && grep -q 'if: always()' .github/workflows/android.yml"
+ck "mqtt websocket token gate" "grep -q 'val okMqtt = mqttTok == null || mqttAuthed' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'MqttClient(handshake, okMqtt, mqttAuthed)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'if (!okTok)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'mqttClients.size >= 8' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pathname === ./mqtt.' server/server.js && grep -q 'constEq(mqttTok, DEVICE)' server/server.js && grep -q 'mqttConnections >= 8' server/server.js && grep -q 'MqttURL.authURL' iphone/Mqtt.swift && grep -q '?t=' iphone/TransportCore.swift && grep -q 't=' tools/mock-agent/index.mjs"
+ck "relay meta save coalesced" "grep -q 'private fun scheduleMetaSave()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'postDelayed(metaSaveTask, 150)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'private fun flushMetaSave()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'if (dirty) scheduleMetaSave()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && ! grep -q 'if (dirty) saveMeta()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "constant time token compare" "grep -q 'crypto.timingSafeEqual' server/server.js && grep -q 'constEq(tok, BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'constEq(httpToken(session), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'constEq(httpToken(req), DEVICE)' server/server.js && grep -q 'constEq(t, VIEWER)' server/server.js && grep -q 'constEq(tok, DEVICE)' server/server.js"
+ck "binary ws validates device frames" "grep -q 'Crypto.openBinary(frame.binaryPayload)?.let { pushBin(it); broadcastBinary(it) }' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'const plain = decBin(data)' server/server.js && grep -q 'if (plain) viewers.forEach' server/server.js"
+ck "pair enrollment token scoped" "[ \"\$(grep -c 'constEq(tok, Pairing.enrollmentToken(ctx))' android/app/src/main/java/com/you/life360monitor/RelayServer.kt)\" -eq 2 ]"
+ck "viewer control separated" "grep -q 'if (CONTROL === VIEWER)' server/server.js && grep -q 'if (process.env.ALLOW_VIEWER_CONTROL !== .1.) process.exit(1)' server/server.js && grep -q 'ALLOW_VIEWER_CONTROL' start-relay.sh && grep -q '|| exit 1' start-relay.sh"
+ck "mqtt tokenless backward compatible" "grep -q 'val mqttAuthed = mqttTok != null && (constEq(mqttTok, BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'val okMqtt = mqttTok == null || mqttAuthed' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'MqttClient(handshake, okMqtt, mqttAuthed)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'mqttUnauthed.incrementAndGet()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q '.put(.mqttUnauthed., mqttUnauthed.get())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'const mqttTokenPresent = mqttTok !== null;' server/server.js && grep -q 'if (mqttTokenPresent && !mqttAuthed)' server/server.js && grep -q 'mqttUnauthed++' server/server.js && grep -q 'mqttUnauthed = Math.max(0, mqttUnauthed - 1)' server/server.js && grep -q 'mqttUnauthed,' server/server.js"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

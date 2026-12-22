@@ -36,6 +36,16 @@ function seal(dir, n, obj) {
   return Buffer.concat([head, iv, ct, c.getAuthTag()]).toString('base64');
 }
 
+function sealBinary(dir, n, bytes) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', derive(dir, n), iv);
+  const ct = Buffer.concat([c.update(bytes), c.final()]);
+  const head = Buffer.alloc(9);
+  head[0] = dir;
+  head.writeBigUInt64BE(BigInt(n), 1);
+  return Buffer.concat([head, iv, ct, c.getAuthTag()]);
+}
+
 function open(b64) {
   const b = Buffer.from(b64, 'base64');
   const dir = b[0];
@@ -365,14 +375,15 @@ test('tagged binary camera/audio frames broadcast once and a new device supersed
     const viewer = await connect(relay.port, VIEWER);
     await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
 
+    let binaryN = BigInt(Date.now()) * 1000n;
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
     const taggedJpeg = Buffer.concat([Buffer.from([0x01]), jpeg]);
-    device.ws.send(taggedJpeg);
+    device.ws.send(sealBinary(2, ++binaryN, taggedJpeg));
     const gotJpeg = await waitFor(() => viewer.messages.find(m => m.binary && m.binary[0] === 1), 'tagged jpeg');
     assert.deepEqual(gotJpeg.binary.subarray(1), jpeg);
 
-    const pcm = Buffer.from([0x00, 0x00, 0x80, 0x00, 0x40, 0x00]);
-    device.ws.send(pcm);
+    const pcm = Buffer.from([0x00, 0x00, 0x80, 0x00, 0x40, 0x00, 0x00]);
+    device.ws.send(sealBinary(2, ++binaryN, pcm));
     const gotPcm = await waitFor(() => viewer.messages.find(m => m.binary && m.binary[0] === 0), 'tagged pcm');
     assert.deepEqual(gotPcm.binary, pcm);
 
@@ -389,7 +400,7 @@ test('tagged binary camera/audio frames broadcast once and a new device supersed
     await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'socket2'), 'alert from new socket');
     await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'socket2'), 'ack on new socket');
 
-    device.ws.send(Buffer.concat([Buffer.from([0x01]), jpeg]));
+    device.ws.send(sealBinary(2, ++binaryN, Buffer.concat([Buffer.from([0x01]), jpeg])));
     await waitFor(() => viewer.messages.filter(m => m.binary && m.binary[0] === 1).length === 2, 'jpeg after supersede');
     device.ws.close(); viewer.ws.close();
   } finally {

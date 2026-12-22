@@ -41,6 +41,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
     private val mqttClients = java.util.concurrent.CopyOnWriteArraySet<MqttClient>()
+    private val mqttUnauthed = java.util.concurrent.atomic.AtomicInteger(0)
+    private val metaSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var metaSavePending = false
+    private val metaSaveTask = Runnable { metaSavePending = false; saveMeta() }
     var downFallback: ((String) -> Boolean)? = null
     var onSettingsChanged: (() -> Unit)? = null
 
@@ -65,6 +69,20 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     fun firstSeen(id: String): Boolean = seenStore.firstSeen(id)
 
     private fun saveMeta() { synchronized(lock) { meta.save() } }
+
+    private fun scheduleMetaSave() {
+        synchronized(lock) {
+            if (metaSavePending) return
+            metaSavePending = true
+        }
+        metaSaveHandler.postDelayed(metaSaveTask, 150)
+    }
+
+    private fun flushMetaSave() {
+        metaSaveHandler.removeCallbacks(metaSaveTask)
+        synchronized(lock) { metaSavePending = false }
+        saveMeta()
+    }
 
     private val pingRun = object : Runnable {
         override fun run() {
@@ -91,9 +109,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     fun shutdown() {
         pingHandler.removeCallbacks(pingRun)
         pingThread.quitSafely()
+        flushMetaSave()
         saveClips()
         saveSeenIds()
-        saveMeta()
         saveSettings()
         try { stop() } catch (e: Exception) {}
     }
@@ -139,14 +157,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 uri == "/geo" -> geo(session)
                 uri == "/keys" -> keys(session)
                 uri == "/diag" -> diag(session)
-                uri == "/health" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
+                uri == "/health" -> if (constEq(tok, BuildConfig.TOKEN) || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL)) ok(health()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/upload" -> upload(session)
                 uri.startsWith("/clips/") -> clip(uri.removePrefix("/clips/"), tok)
                 uri == "/files" -> files(tok)
                 uri == "/export" -> exportKeys(tok)
-                uri == "/pair" -> if (tok == BuildConfig.TOKEN || tok == BuildConfig.VIEWER || tok == BuildConfig.CONTROL) ok(Pairing.payload(ctx).toString()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
+                uri == "/pair" -> if (constEq(tok, BuildConfig.TOKEN) || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL) || constEq(tok, Pairing.enrollmentToken(ctx))) ok(Pairing.payload(ctx).toString()) else status(NanoHTTPD.Response.Status.FORBIDDEN)
                 uri == "/pair/qr.png" -> {
-                    if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+                    if (!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL) && !constEq(tok, Pairing.enrollmentToken(ctx))) return status(NanoHTTPD.Response.Status.FORBIDDEN)
                     val png = Pairing.qrPng(Pairing.payload(ctx).toString())
                     NanoHTTPD.newFixedLengthResponse(
                         NanoHTTPD.Response.Status.OK, "image/png",
@@ -197,7 +215,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun keys(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        if (httpToken(s) != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        if (!constEq(httpToken(s), BuildConfig.TOKEN)) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val declared = s.headers["content-length"]?.toIntOrNull() ?: -1
         val postData = if (declared in 0..262144) {
             try {
@@ -261,7 +279,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private fun diag(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val tok = httpToken(s)?.takeIf { it.isNotEmpty() }
         if (s.method == NanoHTTPD.Method.POST) {
-            if (tok != BuildConfig.TOKEN) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+            if (!constEq(tok, BuildConfig.TOKEN)) return status(NanoHTTPD.Response.Status.FORBIDDEN)
             val body = HashMap<String, String>()
             try { s.parseBody(body) } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
             val o = try { JSONObject(body["postData"] ?: "") } catch (e: Exception) { return status(NanoHTTPD.Response.Status.BAD_REQUEST) }
@@ -273,14 +291,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             }
             return status(NanoHTTPD.Response.Status.OK)
         }
-        if (tok == null || (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL))
+        if (!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL))
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
         return ok(JSONObject().put("lines", JSONArray().also { a -> synchronized(lock) { diagList.forEach { a.put(it) } } }).toString())
     }
 
     private fun geo(s: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
         val tok = httpToken(s)
-        if (tok == null || (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL))
+        if (!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL))
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val lat = s.parameters["lat"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
         val lon = s.parameters["lon"]?.firstOrNull() ?: return status(NanoHTTPD.Response.Status.BAD_REQUEST)
@@ -315,6 +333,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("alerts", synchronized(lock) { alerts.size })
             .put("broker", if (externalBrokerEnabled()) "external" else "embedded")
             .put("mqttClients", mqttClients.size)
+            .put("mqttUnauthed", mqttUnauthed.get())
             .put("tls", "off")
             .put("certAge", -1)
             .toString()
@@ -327,7 +346,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun upload(session: NanoHTTPD.IHTTPSession): NanoHTTPD.Response {
-        if (httpToken(session) != BuildConfig.TOKEN) return fail(NanoHTTPD.Response.Status.FORBIDDEN, "bad token")
+        if (!constEq(httpToken(session), BuildConfig.TOKEN)) return fail(NanoHTTPD.Response.Status.FORBIDDEN, "bad token")
         val name = validClipName(session.parameters["name"]?.firstOrNull() ?: "clip.wav") ?: return fail(NanoHTTPD.Response.Status.BAD_REQUEST, "bad name")
         val max = 8 * 1024 * 1024
         val declared = session.headers["content-length"]?.toIntOrNull() ?: -1
@@ -376,14 +395,14 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun exportKeys(tok: String?): NanoHTTPD.Response {
-        if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        if (!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val arr = JSONArray()
         synchronized(lock) { keysList.forEach { arr.put(it) } }
         return ok(arr.toString())
     }
 
     private fun files(tok: String?): NanoHTTPD.Response {
-        if (tok != BuildConfig.TOKEN && tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL) return status(NanoHTTPD.Response.Status.FORBIDDEN)
+        if (!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)) return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val arr = JSONArray()
         clipsDir.listFiles()?.filter { it.isFile && it.name.endsWith(".wav") }
             ?.sortedByDescending { it.lastModified() }?.take(500)?.forEach {
@@ -393,7 +412,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun clip(name: String, tok: String?): NanoHTTPD.Response {
-        if (tok != BuildConfig.VIEWER && tok != BuildConfig.CONTROL && tok != BuildConfig.TOKEN)
+        if (!constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL) && !constEq(tok, BuildConfig.TOKEN))
             return status(NanoHTTPD.Response.Status.FORBIDDEN)
         val bare = validClipName(name) ?: return status(NanoHTTPD.Response.Status.NOT_FOUND)
         val f = File(clipsDir, bare)
@@ -682,7 +701,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             }
             dirty = true
         }
-        if (dirty) saveMeta()
+        if (dirty) scheduleMetaSave()
         if (seenDirty) saveSeenIds()
         if (rejected.isNotEmpty()) {
             val err = JSONObject().put("type", "media-error").put("media", "photo")
@@ -737,7 +756,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (!localOrTailnet(handshake.remoteIpAddress)) return Client(handshake, false, false, false)
         if (handshake.uri == "/mqtt") {
             if (!tailnetOrLoopback(handshake.remoteIpAddress)) return Client(handshake, false, false, false)
-            return MqttClient(handshake)
+            val mqttTok = handshake.parameters["token"]?.firstOrNull() ?: handshake.parameters["t"]?.firstOrNull() ?: bearer(handshake)
+            val mqttAuthed = mqttTok != null && (constEq(mqttTok, BuildConfig.TOKEN) || constEq(mqttTok, BuildConfig.VIEWER) || constEq(mqttTok, BuildConfig.CONTROL))
+            val okMqtt = mqttTok == null || mqttAuthed
+            return MqttClient(handshake, okMqtt, mqttAuthed)
         }
         val tok = handshake.parameters["token"]?.firstOrNull() ?: handshake.parameters["t"]?.firstOrNull() ?: bearer(handshake)
         if (tok == null) return Client(handshake, false, false, false)
@@ -745,18 +767,28 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return Client(handshake, isDevice, isDevice || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL), isDevice || constEq(tok, BuildConfig.CONTROL))
     }
 
-    inner class MqttClient(hs: NanoHTTPD.IHTTPSession) : WebSocket(hs) {
+    inner class MqttClient(hs: NanoHTTPD.IHTTPSession, private val okTok: Boolean, private val authed: Boolean) : WebSocket(hs) {
         private val topics = java.util.concurrent.CopyOnWriteArraySet<String>()
         private var rx = ByteArray(0)
+        private var unauthedCounted = false
 
         fun subscribed(topic: String): Boolean = topics.contains(topic)
         fun sendMqttBytes(b: ByteArray) {
             try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) {}
         }
 
-        override fun onOpen() { mqttClients.add(this) }
-        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { mqttClients.remove(this) }
-        override fun onException(e: IOException) { mqttClients.remove(this) }
+        override fun onOpen() {
+            if (!okTok) { close(WebSocketFrame.CloseCode.PolicyViolation, "bad token", false); return }
+            if (mqttClients.size >= 8) { close(WebSocketFrame.CloseCode.PolicyViolation, "too many mqtt clients", false); return }
+            mqttClients.add(this)
+            if (!authed) { unauthedCounted = true; mqttUnauthed.incrementAndGet() }
+        }
+        @Synchronized private fun release() {
+            mqttClients.remove(this)
+            if (unauthedCounted) { unauthedCounted = false; mqttUnauthed.decrementAndGet() }
+        }
+        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { release() }
+        override fun onException(e: IOException) { release() }
         override fun onPong(p: WebSocketFrame) {}
 
         override fun onMessage(frame: WebSocketFrame) {
@@ -907,7 +939,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             val op = frame.opCode
             if (isDevice) {
                 if (synchronized(lock) { device } !== this) return
-                if (op == WebSocketFrame.OpCode.Binary) { broadcastBinary(frame.binaryPayload); pushBin(frame.binaryPayload); return }
+                if (op == WebSocketFrame.OpCode.Binary) {
+                    Crypto.openBinary(frame.binaryPayload)?.let { pushBin(it); broadcastBinary(it) }
+                    return
+                }
                 if (op != WebSocketFrame.OpCode.Text) return
                 RelayCrypto.open(String(frame.binaryPayload))?.let { upSeen.set(System.currentTimeMillis()); ingestDevice(it) }
             } else {

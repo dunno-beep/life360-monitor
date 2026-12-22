@@ -25,6 +25,9 @@ const RATE = Math.max(50, Number(value('--rate', 300)));
 const STATE_FILE = value('--state', path.join(ROOT, '.mock-agent-state.json'));
 const PAIR_URL = value('--pair-url', '');
 const MQTT_URL = value('--mqtt-url', '');
+const MQTT_AUTH_URL = MQTT_URL
+  ? MQTT_URL + (MQTT_URL.includes('?') ? '&' : '?') + 't=' + encodeURIComponent(TOKEN)
+  : '';
 const opts = {
   degrade: flag('--degrade'),
   rateLimit: flag('--429'),
@@ -105,7 +108,7 @@ function runMqttPresence() {
     const pkt = Buffer.concat([Buffer.from([0x10]), rem(body.length), body]);
     let done = false;
     const finish = () => { if (done) return; done = true; try { ws.close(); } catch {} resolve(); };
-    const ws = new WebSocket(MQTT_URL, ['mqtt']);
+    const ws = new WebSocket(MQTT_AUTH_URL, ['mqtt']);
     try { ws.on('open', () => { ws.send(pkt); summary.presence = 'lwt-connected'; setTimeout(finish, 250); }); } catch { finish(); }
     ws.on('error', () => { summary.presence = 'unavailable'; finish(); });
     ws.on('close', finish);

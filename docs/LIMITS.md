@@ -1,6 +1,7 @@
 # Limits and caveats
 
-- **Transport metadata:** using the external `broker.emqx.io` fallback exposes topic names (hashed token namespace), timing, and message sizes to a third-party broker. The app token is committed in this repository; anyone with repo access can derive the topic namespace and observe metadata. Token rotation is on the v1.1 list.
+- **Transport metadata:** `/mqtt` accepts tokenless connections from the tailnet for backward compatibility while deployed agents predate the gate (`mqttUnauthed` in `/health` counts them); a present token must be valid, and viewer and control tokens must differ; the relay refuses to start when `CONTROL_TOKEN` equals `VIEWER_TOKEN` unless `ALLOW_VIEWER_CONTROL=1`. Using the external `broker.emqx.io` fallback still exposes topic names (hashed token namespace), timing, and message sizes to a third-party broker; the app token is committed in this repository, and token rotation is on the v1.1 list.
+- **Tokenless `/mqtt` compatibility:** `/mqtt` accepts tokenless clients from the tailnet for backward compatibility while deployed agents predate the gate; `mqttUnauthed` in `/health` counts them; flip to strict once every agent is updated.
 - **Call history:** there is no public iOS call-log API. Call numbers are not available from `CXCallObserver`; `tools/call-import/` is an optional host-side backup parser and numbers are lagged, backup-sourced, and labelled accordingly in the UI.
 - **Live Caller ID Lookup:** Apple's Live Caller ID Lookup cannot be used to log numbers because it uses PIR; it is not a call-history source.
 - **Contact guesses:** contact correlation is rendered as “maybe — Name”, never as a confirmed number.
