@@ -526,8 +526,6 @@ final class CallAudioCore {
         let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
         let alias = id.isEmpty ? groupKey(peer: peer, direction: direction, id: rawId) : id
         let group = groupKey(peer: peer, direction: direction, id: id)
-        let none = Transition(action: "", session: "", direction: direction,
-                              duplicate: false, seconds: 0)
         if phase == "start" {
             if active[group] != nil {
                 active[group]?.aliases.insert(alias)
