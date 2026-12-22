@@ -29,7 +29,7 @@ enum Updater {
             lastCheck = Date()
             guard remote > build else { return }
             pending = remote
-            HealthMon.fail(.pushAlerts, "Update \(remote) available")
+            HealthMon.fail(.pushAlerts, UpdateBanner.text(installed: build, offered: remote))
             DispatchQueue.main.async { openPending() }
         }.resume()
     }

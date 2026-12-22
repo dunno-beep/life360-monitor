@@ -446,3 +446,15 @@ final class LocationOneShotCore {
         return finish(token: incoming)
     }
 }
+
+enum UpdateBanner {
+    static func comparison(installed: Int, offered: Int) -> String {
+        if offered > installed { return "offered > installed" }
+        if offered == installed { return "offered == installed" }
+        return "offered < installed"
+    }
+
+    static func text(installed: Int, offered: Int) -> String {
+        "Update \(offered) available — installed \(installed), offered \(offered), comparison \(comparison(installed: installed, offered: offered))"
+    }
+}

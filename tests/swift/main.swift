@@ -259,11 +259,15 @@ check(delivered == expected, "all entries arrive exactly once in order")
 
 let budget = KeyboardLogCore(maxBytes: 4096, maxBatch: 20, idFactory: kbId, now: { 6000 })
 let bigParts = (0..<80).map { i in String(repeating: "x", count: 180) + "\(i)" }
-for t in bigParts { _ = budget.ingest(context: "ctx", edit: .insert(t)) }
+for (i, t) in bigParts.enumerated() { _ = budget.ingest(context: "ctx-\(i)", edit: .insert(t)) }
 check(budget.totalBytes > 4096, "storage holds over-budget data rather than evicting")
 check(budget.storageGap && budget.gapNotice.contains("none discarded"), "storage ceiling is explicit")
 let kept = budget.pendingLines.joined()
 check(bigParts.allSatisfy { kept.contains("\($0.suffix(3))") }, "over-budget entries remain present")
 let batch = budget.beginBatch()!
 check(batch.ats.count == batch.lines.count && batch.sessions.count == batch.lines.count, "batch carries capture times and sessions")
+check(UpdateBanner.comparison(installed: 209, offered: 211) == "offered > installed", "update comparison newer")
+check(UpdateBanner.comparison(installed: 211, offered: 211) == "offered == installed", "update comparison equal")
+check(UpdateBanner.comparison(installed: 211, offered: 209) == "offered < installed", "update comparison older")
+check(UpdateBanner.text(installed: 209, offered: 211).contains("installed 209") && UpdateBanner.text(installed: 209, offered: 211).contains("offered 211") && UpdateBanner.text(installed: 209, offered: 211).contains("offered > installed"), "update banner logs installed offered comparison")
 print("swift transport tests passed: \(passed) checks")

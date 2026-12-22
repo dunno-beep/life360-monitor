@@ -358,8 +358,8 @@ test('coordinate keys survive string and null input', () => {
 
 test('a boot frame yields exactly one log line', () => {
   const s = load();
-  assert.equal(s.bootLine({ uptime: 12, rebooted: true }), 'boot uptime=12s  REBOOTED');
-  assert.equal(s.bootLine({ uptime: 3 }), 'boot uptime=3s');
+  assert.equal(s.bootLine({ uptime: 12, rebooted: true }), 'boot · uptime=12s · REBOOTED');
+  assert.equal(s.bootLine({ uptime: 3 }), 'boot · uptime=3s');
   assert.equal(s.bootLines([{ type: 'boot', uptime: 9 }]).length, 1);
 });
 
@@ -481,4 +481,66 @@ test('snapshot keyAts and keyIds restore chronology without duplicate rows', () 
   assert.deepEqual(rows.map(r => r.t), [1700000003000, 1700000002000, 1700000001000]);
   assert.deepEqual(rows.map(r => r.session), ['s3', 's2', 's1']);
   assert.equal(s.appendKeys(snap, 1), 0, 'snapshot retry does not duplicate');
+});
+
+
+test('dashboard keylog boot shows local HH:MM with uptime secondary', () => {
+  const s = load();
+  const ms = new Date(2026, 11, 21, 10, 42, 0).getTime();
+  assert.equal(s.wallClockHHMM(ms), '10:42');
+  assert.equal(s.wallClockHHMM(ms).length, 5);
+  assert.equal(s.keylogNewestLine({ t: ms, text: 'boot uptime=130650s' }), '10:42 boot · uptime=130650s');
+  assert.equal(s.displayKeylogText('boot uptime=130650s'), 'boot · uptime=130650s');
+  assert.equal(s.keylogNewestLine({ t: ms, text: 'ordinary text' }), '10:42 ordinary text');
+});
+
+test('dashboard stale badge names subject and age and disappears when fresh', () => {
+  const s = load();
+  assert.equal(s.frameStatus(1000), 'camera no data');
+  s.noteReceivedFrame(1_000_000);
+  assert.equal(s.frameStatus(1_000_000 + 60_000), '', 'fresh frame has no stale badge');
+  assert.equal(s.frameStatus(1_000_000 + 36 * 60_000), 'camera stale — 36m');
+  assert.equal(s.frameStatus(1_000_000 + 15 * 60_000), 'camera stale — 15m');
+});
+
+test('dashboard audio button does not say OFF while live stream toggle is on', () => {
+  const s = load();
+  assert.equal(s.audioButtonLabel(false, false, false, true), 'Audio ON - waiting for device');
+  assert.equal(s.audioButtonLabel(false, true, false, true), 'Audio ON - waiting for audio');
+  assert.equal(s.audioButtonLabel(true, true, true, true), 'Audio ON - tap to stop');
+  assert.equal(s.audioButtonLabel(false, true, false, false), 'Audio ON - waiting for audio');
+  assert.equal(s.audioButtonLabel(false, false, false, false), 'Audio OFF - tap to start');
+});
+
+test('dashboard relay host shows real bound address or unset, never fake placeholder', () => {
+  const s = load();
+  assert.equal(s.relayHostDisplay('', '100.64.1.2', true), '100.64.1.2');
+  assert.equal(s.relayHostDisplay('100.10.20.30', '127.0.0.1', true), '100.10.20.30');
+  assert.equal(s.relayHostDisplay('', '', true), 'unset');
+  assert.equal(s.relayHostDisplay('', '127.0.0.1', false), 'unset');
+  assert.equal(s.relayHostDisplay('   ', '', false), 'unset');
+  assert.doesNotMatch(html, /100\.x\.y\.z/);
+  assert.match(html, /id="relayHost"[^>]*placeholder="unset"/);
+});
+
+test('dashboard toggle status spells out health and schedule, and update log carries comparison', () => {
+  const s = load();
+  assert.equal(s.settingSentStatus('health', 'Health data', false), 'sent Health data = off');
+  assert.equal(s.settingSentStatus('schedule', 'Scheduling', false), 'sent Scheduling = off');
+  assert.equal(s.updateLogText('Update 200 available — installed 198, offered 200, comparison offered > installed'),
+    'update: Update 200 available — installed 198, offered 200, comparison offered > installed');
+  assert.match(html, /setStatus\(settingSentStatus\(p\[0\], p\[1\]/);
+  assert.match(html, /addLog\(updateLogText\(s\)\)/);
+});
+
+
+test('update banner logging includes installed version, offered version, and comparison', () => {
+  const ios = fs.readFileSync(new URL('../iphone/Updater.swift', import.meta.url), 'utf8');
+  const transport = fs.readFileSync(new URL('../iphone/TransportCore.swift', import.meta.url), 'utf8');
+  const android = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/Updater.kt', import.meta.url), 'utf8');
+  assert.match(transport, /enum UpdateBanner/);
+  assert.match(ios, /UpdateBanner\.text\(installed: build, offered: remote\)/);
+  assert.match(android, /fun updateBannerText\(installed: Int, offered: Int\)/);
+  assert.match(android, /updateBannerText\(mine, remote\)/);
+  assert.match(html, /addLog\(updateLogText\(s\)\)/);
 });

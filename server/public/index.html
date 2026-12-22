@@ -52,7 +52,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="top" id="relaybar">
 <button id="relayTermux" style="width:auto;padding:5px 9px;font-size:12px">Open Termux</button>
 <button id="relayTs" style="width:auto;padding:5px 9px;font-size:12px">Open Tailscale</button>
-<input id="relayHost" placeholder="relay 100.x.y.z" style="flex:1">
+<input id="relayHost" placeholder="unset" style="flex:1">
 <button id="hostSave" style="width:auto;padding:5px 9px;font-size:12px">Set</button>
 </div>
 <div class="map" id="map"></div>
@@ -260,10 +260,52 @@ function coordKey(lat, lng) {
   if (!isFinite(a) || !isFinite(b)) return null;
   return a.toFixed(4) + ',' + b.toFixed(4);
 }
+function wallClockHHMM(ms) {
+  var d = new Date(Number(ms));
+  if (!isFinite(d.getTime())) return '--:--';
+  var hh = d.getHours(), mm = d.getMinutes();
+  return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+}
+function displayKeylogText(text) {
+  var s = String(text == null ? '' : text);
+  var m = s.match(/^boot uptime=([0-9]+)s(.*)$/);
+  if (m) return 'boot · uptime=' + m[1] + 's' + m[2];
+  return s;
+}
+function keylogNewestLine(row) {
+  if (!row) return '';
+  return wallClockHHMM(row.t) + ' ' + displayKeylogText(row.text);
+}
 function bootLine(m) {
   var n = m && m.uptime != null ? m.uptime : '?';
-  return 'boot uptime=' + n + 's' + (m && m.rebooted ? '  REBOOTED' : '');
+  return 'boot · uptime=' + n + 's' + (m && m.rebooted ? ' · REBOOTED' : '');
 }
+function shortAge(seconds) {
+  var s = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm';
+  if (s < 86400) return Math.floor(s / 3600) + 'h';
+  return Math.floor(s / 86400) + 'd';
+}
+function audioButtonLabel(listening, micOn, micHeard, liveStream) {
+  if (listening || micHeard) return 'Audio ON - tap to stop';
+  if (micOn) return 'Audio ON - waiting for audio';
+  if (liveStream) return 'Audio ON - waiting for device';
+  return 'Audio OFF - tap to start';
+}
+function relayHostDisplay(configured, boundHost, connected) {
+  var c = String(configured == null ? '' : configured).trim();
+  if (c) return c;
+  if (connected) {
+    var h = String(boundHost == null ? '' : boundHost).trim();
+    if (h) return h;
+  }
+  return 'unset';
+}
+function settingSentStatus(key, label, on) {
+  return 'sent ' + String(label || key) + ' = ' + (on ? 'on' : 'off');
+}
+function updateLogText(s) { return 'update: ' + String(s == null ? '' : s); }
 function bootLines(msgs) {
   if (!Array.isArray(msgs)) return [];
   return msgs.filter(function (m) { return m && m.type === 'boot'; }).map(bootLine);
@@ -326,11 +368,10 @@ function frameAgeSeconds(now) {
   return Math.max(0, Math.floor((t - lastFrameAt) / 1000));
 }
 function frameStatus(now) {
-  if (!lastFrameAt) return 'no data';
+  if (!lastFrameAt) return 'camera no data';
   var age = frameAgeSeconds(now);
-  if (age > 600) return 'no data';
-  if (age > 60) return 'stale';
-  return 'live';
+  if (age > 60) return 'camera stale — ' + shortAge(age);
+  return '';
 }
 var ac = null, playhead = 0, RATE = 16000;
 var micOn = false, micHeard = false, micTimer = null;
@@ -564,7 +605,10 @@ function applySettings(s) {
   var ret = pick('clipRetentionDays');
   if (ret !== undefined && document.getElementById('retDays')) document.getElementById('retDays').value = ret;
   var rh = pick('relayHost');
+  if (rh !== undefined) relayHostConfigured = String(rh == null ? '' : rh).trim();
   if (rh !== undefined && document.getElementById('relayHost')) document.getElementById('relayHost').value = rh;
+  updateRelayHostField();
+  if (typeof paintListen === 'function') paintListen();
 }
 function applySession(m) {
 listening = !!m.on;
@@ -609,7 +653,7 @@ if (!lines) return 0;
 var beforeCount = state.log.length;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
 var kind = logKind(meta || { type: 'event' });
-var at = meta && meta.at != null ? meta.at : 0;
+var at = meta && meta.at != null ? meta.at : (meta && meta.t != null ? meta.t : 0);
 var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : (meta && Array.isArray(meta.ids) ? meta.ids : []);
 var ats = meta && Array.isArray(meta.ats) ? meta.ats : [];
 var sessions = meta && Array.isArray(meta.sessions) ? meta.sessions : [];
@@ -634,6 +678,19 @@ for (var i = 0; i < arr.length; i++) {
 }
 trim(); persist(); renderLog();
 return state.log.length - beforeCount;
+}
+var relayHostConfigured = '';
+function updateRelayHostField() {
+  var el = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('relayHost') : null;
+  if (!el) return;
+  var connected = false;
+  try { connected = typeof ws !== 'undefined' && ws && relayStateFrom(ws.readyState, lastRelayStatus) === 'connected'; } catch (e) {}
+  var bound = (typeof location !== 'undefined' && location && location.hostname) ? location.hostname : '';
+  var val = relayHostDisplay(relayHostConfigured, bound, connected);
+  el.placeholder = 'unset';
+  el.value = val === 'unset' ? '' : val;
+  if (el.setAttribute) el.setAttribute('aria-label', 'Relay host');
+  if (val !== 'unset') el.placeholder = val;
 }
 var locState = Object.create(null);
 var locMarkers = Object.create(null);
@@ -873,7 +930,7 @@ box.appendChild(d);
 });
 }
 function renderLog() {
-document.getElementById('log').textContent = state.log.filter(visible).slice(-250).map(function (l) { return l.text; }).join('\n');
+document.getElementById('log').textContent = state.log.filter(visible).slice(-250).map(function (l) { return displayKeylogText(l.text); }).join('\n');
 }
 function renderClips() {
 var box = document.getElementById('clips');
@@ -1047,6 +1104,7 @@ function renderRelay() {
   if (state !== 'connecting' && lastRelayNote) text += ' - ' + lastRelayNote;
   el.textContent = text;
   el.style.color = state === 'connected' ? '#4ade80' : (state === 'down' ? '#f59e0b' : '#94a3b8');
+  if (typeof updateRelayHostField === 'function') updateRelayHostField();
 }
 function handle(m) {
 if (m.dev) addDev(m.dev);
@@ -1230,7 +1288,7 @@ var cur = lsGet('l360.toggles', {});
 cur[p[0]] = i.checked;
 lsSet('l360.toggles', cur);
 send({ type: 'settings', values: vals });
-setStatus('sent ' + p[0] + ' = ' + (i.checked ? 'on' : 'off'));
+setStatus(settingSentStatus(p[0], p[1], i.checked)); paintListen();
 };
 l.appendChild(i);
 l.appendChild(document.createTextNode(' ' + p[1]));
@@ -1248,10 +1306,18 @@ document.getElementById('placeName').value = '';
 renderPlaces();
 setStatus('fence saved: ' + nm);
 };
+function liveStreamToggleOn() {
+  var cb = (typeof document !== 'undefined' && document.querySelector) ? document.querySelector('#toggles input[data-k="liveStream"]') : null;
+  if (cb) return !!cb.checked;
+  try { var saved = lsGet('l360.toggles', {}); if (saved && saved.liveStream !== undefined) return saved.liveStream === true; } catch (e) {}
+  return false;
+}
 function paintListen() {
-document.getElementById('unlock').textContent = listening ? 'Audio ON - tap to stop' : 'Audio OFF - tap to start';
-document.getElementById('livebar').style.display = listening ? 'flex' : 'none';
-var lb = document.getElementById('listen'); if (lb) lb.textContent = listening ? 'Stop' : 'Listen';
+  var unlock = document.getElementById('unlock');
+  if (unlock) unlock.textContent = audioButtonLabel(!!listening, !!micOn, !!micHeard, liveStreamToggleOn());
+  var bar = document.getElementById('livebar');
+  if (bar) bar.style.display = (listening || micOn) ? 'flex' : 'none';
+  var lb = document.getElementById('listen'); if (lb) lb.textContent = (listening || micOn) ? 'Stop' : 'Listen';
 }
 function resumeAudio() {
   try {
@@ -1447,7 +1513,7 @@ document.getElementById('update').onclick = function () {
   else location.href = 'https://dunno-beep.github.io/life360-monitor/';
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
-renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces();
+renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces(); renderWhere(); paintListen();
 if (B && B.version) { document.getElementById('status').title = 'build ' + B.version(); } else { setStatus('NO BRIDGE'); }
 send({ type: 'cmd', cmd: 'state' });
 if (map) setTimeout(function () { map.invalidateSize(); }, 200);
@@ -2011,7 +2077,7 @@ addLog('PROMISE: '+String(msg));
 var updPrev=window.__upd;
 window.__upd=function(s){
 if(s&&s.indexOf('console: ')===0)addLog(s);
-else if(s)setStatus(s);
+else if(s){ addLog(updateLogText(s)); setStatus(s); }
 if(updPrev)updPrev(s);
 };
 })();
@@ -2153,7 +2219,7 @@ document.addEventListener('keydown', function (e) {
     var sess = document.createElement('span'); sess.textContent = 'session: ' + (e.session || '-');
     var copy = document.createElement('button'); copy.textContent = 'Copy'; copy.onclick = function(ev){ ev.stopPropagation(); try { navigator.clipboard.writeText(String(e.text || '')); setStatus('keylog entry copied'); } catch (err) { setStatus('copy failed'); } };
     head.append(ts, app, sess, copy);
-    var body = document.createElement('div'); body.className = 'ktext'; body.textContent = String(e.text || '');
+    var body = document.createElement('div'); body.className = 'ktext'; body.textContent = displayKeylogText(e.text);
     row.append(head, body);
     return row;
   }
@@ -2173,7 +2239,7 @@ document.addEventListener('keydown', function (e) {
       appendPage();
     }
     var newest = keylogSort(state.log)[0] || null;
-    summary.textContent = 'Keylog: ' + state.log.filter(function(e){ return String(e && e.kind || 'event') === 'key'; }).length + ' keys' + (newest ? ' · newest: ' + String(newest.text || '') : '');
+    summary.textContent = 'Keylog: ' + state.log.filter(function(e){ return String(e && e.kind || 'event') === 'key'; }).length + ' keys' + (newest ? ' · newest ' + keylogNewestLine(newest) : '');
     summary.title = 'Open Keylog tab';
   }
   renderLog = function(){ render(true); };

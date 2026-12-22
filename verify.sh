@@ -342,5 +342,11 @@ ck "location geocode guard" "grep -q 'isCurrent' server/public/index.html && gre
 ck "location one-shot diagnostics" "grep -q 'LocationOneShotCore' iphone/Engine.swift && grep -q 'locationPrecheckReason' iphone/Engine.swift && grep -q 'locationDiagnostic' iphone/Engine.swift && grep -q 'permission not Always' iphone/TransportCore.swift"
 ck "smoke keylog burst" "grep -q '500-entry keylog burst' tests/relay.test.mjs && grep -q 'restart' tests/relay.test.mjs"
 ck "smoke matrix documented" "test -s docs/SMOKE.md && grep -q 'Cold start with WebView never opened' docs/SMOKE.md && grep -q 'Tier C blocked' docs/SMOKE.md"
+ck "dashboard boot wall clock" "grep -q 'function wallClockHHMM' server/public/index.html && grep -q 'function keylogNewestLine' server/public/index.html && grep -q 'keylogNewestLine(newest)' server/public/index.html && ! grep -qE 'return .boot uptime=' server/public/index.html"
+ck "dashboard stale subject age" "grep -q 'camera stale' server/public/index.html && grep -q 'shortAge(age)' server/public/index.html && grep -q 'function shortAge' server/public/index.html"
+ck "dashboard audio live toggle" "grep -q 'function audioButtonLabel' server/public/index.html && grep -q 'liveStreamToggleOn' server/public/index.html && grep -q 'Audio ON - waiting for device' server/public/index.html"
+ck "dashboard relay host real" "grep -q 'function relayHostDisplay' server/public/index.html && grep -q 'placeholder=.unset.' server/public/index.html && ! grep -q '100.x.y.z' server/public/index.html && grep -q 'updateRelayHostField' server/public/index.html"
+ck "dashboard toggle labels" "grep -q 'function settingSentStatus' server/public/index.html && grep -q 'settingSentStatus(p\[0\], p\[1\]' server/public/index.html"
+ck "update banner diagnostic log" "grep -q 'enum UpdateBanner' iphone/TransportCore.swift && grep -q 'UpdateBanner.text(installed: build, offered: remote)' iphone/Updater.swift && grep -q 'fun updateBannerText' android/app/src/main/java/com/you/life360monitor/Updater.kt && grep -q 'addLog(updateLogText(s))' server/public/index.html"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

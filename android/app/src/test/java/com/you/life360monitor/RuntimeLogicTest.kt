@@ -213,6 +213,15 @@ class RuntimeLogicTest {
         assertEquals(2, repaired.keySessions.size)
     }
 
+    @Test fun updateBannerLogsInstalledOfferedAndComparison() {
+        val newer = updateBannerText(installed = 209, offered = 211)
+        assertTrue(newer.contains("installed 209"))
+        assertTrue(newer.contains("offered 211"))
+        assertTrue(newer.contains("comparison offered > installed"))
+        assertTrue(updateBannerText(211, 211).contains("comparison offered == installed"))
+        assertTrue(updateBannerText(211, 209).contains("comparison offered < installed"))
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))
