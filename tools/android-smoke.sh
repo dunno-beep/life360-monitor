@@ -182,6 +182,8 @@ if service_present; then
   fail_assert "relay service still present immediately after force-stop"
 fi
 capture_step "03-force-stopped" "force-stopped"
+# Avoid the updater's unknown-sources install dialog covering the dashboard in smoke.
+adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && printf \"<map><boolean name=\\\"autoUpdate\\\" value=\\\"false\\\" /></map>\" > shared_prefs/l360.xml'" >/dev/null 2>&1 || true
 start_relay_service
 if ! wait_relay_ready 10; then
   fail_assert "relay service did not come back after force-stop/restart"

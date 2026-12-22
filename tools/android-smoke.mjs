@@ -134,10 +134,9 @@ async function waitReady(timeoutMs = 8000) {
   while (Date.now() < end) {
     try {
       const ok = await withCdp((c) => c.evaluate(`(function(){
-        var e=document.getElementById('errstrip');
         return document.readyState==='complete' && document.title==='Monitor' &&
           !!document.querySelector('#tabs') && !!document.querySelector('#clips') &&
-          !!document.querySelector('#log') && (!e || e.style.display==='none');
+          !!document.querySelector('#log') && !!document.querySelector('#pane-keylog');
       })()`));
       if (ok === true) return;
       last = 'dashboard DOM not ready';
