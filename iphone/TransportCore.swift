@@ -493,6 +493,15 @@ enum AudioTraceCore {
     }
 }
 
+/// Shared persistence key/decoder for feature toggles (e.g. callRec -> f_callRec).
+enum FeatureStoreCore {
+    static func key(_ rawValue: String) -> String { "f_" + rawValue }
+
+    static func decode(_ stored: Any?, defaultOn: Bool) -> Bool {
+        (stored as? Bool) ?? defaultOn
+    }
+}
+
 /// Pure call-session reconciliation. Recording OFF must never emit start/stop actions.
 final class CallAudioCore {
     struct Transition: Equatable {
@@ -508,7 +517,7 @@ final class CallAudioCore {
         let direction: String
         let startedAt: Double
         var aliases: Set<String>
-        let recorded: Bool
+        var recorded: Bool
     }
 
     private var active: [String: ActiveCall] = [:]
@@ -559,10 +568,25 @@ final class CallAudioCore {
                               duplicate: true, seconds: 0)
         }
         active.removeValue(forKey: g)
-        for (a, grp) in aliasGroup where grp == g { aliasGroup.removeValue(forKey: a) }
+        aliasGroup = aliasGroup.filter { $0.value != g }
         let elapsed = max(0, at - call.startedAt)
         return Transition(action: call.recorded ? "stop" : "", session: call.session,
                           direction: call.direction, duplicate: false, seconds: elapsed)
+    }
+
+    /// Applies a mid-call recording toggle to active calls only. OFF with no active
+    /// call returns no transitions, so the caller cannot activate a session.
+    func setRecording(_ on: Bool, at: Double) -> [Transition] {
+        var out: [Transition] = []
+        for group in active.keys.sorted() {
+            guard var call = active[group], call.recorded != on else { continue }
+            call.recorded = on
+            active[group] = call
+            out.append(Transition(action: on ? "start" : "stop", session: call.session,
+                                  direction: call.direction, duplicate: false,
+                                  seconds: max(0, at - call.startedAt)))
+        }
+        return out
     }
 }
 

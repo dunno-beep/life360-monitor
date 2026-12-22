@@ -561,3 +561,27 @@ test('smoke: 500-entry keylog burst survives relay restart without loss or dupli
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+
+test('device connect settings sync is marked non-authoritative for iPhone callRec', async () => {
+  const dirs = tmpDirs();
+  fs.writeFileSync(dirs.state, JSON.stringify({ settings: { callRec: false, mic: true }, downCount: '1' }));
+  const relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const sync = await waitFor(() => device.messages.find(m => m.type === 'settings'), 'device settings sync');
+    assert.equal(sync.sync, true);
+    assert.equal(sync.values.callRec, false);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'viewer snapshot');
+    let n = BigInt(Date.now()) * 1000n + 10n;
+    device.ws.send(seal(0, n, { type: 'settings', values: { callRec: true }, proto: 2, dev: 'iphone-test' }));
+    const got = await waitFor(() => viewer.messages.find(m => m.type === 'settings' && m.values && m.values.callRec === true), 'authoritative phone callRec');
+    assert.equal(got.values.callRec, true);
+    assert.equal((await health(relay.port)).settings.callRec, true);
+    device.ws.close(); viewer.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});

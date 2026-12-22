@@ -885,6 +885,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                 while (keys.hasNext()) { val k = keys.next(); val v = s.get(k)
                     if (v is Boolean) bools.put(k, v) else msg.put(k, v) }
                 msg.put("values", bools)
+                msg.put("sync", true)
                 sendToDevice(msg.toString())
             } else {
                 if (synchronized(lock) { viewers.size } >= 32) {

@@ -898,6 +898,25 @@ function reconnectDelay(attempt) {
 function teardownReset() {
   return { listening: false, micOn: false, micHeard: false, audioBlocked: false, muted: false, playhead: 0 };
 }
+function savedToggleValue(saved, key) {
+  return !!(saved && saved[key] === true);
+}
+function toggleSettingMessage(key, on) {
+  var values = {};
+  values[key] = !!on;
+  return { type: 'settings', values: values };
+}
+function mergeRemoteToggles(saved, values) {
+  var out = {};
+  Object.keys(saved || {}).forEach(function (k) { out[k] = saved[k] === true; });
+  Object.keys(values || {}).forEach(function (k) {
+    if (typeof values[k] === 'boolean') out[k] = values[k];
+  });
+  return out;
+}
+function requestDeviceSettings() {
+  return { type: 'cmd', cmd: 'state' };
+}
 /* l360-testable-end */
 function send(o) {
 var p = {};
@@ -1309,7 +1328,8 @@ function attachWs(sock) {
     renderRelay();
     resetFrameCount();
     if (typeof renderArrival === 'function') renderArrival();
-    flushSendQueue();
+    if (outq.length) flushSendQueue();
+    else send(requestDeviceSettings());
   };
 }
 function makeBrowserSocket() {
@@ -1400,14 +1420,12 @@ l.className = 'tgl';
 var i = document.createElement('input');
 i.type = 'checkbox';
 i.dataset.k = p[0];
-i.checked = savedVals[p[0]] === true;
+i.checked = savedToggleValue(savedVals, p[0]);
 i.onchange = function () {
-var vals = {};
-vals[p[0]] = i.checked;
-var cur = lsGet('l360.toggles', {});
-cur[p[0]] = i.checked;
+var msg = toggleSettingMessage(p[0], i.checked);
+var cur = mergeRemoteToggles(lsGet('l360.toggles', {}), msg.values);
 lsSet('l360.toggles', cur);
-send({ type: 'settings', values: vals });
+send(toggleSettingMessage(p[0], i.checked));
 setStatus(settingSentStatus(p[0], p[1], i.checked)); paintListen();
 };
 l.appendChild(i);
@@ -1638,7 +1656,7 @@ document.getElementById('update').onclick = function () {
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
 renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces(); renderWhere(); paintListen();
 if (B && B.version) { document.getElementById('status').title = 'build ' + B.version(); } else { setStatus('NO BRIDGE'); }
-send({ type: 'cmd', cmd: 'state' });
+send(requestDeviceSettings());
 if (map) setTimeout(function () { map.invalidateSize(); }, 200);
 </script>
 <script src="status.js"></script>

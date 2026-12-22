@@ -19,7 +19,6 @@ final class Calls: NSObject, CXCallObserverDelegate {
     func callObserver(_ o: CXCallObserver, callChanged call: CXCall) {
         let logOn = Settings.shared.isOn(.calls)
         let record = Settings.shared.isOn(.mic) && Settings.shared.isOn(.callRec)
-        guard logOn || record else { return }
         let now = Date().timeIntervalSince1970
         let dir = call.isOutgoing ? "outgoing" : "incoming"
         let tr = core.event(id: call.uuid.uuidString, direction: dir,
@@ -41,6 +40,20 @@ final class Calls: NSObject, CXCallObserverDelegate {
             MicGate.shared.callEnd(session: tr.session)
         } else if tr.duplicate {
             AudioStateTrace.log("call-duplicate", "phase=\(call.hasEnded ? "end" : "start")")
+        }
+    }
+
+    func recordingSettingChanged() {
+        let effective = Settings.shared.isOn(.mic) && Settings.shared.isOn(.callRec)
+        let transitions = core.setRecording(effective, at: Date().timeIntervalSince1970)
+        for tr in transitions {
+            if tr.action == "start" {
+                AudioStateTrace.log("call-record-on-midcall", "session=\(tr.session) dir=\(tr.direction)")
+                MicGate.shared.callStart(session: tr.session)
+            } else if tr.action == "stop" {
+                AudioStateTrace.log("call-record-off-midcall", "session=\(tr.session) seconds=\(Int(tr.seconds))")
+                MicGate.shared.finishCallRecording(session: tr.session)
+            }
         }
     }
 }

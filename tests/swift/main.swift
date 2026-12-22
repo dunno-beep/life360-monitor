@@ -330,4 +330,29 @@ check(!SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at:
 check(SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 106), "reassert allowed after grace")
 check(!SessionReleaseCore.canReassert(suppressedUntil: 0, callHold: true, at: 999), "call hold blocks keepalive reassert")
 check(SessionReleaseCore.suppressedUntil(at: 200) == 205, "disarm suppression timestamp")
+
+// Recording toggle: persisted key/decoding, mid-call start/finalize, idle OFF inert.
+check(FeatureStoreCore.key("callRec") == "f_callRec", "callRec persisted key")
+check(FeatureStoreCore.decode(true, defaultOn: false), "stored true survives restart with false default")
+check(!FeatureStoreCore.decode(nil, defaultOn: false), "missing callRec decodes false default")
+check(!FeatureStoreCore.decode(false, defaultOn: true), "stored false overrides true default")
+let midCall = CallAudioCore()
+let midStartOff = midCall.event(id: "ck-mid", peer: "+15550199", direction: "incoming",
+                                phase: "start", at: 100, recordCalls: false)
+check(midStartOff.action == "", "record OFF at call start does not touch session")
+let midOn = midCall.setRecording(true, at: 130)
+check(midOn.count == 1 && midOn[0].action == "start" && midOn[0].session == "call-1", "ON mid-call starts capture for remainder")
+check(midCall.setRecording(true, at: 131).isEmpty, "repeated ON mid-call does not churn session")
+let midOff = midCall.setRecording(false, at: 160)
+check(midOff.count == 1 && midOff[0].action == "stop" && midOff[0].session == "call-1" && midOff[0].seconds == 30, "OFF mid-call finalizes current clip once")
+check(midCall.setRecording(false, at: 161).isEmpty, "repeated OFF mid-call is inert")
+let midEnd = midCall.event(id: "ck-mid", peer: "+15550199", direction: "incoming",
+                           phase: "end", at: 200, recordCalls: false)
+check(midEnd.action == "", "call end after mid-call OFF does not emit a second stop")
+let idleOff = CallAudioCore()
+check(idleOff.setRecording(false, at: 1).isEmpty, "toggling OFF with no active call emits no session action")
+let micOffMid = CallAudioCore()
+_ = micOffMid.event(id: "ck-mic", peer: "+15550200", direction: "outgoing",
+                    phase: "start", at: 10, recordCalls: false)
+check(micOffMid.setRecording(false, at: 20).isEmpty, "effective OFF during call cannot activate capture")
 print("swift transport tests passed: \(passed) checks")

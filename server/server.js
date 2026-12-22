@@ -761,7 +761,7 @@ wss.on('connection', (ws, req) => {
     for (const [k, v] of Object.entries(state.settings)) {
       if (typeof v === 'boolean') bools[k] = v; else scalars[k] = v;
     }
-    ws.send(enc({ type: 'settings', values: bools, ...scalars }));
+    ws.send(enc({ type: 'settings', values: bools, ...scalars, sync: true }));
     ws.on('close', () => { if (device === ws) { device = null; online(false); console.log('device gone'); } });
   } else {
     viewers.add(ws);

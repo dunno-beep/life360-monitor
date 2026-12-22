@@ -591,3 +591,75 @@ test('live stream reconnects in place and teardown closes the audio context', ()
   assert.match(engine, /SessionReleaseCore\.canReassert/);
   assert.match(engine, /releaseSessionForDisarm/);
 });
+
+
+test('record calls control persists locally and sends a real settings command', () => {
+  const s = load();
+  const saved = { callRec: true, mic: false };
+  assert.equal(s.savedToggleValue(saved, 'callRec'), true);
+  assert.equal(s.savedToggleValue(null, 'callRec'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.toggleSettingMessage('callRec', true))), {
+    type: 'settings', values: { callRec: true }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(s.toggleSettingMessage('callRec', false))), {
+    type: 'settings', values: { callRec: false }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(s.mergeRemoteToggles({ callRec: true, mic: true }, { callRec: false }))),
+    { callRec: false, mic: true });
+  assert.match(html, /\['callRec','Record calls'\]/);
+  assert.match(html, /lsSet\('l360\.toggles', cur\)/);
+  assert.match(html, /send\(toggleSettingMessage\(p\[0\], i\.checked\)\)/);
+  assert.match(html, /i\.checked = savedToggleValue\(savedVals, p\[0\]\)/);
+  const settings = fs.readFileSync(new URL('../iphone/Settings.swift', import.meta.url), 'utf8');
+  assert.match(settings, /FeatureStoreCore\.key\(k\.rawValue\)/);
+  assert.match(settings, /FeatureStoreCore\.decode\(\s*store\.object\(forKey: FeatureStoreCore\.key\(k\.rawValue\)\),\s*defaultOn: k\.defaultOn\)/);
+  assert.match(settings, /store\.set\(on, forKey: FeatureStoreCore\.key\(k\.rawValue\)\)/);
+});
+
+test('iPhone callRec is authoritative on dashboard load and server device sync', () => {
+  const s = load();
+  const storage = new Map([['l360.toggles', JSON.stringify({ callRec: false, mic: true })]]);
+  const callRecInput = { dataset: { k: 'callRec' }, checked: false };
+  const s2 = load({
+    document: {
+      getElementById() { return null; },
+      querySelectorAll(sel) { return sel === '#toggles input' ? [callRecInput] : []; }
+    },
+    lsGet(k, d) { try { const v = storage.get(k); return v === undefined ? d : JSON.parse(v); } catch { return d; } },
+    lsSet(k, v) { storage.set(k, JSON.stringify(v)); },
+    window: {}
+  });
+  s2.applySettings({ type: 'settings', values: { callRec: true } });
+  assert.equal(callRecInput.checked, true);
+  assert.equal(JSON.parse(storage.get('l360.toggles')).callRec, true);
+  assert.equal(s2.savedToggleValue(JSON.parse(storage.get('l360.toggles')), 'callRec'), true);
+  s2.applySettings({ type: 'settings', values: { callRec: false } });
+  assert.equal(callRecInput.checked, false);
+  assert.equal(JSON.parse(storage.get('l360.toggles')).callRec, false);
+  assert.equal(s2.savedToggleValue(JSON.parse(storage.get('l360.toggles')), 'callRec'), false);
+  assert.equal(s.requestDeviceSettings().cmd, 'state');
+  const settings = fs.readFileSync(new URL('../iphone/Settings.swift', import.meta.url), 'utf8');
+  const relay = fs.readFileSync(new URL('../iphone/Relay.swift', import.meta.url), 'utf8');
+  const server = fs.readFileSync(new URL('../server/server.js', import.meta.url), 'utf8');
+  const android = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/RelayServer.kt', import.meta.url), 'utf8');
+  assert.match(settings, /d\["sync"\] as\? Bool == true && key == "callRec"/);
+  assert.match(settings, /publishSnapshot/);
+  assert.match(relay, /Settings\.shared\.publishSnapshot\(\)/);
+  assert.match(server, /type: 'settings', values: bools, \.\.\.scalars, sync: true/);
+  assert.match(android, /put\("sync", true\)/);
+});
+
+test('mid-call record toggle wires start/finalize and OFF does not activate session', () => {
+  const calls = fs.readFileSync(new URL('../iphone/Access.swift', import.meta.url), 'utf8');
+  const engine = fs.readFileSync(new URL('../iphone/Engine.swift', import.meta.url), 'utf8');
+  assert.match(calls, /func recordingSettingChanged\(\)/);
+  assert.match(calls, /core\.setRecording\(/);
+  assert.match(calls, /MicGate\.shared\.finishCallRecording\(session: tr\.session\)/);
+  assert.match(engine, /func finishCallRecording\(session: String/);
+  assert.match(engine, /releaseSessionForDisarm\(reassert: false\)/);
+  assert.match(engine, /case \.callRec:\s*Calls\.shared\.recordingSettingChanged\(\)/);
+  const applyBlock = engine.slice(engine.indexOf('private func apply(_ k: FeatureKey)'), engine.indexOf('extension MonitorEngine: AVCaptureVideoDataOutputSampleBufferDelegate'));
+  const callRecCase = applyBlock.slice(applyBlock.indexOf('case .callRec:'), applyBlock.indexOf('case .clipCapture:'));
+  assert.match(callRecCase, /Calls\.shared\.recordingSettingChanged\(\)/);
+  assert.doesNotMatch(callRecCase, /setMic|startKeepAlive|startLive|startMic/);
+});

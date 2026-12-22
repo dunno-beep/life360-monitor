@@ -109,6 +109,20 @@ final class MicGate {
         disarmNow()
     }
 
+    func finishCallRecording(session: String = "call") {
+        callHold = false
+        AudioStateTrace.log("call-record-stop", "session=\(session) listening=\(listening)")
+        guard listening else { return }
+        disarm?.invalidate(); disarm = nil
+        listening = false
+        MonitorEngine.shared.releaseSessionForDisarm(reassert: false)
+        Clips.shared.flush { [weak self] in
+            guard self != nil else { return }
+            Relay.shared.sendJSON(["type": "mic", "on": false,
+                                   "summary": Clips.shared.sessionSummary()])
+        }
+    }
+
     private func disarmNow() {
         listening = false
         disarm = nil
@@ -543,7 +557,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 
-    func releaseSessionForDisarm() {
+    func releaseSessionForDisarm(reassert: Bool = true) {
         micStartToken += 1
         micStarting = false
         let wasRunning = engine.isRunning || tapInstalled
@@ -554,6 +568,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         AudioStateTrace.log("session-release", "reason=disarm grace=\(SessionReleaseCore.graceSeconds) wasRunning=\(wasRunning)")
         Relay.shared.sendJSON(["type": "mic", "on": false])
+        guard reassert else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + SessionReleaseCore.graceSeconds) { [weak self] in
             guard let self,
                   SessionReleaseCore.canReassert(suppressedUntil: self.keepAliveSuppressedUntil,
@@ -1208,7 +1223,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     private func apply(_ k: FeatureKey) {
         switch k {
-        case .mic, .voiceActivity: MicGate.shared.apply()
+        case .mic:
+            MicGate.shared.apply()
+            Calls.shared.recordingSettingChanged()
+        case .voiceActivity:
+            MicGate.shared.apply()
+        case .callRec:
+            Calls.shared.recordingSettingChanged()
         case .clipCapture: Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
         case .camera: if Settings.shared.isOn(.camera) { configureCamera() }
         case .location, .preciseLocation, .geofence: Geofences.rearm()

@@ -116,7 +116,9 @@ final class Settings {
         store.set(Config.token, forKey: "token")
         vlock.lock()
         for k in FeatureKey.allCases {
-            v[k.rawValue] = store.object(forKey: "f_" + k.rawValue) as? Bool ?? k.defaultOn
+            v[k.rawValue] = FeatureStoreCore.decode(
+                store.object(forKey: FeatureStoreCore.key(k.rawValue)),
+                defaultOn: k.defaultOn)
         }
         vlock.unlock()
         scheduleStart = store.object(forKey: "schedStart") as? Int ?? 8
@@ -140,7 +142,7 @@ final class Settings {
         guard v[k.rawValue] != on else { vlock.unlock(); return }
         v[k.rawValue] = on
         vlock.unlock()
-        store.set(on, forKey: "f_" + k.rawValue)
+        store.set(on, forKey: FeatureStoreCore.key(k.rawValue))
         NotificationCenter.default.post(name: .featuresChanged, object: k)
         if !remote { Relay.shared.sendJSON(["type": "settings", "values": [k.rawValue: on]]) }
     }
@@ -148,6 +150,8 @@ final class Settings {
     func applyRemote(_ d: [String: Any]) {
         if let vals = d["values"] as? [String: Any] {
             for (key, raw) in vals {
+                // Reconnect sync is server-cached state; callRec stays authoritative on the iPhone.
+                if d["sync"] as? Bool == true && key == "callRec" { continue }
                 if let k = FeatureKey(rawValue: key), let on = raw as? Bool { set(k, on, remote: true) }
             }
         }
@@ -171,16 +175,23 @@ final class Settings {
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }
-        Relay.shared.sendJSON(["type": "settings", "values": snapshot as [String: Any],
-                               "micMode": MicGate.shared.mode.rawValue,
-                               "keywords": keywords, "geofences": geofences,
-                               "vadSensitivity": vadSensitivity, "vadHangover": vadHangover,
-                               "vadAlert": vadAlert, "clipMaxSeconds": clipMaxSeconds,
-                               "clipMinSeconds": clipMinSeconds, "clipPreRoll": clipPreRoll,
-                               "micAutoDisarm": micAutoDisarm, "clipRetentionDays": clipRetentionDays,
-                               "scheduleStart": scheduleStart, "scheduleEnd": scheduleEnd],
-                              log: false)
+        Relay.shared.sendJSON(snapshotPayload(), log: false)
         Geofences.rearm()
+    }
+
+    func snapshotPayload() -> [String: Any] {
+        ["type": "settings", "values": snapshot as [String: Any],
+         "micMode": MicGate.shared.mode.rawValue,
+         "keywords": keywords, "geofences": geofences,
+         "vadSensitivity": vadSensitivity, "vadHangover": vadHangover,
+         "vadAlert": vadAlert, "clipMaxSeconds": clipMaxSeconds,
+         "clipMinSeconds": clipMinSeconds, "clipPreRoll": clipPreRoll,
+         "micAutoDisarm": micAutoDisarm, "clipRetentionDays": clipRetentionDays,
+         "scheduleStart": scheduleStart, "scheduleEnd": scheduleEnd]
+    }
+
+    func publishSnapshot() {
+        Relay.shared.sendJSON(snapshotPayload(), log: false)
     }
 
     func inWindow() -> Bool {
