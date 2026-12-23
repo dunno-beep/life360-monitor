@@ -663,3 +663,33 @@ test('mid-call record toggle wires start/finalize and OFF does not activate sess
   assert.match(callRecCase, /Calls\.shared\.recordingSettingChanged\(\)/);
   assert.doesNotMatch(callRecCase, /setMic|startKeepAlive|startLive|startMic/);
 });
+
+test('alerts with missing or zero timestamps use receive time and shots honor device filter', () => {
+  const s = load();
+  const now = 1700000000000;
+  assert.equal(s.alertTime(0, now), now);
+  assert.equal(s.alertTime(undefined, now), now);
+  assert.equal(s.alertTime(1234, now), 1234);
+  const shots = [
+    { t: 1, d: 'd1', b64: 'a' },
+    { t: 2, d: 'd2', b64: 'b' },
+    { t: 3, d: '', b64: 'c' }
+  ];
+  assert.deepEqual(Array.from(s.filterShots(shots, 'd1').map(x => x.b64)), ['a', 'c']);
+  assert.deepEqual(Array.from(s.filterShots(shots, '*').map(x => x.b64)), ['a', 'b', 'c']);
+  assert.equal(s.alertTime('', now), now);
+  assert.equal(s.alertTime(-1, now), now);
+  assert.notEqual(s.alertTime(0, now), 0);
+});
+
+test('keylog head append adds only new rows for 100 appended keys', () => {
+  const s = load();
+  const rows = Array.from({ length: 100 }, (_, i) => ({ t: 1000 + i, text: 'k' + i, key: 'k' + i }));
+  const added = s.keylogNewHeadRows([], rows);
+  assert.equal(added.length, 100);
+  const next = s.keylogNewHeadRows(rows.map(r => r.key), [{ t: 2000, text: 'newest', key: 'newest' }, ...rows]);
+  assert.deepEqual(Array.from(next.map(r => r.key)), ['newest']);
+  assert.equal(s.keylogNewHeadRows(rows.map(r => r.key), rows).length, 0);
+  const enc = load({ btoa: globalThis.btoa });
+  assert.equal(enc.utf8Base64('héllo 😀'), Buffer.from('héllo 😀', 'utf8').toString('base64'));
+});
