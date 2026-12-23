@@ -257,6 +257,22 @@ class RuntimeLogicTest {
         assertNull(ClipPlaybackCore.parsePcm16Wav(headerOnlyWav(640)))
     }
 
+    @Test fun counterCommitCoalescesFiftyFramesIntoOneCommit() {
+        val tasks = mutableListOf<Runnable>()
+        var commits = 0
+        val core = CounterCommitCore({ task -> tasks.add(task) }, { commits++ })
+        repeat(50) { core.mark() }
+        assertEquals(1, tasks.size)
+        assertEquals(0, commits)
+        tasks.removeAt(0).run()
+        assertEquals(1, commits)
+        core.mark()
+        core.mark()
+        assertEquals(1, tasks.size)
+        tasks.removeAt(0).run()
+        assertEquals(2, commits)
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))

@@ -28,9 +28,9 @@ object RelayCrypto {
     @Synchronized
     private fun saveSeen() {
         val p = prefs ?: return
-        val e = p.edit()
-        for (i in 0..3) e.putLong("seen" + i, upSeen[i])
-        e.commit()
+        CounterCommit.stage(p) { e ->
+            for (i in 0..3) e.putLong("seen" + i, upSeen[i])
+        }
     }
 
     private fun hkdf(salt: ByteArray, info: String): ByteArray {

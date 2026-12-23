@@ -88,7 +88,7 @@ function mergeHist(rows) {
 
 let device = null;
 const viewers = new Set();
-const state = { photo: null, gps: null, keys: [], keyIds: [], keyAts: [], keySessions: [], hist: [], alerts: [], clips: [], settings: {}, online: false, health: {} };
+const state = { photo: null, gps: null, keys: [], keyIds: [], keyAts: [], keySessions: [], hist: [], alerts: [], clips: [], settings: {}, online: false, health: {}, pair: null };
 const last = [0n, 0n, 0n, 0n];
 const seenIds = new Set();
 const seenOrder = [];
@@ -119,6 +119,9 @@ try {
   if (s && Array.isArray(s.hist)) state.hist = normHistRows(s.hist);
   if (s && s.health && typeof s.health === 'object') state.health = s.health;
   if (state.health && typeof state.health === 'object') delete state.health.screenTime;
+  if (s && s.pair && typeof s.pair.enrollmentToken === 'string' && s.pair.enrollmentToken) {
+    state.pair = { enrollmentToken: s.pair.enrollmentToken.slice(0, 64), sas: String(s.pair.sas || '').slice(0, 16) };
+  }
   if (s && Array.isArray(s.seenIds)) {
     for (const id of s.seenIds) {
       if (typeof id !== 'string' || !id || seenIds.has(id)) continue;
@@ -128,6 +131,9 @@ try {
   }
 } catch {}
 if (downCount === 0n) downCount = BigInt(Date.now());
+if (!state.pair || !state.pair.enrollmentToken) {
+  state.pair = { enrollmentToken: crypto.randomBytes(16).toString('hex'), sas: String(crypto.randomInt(0, 1000000)).padStart(6, '0') };
+}
 const clipUrl = (name) => `/clips/${encodeURIComponent(name)}?t=${VIEWER}`;
 const clipName = (v) => {
   const n = String(v ?? '').trim();
@@ -172,7 +178,7 @@ const saveDown = () => {
       downCount: downCount.toString(), last: last.map(String), settings: state.settings,
       clips: state.clips, alerts: state.alerts.slice(0, 200), gps: state.gps, photo: state.photo,
       keys: state.keys, keyIds: state.keyIds, keyAts: state.keyAts, keySessions: state.keySessions,
-      hist: state.hist.slice(-500), health: state.health, seenIds: seenOrder.slice(-2000)
+      hist: state.hist.slice(-500), health: state.health, seenIds: seenOrder.slice(-2000), pair: state.pair
     }));
     fs.renameSync(tmp, STATE_FILE);
   } catch { try { fs.unlinkSync(tmp); } catch {} }
@@ -329,6 +335,23 @@ function push(title, body, prio = 'default') {
 
 const online = (v) => { if (state.online !== v) { state.online = v; viewers.forEach(w => w.readyState === 1 && w.send(JSON.stringify({ type: 'status', online: v }))); } };
 
+const pairAllowed = (tok) => constEq(tok, DEVICE) || constEq(tok, VIEWER) || constEq(tok, CONTROL) || constEq(tok, state.pair.enrollmentToken);
+
+app.get('/pair', (req, res) => {
+  const t = httpToken(req);
+  if (!pairAllowed(t)) return res.status(403).end();
+  const host = String(req.headers.host || '').split(':')[0] || HOST;
+  res.json({ host, magic_dns: '', tailscale_host: '', lan_host: '', port: PORT, tls: false,
+             enrollment_token: state.pair.enrollmentToken, sas: state.pair.sas,
+             url: `ws://${host}:${PORT}/mqtt` });
+});
+
+app.get('/pair/qr.png', (req, res) => {
+  const t = httpToken(req);
+  if (!pairAllowed(t)) return res.status(403).end();
+  return res.status(501).json({ error: 'qr png not available on node relay; use /pair JSON' });
+});
+
 app.get('/health', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
   if (!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)) return res.status(403).end();
@@ -411,6 +434,12 @@ app.get('/export', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
   if (!constEq(t, VIEWER) && !constEq(t, CONTROL) && !constEq(t, DEVICE)) return res.status(403).end();
   res.json(state.keys);
+});
+
+app.all('/keys', (req, res, next) => {
+  if (!constEq(httpToken(req), DEVICE)) return res.status(403).end();
+  if (req.method !== 'POST') return res.status(405).end();
+  next();
 });
 
 app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {

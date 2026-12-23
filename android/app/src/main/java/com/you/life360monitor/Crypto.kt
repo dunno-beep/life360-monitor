@@ -21,17 +21,17 @@ object Crypto {
 
     fun loadSeen(p: android.content.SharedPreferences) {
         prefs = p
-        upCount = p.getLong("mup", 0L)
+        upCount = maxOf(p.getLong("mup", 0L), System.currentTimeMillis())
         for (i in 0..3) downSeen[i] = p.getLong("mseen" + i, 0L)
     }
 
     @Synchronized
     private fun saveSeen() {
         val p = prefs ?: return
-        val e = p.edit()
-        e.putLong("mup", upCount)
-        for (i in 0..3) e.putLong("mseen" + i, downSeen[i])
-        e.commit()
+        CounterCommit.stage(p) { e ->
+            e.putLong("mup", upCount)
+            for (i in 0..3) e.putLong("mseen" + i, downSeen[i])
+        }
     }
 
     private fun derive(dir: Byte, n: Long): ByteArray {

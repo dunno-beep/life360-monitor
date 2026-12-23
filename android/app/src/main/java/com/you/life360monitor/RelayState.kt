@@ -200,3 +200,56 @@ class RetryPolicy(private val baseMs: Long = 5_000L, private val maxMs: Long = 6
         return d.coerceAtMost(maxMs)
     }
 }
+
+
+class CounterCommitCore(
+    private val schedule: (Runnable) -> Unit,
+    private val onFlush: () -> Unit
+) {
+    private var pending = false
+    private var scheduled = false
+    private val task = Runnable { flush() }
+
+    @Synchronized
+    fun mark() {
+        pending = true
+        if (!scheduled) {
+            scheduled = true
+            schedule(task)
+        }
+    }
+
+    @Synchronized
+    fun flush() {
+        if (!pending) return
+        pending = false
+        scheduled = false
+        onFlush()
+    }
+}
+
+object CounterCommit {
+    private val lock = Any()
+    private val editors = HashMap<android.content.SharedPreferences, android.content.SharedPreferences.Editor>()
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val core = CounterCommitCore({ task -> handler.postDelayed(task, 500) }, { commitAll() })
+
+    fun stage(prefs: android.content.SharedPreferences, block: (android.content.SharedPreferences.Editor) -> Unit) {
+        synchronized(lock) {
+            val e = editors.getOrPut(prefs) { prefs.edit() }
+            block(e)
+        }
+        core.mark()
+    }
+
+    private fun commitAll() {
+        val list: List<android.content.SharedPreferences.Editor>
+        synchronized(lock) {
+            list = editors.values.toList()
+            editors.clear()
+        }
+        for (e in list) e.commit()
+    }
+
+    fun flush() { core.flush() }
+}

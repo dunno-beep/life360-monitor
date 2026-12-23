@@ -36,7 +36,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private var gps: JSONObject?
         get() = meta.gps
         set(v) { meta.gps = v }
-    private var down = prefs.getLong("down", System.currentTimeMillis())
+    private var down = maxOf(prefs.getLong("down", 0L), System.currentTimeMillis())
     private val pingThread = android.os.HandlerThread("relay-ping").also { it.start() }
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
@@ -109,6 +109,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     fun shutdown() {
         pingHandler.removeCallbacks(pingRun)
         pingThread.quitSafely()
+        CounterCommit.flush()
         flushMetaSave()
         saveClips()
         saveSeenIds()
@@ -118,7 +119,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     private fun nextDown(): Long = synchronized(lock) {
         down += 1
-        prefs.edit().putLong("down", down).commit()
+        CounterCommit.stage(prefs) { it.putLong("down", down) }
         down
     }
 
