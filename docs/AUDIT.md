@@ -1,6 +1,6 @@
 # AUDIT — life360-monitor
 
-Owner: audit pass. Base commit: fcde609. Findings: 25 (High 3, Medium 11, Low 11). Status: COMPLETE (original audit findings); transport/auth hardening is tracked as a separate scope.
+Owner: audit pass. Base commit: fcde609. Findings: 25 (High 3, Medium 11, Low 11). Status: COMPLETE (original audit findings); transport/auth hardening is separate scope (original findings complete; staged iOS plumbing is inert until the next batch install).
 
 ## Environment limits
 No macOS, no Xcode, no local clone. Kotlin and Swift cannot be compiled locally. iOS compiles only in CI; simulator-smoke is the only runtime check. One Android phone, no iPhone. Tiers per docs/GATE.md: A mock agent, B simulator smoke, C real device. Report exactly `Tier A green, Tier B green, Tier C blocked`. iPhone-dependent findings are BLOCKED, never failed.
@@ -17,7 +17,7 @@ The transport/auth hardening pass is separate from the original 25 findings:
 
 - **A. Device binary validation and sealed fixture:** device WebSocket binary frames are validated via `openBinary` / `decBin`; test fixtures seal frames with direction and counter — gate: `binary ws validates device frames`.
 - **B. Backward-compatible `/mqtt` gate:** absent token is accepted as unauthenticated on the tailnet, present-but-wrong token is rejected, and `mqttUnauthed` is exposed in health — gates: `mqtt websocket token gate`, `mqtt tokenless backward compatible`.
-- **C. Enrollment token scope:** enrollment token is accepted only for `/pair` and `/pair/qr.png` — gate: `pair enrollment token scoped` (Node relay has no `/pair` route, skipped).
+- **C. Enrollment token scope:** enrollment token is accepted only for `/pair` and `/pair/qr.png` on both relays — gates: `pair enrollment token scoped`, `node pair enrollment scoped` (Node `/pair` is JSON-only; `/keys` remains DEVICE-only).
 - **D. Viewer/control separation:** `CONTROL == VIEWER` refuses startup unless `ALLOW_VIEWER_CONTROL=1` — gate: `viewer control separated`.
 
 Earlier hardening gates retained: `relay meta save coalesced` and `constant time token compare` (with retargeted `diag token gate`, `health route gated`, `node device routes token gate`, `android keys token gate`, `android upload token gate`).
