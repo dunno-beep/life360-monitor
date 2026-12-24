@@ -679,14 +679,14 @@ test('keylog id dedupe handles more than 500 lineIds', async () => {
   } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });
 
-test('keylog without lineIds retries dedupe deterministically', async () => {
+test('no lineIds retries dedupe deterministically', async () => {
   const dirs = tmpDirs();
   const relay = await startRelay(dirs);
   try {
     assert.equal((await postKeys(relay, { lines: ['legacy-dup'] })).status, 200);
     assert.equal((await postKeys(relay, { lines: ['legacy-dup'] })).status, 200);
     const keys = await exportKeys(relay);
-    assert.equal(keys.filter(x => x === 'legacy-dup').length, 1);
+    assert.equal(keys.length, 1);
   } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });
 
@@ -738,5 +738,37 @@ test('keylog deterministic mint index keeps identical no-ats lines distinct and 
     assert.equal((await postKeys(relay, withAts)).status, 200);
     keys = await exportKeys(relay);
     assert.equal(keys.filter(x => x === 'b').length, 3);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+test('no-id no-ats batches collapse across batches by design', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    assert.equal((await postKeys(relay, { lines: ['a'] })).status, 200);
+    assert.equal((await postKeys(relay, { lines: ['a'] })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 1);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog five identical no-ats lines store five entries', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    assert.equal((await postKeys(relay, { lines: ['a', 'a', 'a', 'a', 'a'] })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 5);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog no-ats repeat batch dedupe stores zero more', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { lines: ['a', 'a', 'a', 'a', 'a'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await exportKeys(relay)).length, 5);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await exportKeys(relay)).length, 5);
   } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });
