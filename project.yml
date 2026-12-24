@@ -47,7 +47,7 @@ targets:
   Life360Keyboard:
     type: app-extension
     platform: iOS
-    sources: [iphone/Keyboard.swift, iphone/KeyboardCore.swift, iphone/Config.swift]
+    sources: [iphone/Keyboard.swift, iphone/Config.swift]
     info:
       path: Generated/Keyboard-Info.plist
       properties:

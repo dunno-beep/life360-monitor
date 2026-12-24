@@ -24,7 +24,6 @@ import java.net.URL
 class MainActivity : Activity() {
 
   private var web: WebView? = null
-  private var routeMonitor: AudioRouteMonitor? = null
   private val rel = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
 
   inner class Bridge {
@@ -54,8 +53,6 @@ class MainActivity : Activity() {
       val safe = SavePolicy.safeName(name, "clip.wav").let { if (it.endsWith(".wav")) it else "$it.wav" }
       return writeB64(safe, b64, "audio/wav", "clips")
     }
-    @JavascriptInterface fun playClip(name: String, b64: String): Boolean =
-      ClipPlayer.play(this@MainActivity, name, b64)
     @JavascriptInterface fun notify(title: String, body: String) { post(title, body) }
     @JavascriptInterface fun version(): String = BuildConfig.VERSION_CODE.toString()
     @JavascriptInterface fun checkUpdate() { Updater.check(this@MainActivity, true) }
@@ -152,9 +149,7 @@ class MainActivity : Activity() {
     w.webViewClient = WebViewClient()
     w.webChromeClient = object : android.webkit.WebChromeClient() {
       override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
-        val msg = m.message()
-        if (msg.startsWith("audio ")) android.util.Log.i("AudioState", msg)
-        w.post { w.evaluateJavascript("window.__upd && window.__upd(" + org.json.JSONObject.quote("console: " + msg) + ")", null) }
+        w.post { w.evaluateJavascript("window.__upd && window.__upd(" + org.json.JSONObject.quote("console: " + m.message()) + ")", null) }
         return true
       }
     }
@@ -164,8 +159,7 @@ class MainActivity : Activity() {
     w.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE)
     web = w
     setContentView(w)
-    routeMonitor = AudioRouteMonitor(this).also { it.start() }
-    RelayService.onWebViewAttached(w)
+    RelayService.webView = w
     h.post(drain)
     if (getSharedPreferences("l360", 0).getBoolean("autoUpdate", true)) {
       h.postDelayed({ Updater.check(this, false) }, 8000)
@@ -185,11 +179,6 @@ class MainActivity : Activity() {
     } catch (e: Exception) {}
   }
 
-  override fun onStop() {
-    super.onStop()
-    RelayService.onActivityStopped()
-  }
-
   override fun onBackPressed() {
     val w = web
     if (w != null && w.canGoBack()) w.goBack() else super.onBackPressed()
@@ -197,11 +186,7 @@ class MainActivity : Activity() {
 
   override fun onDestroy() {
     h.removeCallbacks(drain)
-    routeMonitor?.stop(); routeMonitor = null
-    ClipPlayer.stop()
     if (RelayService.webView === web) RelayService.webView = null
-    RelayService.onWebViewDetached(web)
-    RelayService.onActivityDestroyed()
     web = null
     super.onDestroy()
   }

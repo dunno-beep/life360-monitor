@@ -146,7 +146,7 @@ struct SilentSettingsView: View {
                     status = SilentStatus()
                 }
                 button("Request location fix now", id: "silent.locate") { MonitorEngine.shared.locateNow() }
-                button(Settings.shared.isOn(.externalBroker) ? "Transport: disable external broker fallback" : "Transport: pin to tailnet", id: "silent.transport") {
+                button(Settings.shared.isOn(.externalBroker) ? "Transport: clear fallback" : "Transport: pin to tailnet", id: "silent.transport") {
                     Settings.shared.set(.externalBroker, false)
                     status = SilentStatus()
                 }

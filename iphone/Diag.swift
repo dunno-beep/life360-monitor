@@ -24,15 +24,6 @@ enum Diag {
         return ring.joined(separator: "\n")
     }
 
-    static func dumpRecent() {
-        lock.lock()
-        let lines = Array(ring.suffix(100))
-        lock.unlock()
-        q.async {
-            for line in lines { post(line) }
-        }
-    }
-
     private static func drain() {
         lock.lock()
         if draining || pending.isEmpty { lock.unlock(); return }
@@ -55,16 +46,5 @@ enum Diag {
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["line": line])
         URLSession.shared.dataTask(with: r).resume()
-    }
-}
-
-
-enum AudioStateTrace {
-    static func log(_ event: String, _ detail: String = "") {
-        let thread = Thread.isMainThread ? "main" : "bg"
-        let line = AudioTraceCore.line(event: event, detail: detail,
-                                       at: Date().timeIntervalSince1970, thread: thread)
-        Diag.log(line)
-        NSLog("AudioState %@", line)
     }
 }
