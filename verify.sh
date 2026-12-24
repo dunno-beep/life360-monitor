@@ -391,5 +391,11 @@ ck "keylog dedupe store" "grep -q 'firstSeenKey' server/server.js && grep -q 'fi
 ck "keylog ids partial error" "grep -q 'idsComplete' server/server.js && grep -q 'idsComplete && typeof rawIds\[i\] === .string.' server/server.js"
 ck "keylog retry backoff" "grep -q 'retryDelay = min(retryDelay \* 2, 120)' iphone/Keyboard.swift"
 ck "keylog line time key" "grep -q 'logKey(text, d, rowAt)' server/public/index.html"
+ck "android service stopWithTask" "grep -q 'android:stopWithTask=\"false\"' android/app/src/main/AndroidManifest.xml"
+ck "android foreground type mask" "grep -q 'FOREGROUND_SERVICE_TYPE_DATA_SYNC' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "android pending push buffer" "grep -q 'pendingPush.addLast(json)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pendingPush.size > 200' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pendingBin.size > 40' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'webViewEverAttached' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android boot package replaced" "grep -q 'ACTION_MY_PACKAGE_REPLACED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt"
+ck "android activity keeps relay" "grep -q 'Relay deliberately outlives the Activity' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "android boot permission" "grep -q 'RECEIVE_BOOT_COMPLETED' android/app/src/main/AndroidManifest.xml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

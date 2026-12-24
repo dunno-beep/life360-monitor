@@ -70,7 +70,7 @@ class RelayService : Service() {
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
             startForeground(1, notif)
         }
@@ -233,7 +233,22 @@ class RelayService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping the task/WebView away must leave the foreground relay running.
+        // Swiping the task must not take the relay with it: re-post the
+        // foreground notification and let START_STICKY re-enter onStartCommand.
+        try {
+            val i = Intent(this, RelayService::class.java)
+            val pi = android.app.PendingIntent.getService(
+                this, 0, i, android.app.PendingIntent.FLAG_IMMUTABLE)
+            val notif = Notification.Builder(this, "monitor")
+                .setContentTitle("synci")
+                .setContentText("Background sync")
+                .setSmallIcon(android.R.drawable.presence_online)
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build()
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(1, notif)
+        } catch (e: Exception) { }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -298,6 +313,7 @@ class RelayService : Service() {
         @JvmStatic fun onWebViewAttached(w: WebView) {
             webView = w
             instance?.lifecycle?.onWebViewAttached()
+            instance?.srv?.noteWebViewAttached()
         }
 
         @JvmStatic fun onWebViewDetached(w: WebView?) {

@@ -45,6 +45,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val metaSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var metaSavePending = false
     private val metaSaveTask = Runnable { metaSavePending = false; saveMeta() }
+    private val pendingPush = ArrayDeque<String>()
+    private val pendingBin = ArrayDeque<ByteArray>()
+    private val pendingPushLock = Any()
+    private var webViewEverAttached = false
     var downFallback: ((String) -> Boolean)? = null
     var onSettingsChanged: (() -> Unit)? = null
 
@@ -114,6 +118,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         saveClips()
         saveSeenIds()
         saveSettings()
+        synchronized(pendingPushLock) { pendingPush.clear(); pendingBin.clear() }
         try { stop() } catch (e: Exception) {}
     }
 
@@ -729,17 +734,9 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return listOf(t, at, o.optString("type"), o.optString("title"), o.optString("reason")).joinToString("|")
     }
 
-    fun pushSnapshot() {
-        pushText(snapshot())
-    }
+    fun noteWebViewAttached() { webViewEverAttached = true }
 
-    private fun pushText(json: String) {
-        val w = RelayService.webView ?: return
-        w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }
-    }
-
-    private fun pushBin(d: ByteArray) {
-        val w = RelayService.webView ?: return
+    private fun postBin(w: android.webkit.WebView, d: ByteArray) {
         if (d.isEmpty()) return
         if (d[0] == 0x01.toByte()) {
             val b64 = android.util.Base64.encodeToString(d.copyOfRange(1, d.size), android.util.Base64.NO_WRAP)
@@ -748,6 +745,47 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         }
         val b64 = android.util.Base64.encodeToString(d, android.util.Base64.NO_WRAP)
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
+    }
+
+    fun pushSnapshot() {
+        pushText(snapshot())
+        val drained: List<String>
+        val drainedBin: List<ByteArray>
+        synchronized(pendingPushLock) {
+            drained = pendingPush.toList()
+            pendingPush.clear()
+            drainedBin = pendingBin.toList()
+            pendingBin.clear()
+        }
+        val w = RelayService.webView ?: return
+        for (j in drained) w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(j) + "})", null) }
+        for (b in drainedBin) postBin(w, b)
+    }
+
+    private fun pushText(json: String) {
+        val w = RelayService.webView
+        if (w == null) {
+            synchronized(pendingPushLock) {
+                pendingPush.addLast(json)
+                while (pendingPush.size > 200) pendingPush.removeFirst()
+            }
+            return
+        }
+        w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }
+    }
+
+    private fun pushBin(d: ByteArray) {
+        if (d.isEmpty()) return
+        val w = RelayService.webView
+        if (w == null) {
+            if (!webViewEverAttached) return
+            synchronized(pendingPushLock) {
+                pendingBin.addLast(d)
+                while (pendingBin.size > 40) pendingBin.removeFirst()
+            }
+            return
+        }
+        postBin(w, d)
     }
 
     private fun constEq(a: String?, b: String): Boolean {

@@ -201,6 +201,7 @@ class MainActivity : Activity() {
   }
 
   override fun onDestroy() {
+    // Relay deliberately outlives the Activity.
     h.removeCallbacks(drain)
     routeMonitor?.stop(); routeMonitor = null
     ClipPlayer.stop()
