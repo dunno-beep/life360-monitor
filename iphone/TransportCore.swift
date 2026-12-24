@@ -515,6 +515,8 @@ final class CallAudioCore {
     private var aliasGroup: [String: String] = [:]
     private var closedAt: [String: Double] = [:]
     private var sequence = 0
+    private(set) var capturing = false
+    private(set) var callHold = false
 
     private func groupKey(peer: String, direction: String, id: String) -> String {
         let p = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -543,6 +545,7 @@ final class CallAudioCore {
             active[group] = ActiveCall(session: session, direction: direction,
                                        startedAt: at, aliases: [alias], recorded: rec)
             aliasGroup[alias] = group
+            if rec { capturing = true; callHold = true }
             return Transition(action: rec ? "start" : "", session: rec ? session : "",
                               direction: direction, duplicate: false, seconds: 0)
         }
@@ -560,9 +563,22 @@ final class CallAudioCore {
         }
         active.removeValue(forKey: g)
         for (a, grp) in aliasGroup where grp == g { aliasGroup.removeValue(forKey: a) }
+        if call.recorded { capturing = false; callHold = false }
         let elapsed = max(0, at - call.startedAt)
         return Transition(action: call.recorded ? "stop" : "", session: call.session,
                           direction: call.direction, duplicate: false, seconds: elapsed)
+    }
+}
+
+/// Near-end is loud and far-end is roughly 20 dB down during a call; lift the call
+/// capture by 20 dB with a hard limiter before encoding so the far end is audible.
+enum CallAudioGainCore {
+    static let farEndGain: Float = 10.0
+
+    static func process(_ sample: Float, callHold: Bool) -> Float {
+        let x = max(-1, min(1, sample))
+        guard callHold else { return x }
+        return max(-1, min(1, x * farEndGain))
     }
 }
 
@@ -631,17 +647,43 @@ enum ClipRecoveryCore {
 }
 
 
-/// Live-mic disarm releases the audio session immediately and keeps keepalive off
-/// for a short grace window so an incoming/outgoing call can take the session.
-enum SessionReleaseCore {
-    static let graceSeconds: TimeInterval = 5
-
-    static func suppressedUntil(at: TimeInterval) -> TimeInterval {
-        at + graceSeconds
+/// Audio session lifetime: activated once at start, reactivated after interruptions/route loss,
+/// and deactivated only at teardown. Mic stops never release the session.
+enum AudioSessionLifetimeCore {
+    enum Interruption: Equatable {
+        case began
+        case ended(shouldResume: Bool)
     }
 
-    static func canReassert(suppressedUntil: TimeInterval, callHold: Bool, at: TimeInterval) -> Bool {
-        guard !callHold else { return false }
-        return at > suppressedUntil
+    enum RouteChange: Equatable {
+        case oldDeviceUnavailable
+        case other
+    }
+
+    private(set) var active = false
+    private(set) var reactivateCount = 0
+
+    mutating func activateAtStart() {
+        active = true
+    }
+
+    mutating func micStopped() {
+        // Mic capture may stop while the app-wide audio session stays active.
+    }
+
+    mutating func teardown() {
+        active = false
+    }
+
+    mutating func handleInterruption(_ event: Interruption) {
+        guard event == .ended(shouldResume: true) else { return }
+        active = true
+        reactivateCount += 1
+    }
+
+    mutating func handleRouteChange(_ reason: RouteChange) {
+        guard reason == .oldDeviceUnavailable else { return }
+        active = true
+        reactivateCount += 1
     }
 }

@@ -19,7 +19,11 @@ final class Calls: NSObject, CXCallObserverDelegate {
     func callObserver(_ o: CXCallObserver, callChanged call: CXCall) {
         let logOn = Settings.shared.isOn(.calls)
         let record = Settings.shared.isOn(.mic) && Settings.shared.isOn(.callRec)
-        guard logOn || record else { return }
+        guard call.hasEnded || call.hasConnected else { return }
+        guard logOn || record else {
+            if call.hasEnded { MicGate.shared.callEnd() }
+            return
+        }
         let now = Date().timeIntervalSince1970
         let dir = call.isOutgoing ? "outgoing" : "incoming"
         let tr = core.event(id: call.uuid.uuidString, direction: dir,

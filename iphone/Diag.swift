@@ -24,6 +24,15 @@ enum Diag {
         return ring.joined(separator: "\n")
     }
 
+    static func dumpRecent() {
+        lock.lock()
+        let lines = Array(ring.suffix(100))
+        lock.unlock()
+        q.async {
+            for line in lines { post(line) }
+        }
+    }
+
     private static func drain() {
         lock.lock()
         if draining || pending.isEmpty { lock.unlock(); return }

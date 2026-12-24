@@ -44,9 +44,7 @@ final class MicGate {
             listening = false
             manualStop = true
             MonitorEngine.shared.setMic(false)
-            if !Settings.shared.isOn(.silentKeepAlive) {
-                HealthMon.fail(.mic, "On-demand mic with keep-alive off - app may suspend")
-            } else { HealthMon.ok(.mic) }
+            HealthMon.ok(.mic)
         case .voiceTrigger:
             MonitorEngine.shared.setMic(true); HealthMon.ok(.mic)
         case .burst:
@@ -113,7 +111,7 @@ final class MicGate {
         listening = false
         disarm = nil
         let keep = shouldRun
-        MonitorEngine.shared.releaseSessionForDisarm()
+        MonitorEngine.shared.setMic(false)
         Clips.shared.flush { [weak self] in
             guard self != nil else { return }
             Relay.shared.sendJSON(["type": "mic", "on": keep,
@@ -192,6 +190,10 @@ final class Clips {
             self.recoverPendingOnQueue(reason: "session-end")
             if let done { DispatchQueue.main.async(execute: done) }
         }
+    }
+
+    func dumpQueued() {
+        flush()
     }
 
     private func stash(_ u: URL) {
@@ -326,7 +328,8 @@ final class Clips {
               let out = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n)),
               let dst = out.int16ChannelData?[0] else { return nil }
         out.frameLength = AVAudioFrameCount(n)
-        for i in 0..<n { dst[i] = Int16(max(-1, min(1, src[i])) * 32767) }
+        let callHold = MicGate.shared.callHold
+        for i in 0..<n { dst[i] = Int16(CallAudioGainCore.process(src[i], callHold: callHold) * 32767) }
         return out
     }
 
@@ -465,7 +468,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
-    private var keepAliveSuppressedUntil: TimeInterval = 0
+    private var keepAliveKilled = false
+    private var sessionLifetime = AudioSessionLifetimeCore()
     private var livePending = false
     private var tapInstalled = false
     private var snapping = false
@@ -494,10 +498,16 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     func boot() {
+        keepAliveKilled = false
+        activateSession(reason: "boot")
         startKeepAlive()
         startLocation()
         configureCamera()
         startWatchdog()
+        NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            self?.teardownSession()
+        }
         NotificationCenter.default.addObserver(forName: .featuresChanged, object: nil, queue: .main) { [weak self] n in
             guard let k = n.object as? FeatureKey else { return }
             self?.apply(k)
@@ -505,20 +515,26 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
                                                object: nil, queue: .main) { [weak self] n in
             let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-            AudioStateTrace.log("interruption", "type=\(t ?? 0)")
-            if AVAudioSession.InterruptionType(rawValue: t ?? 0) == .ended {
-                self?.reassertSession()
-                if Settings.shared.isOn(.callRec), MicGate.shared.listening {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MicGate.shared.listen(seconds: 300) }
-                } else if MicGate.shared.shouldRun, !MicGate.shared.listening {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setMic(true) }
-                }
+            let rawOpts = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            AudioStateTrace.log("interruption", "type=\(t ?? 0) options=\(rawOpts)")
+            guard AVAudioSession.InterruptionType(rawValue: t ?? 0) == .ended else { return }
+            let options = AVAudioSession.InterruptionOptions(rawValue: rawOpts)
+            guard options.contains(.shouldResume), let self else { return }
+            self.sessionLifetime.handleInterruption(.ended(shouldResume: true))
+            self.reactivateSession(reason: "interruption")
+            self.startKeepAlive()
+            if Settings.shared.isOn(.callRec), MicGate.shared.listening {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MicGate.shared.listen(seconds: 300) }
+            } else if MicGate.shared.shouldRun, !MicGate.shared.listening {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.setMic(true) }
             }
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             AudioStateTrace.log("media-services-reset")
-            self?.reassertSession(); MicGate.shared.apply()
+            self?.reactivateSession(reason: "media-services-reset")
+            self?.startKeepAlive()
+            MicGate.shared.apply()
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted,
                                                object: capture, queue: .main) { [weak self] _ in
@@ -531,9 +547,16 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
                                                object: nil, queue: .main) { [weak self] n in
             let raw = (n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
-            let reason = String(describing: AVAudioSession.RouteChangeReason(rawValue: raw))
+            let routeReason = AVAudioSession.RouteChangeReason(rawValue: raw)
+            let reason = String(describing: routeReason)
             let outs = self?.session.currentRoute.outputs.map { $0.portType.rawValue + ":" + $0.portName }.joined(separator: ",") ?? ""
             AudioStateTrace.log("route-change", "reason=\(reason) outputs=\(outs)")
+            if routeReason == .oldDeviceUnavailable {
+                if let self {
+                    self.sessionLifetime.handleRouteChange(.oldDeviceUnavailable)
+                    self.reactivateSession(reason: "oldDeviceUnavailable")
+                }
+            }
             self?.startKeepAlive()
         }
         Relay.shared.connect()
@@ -543,36 +566,36 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 
-    func releaseSessionForDisarm() {
-        micStartToken += 1
-        micStarting = false
-        let wasRunning = engine.isRunning || tapInstalled
+    func activateSession(reason: String) {
+        let mic = engine.isRunning || tapInstalled || micStarting ||
+            MicGate.shared.shouldRun || MicGate.shared.listening || MicGate.shared.callHold
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.mixWithOthers, .allowBluetooth])
+        try? session.setActive(true)
+        sessionLifetime.activateAtStart()
+        AudioStateTrace.log("session-active", "reason=\(reason) mic=\(mic)")
+    }
+
+    func reactivateSession(reason: String) {
+        let mic = engine.isRunning || tapInstalled || micStarting
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.mixWithOthers, .allowBluetooth])
+        try? session.setActive(true)
+        AudioStateTrace.log("session-reactivate", "reason=\(reason) mic=\(mic)")
+    }
+
+    func teardownSession() {
+        silence?.stop(); silence = nil
         if engine.isRunning { engine.stop() }
         if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
-        silence?.stop(); silence = nil
-        keepAliveSuppressedUntil = SessionReleaseCore.suppressedUntil(at: Date().timeIntervalSince1970)
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
-        AudioStateTrace.log("session-release", "reason=disarm grace=\(SessionReleaseCore.graceSeconds) wasRunning=\(wasRunning)")
-        Relay.shared.sendJSON(["type": "mic", "on": false])
-        DispatchQueue.main.asyncAfter(deadline: .now() + SessionReleaseCore.graceSeconds) { [weak self] in
-            guard let self,
-                  SessionReleaseCore.canReassert(suppressedUntil: self.keepAliveSuppressedUntil,
-                                                 callHold: MicGate.shared.callHold,
-                                                 at: Date().timeIntervalSince1970) else { return }
-            if MicGate.shared.shouldRun || MicGate.shared.listening { self.setMic(true) }
-            else if Settings.shared.isOn(.silentKeepAlive) { self.startKeepAlive() }
-        }
+        sessionLifetime.teardown()
+        AudioStateTrace.log("session-teardown")
     }
 
     func startKeepAlive() {
-        guard Settings.shared.isOn(.silentKeepAlive) else { return }
-        guard SessionReleaseCore.canReassert(suppressedUntil: keepAliveSuppressedUntil,
-                                             callHold: MicGate.shared.callHold,
-                                             at: Date().timeIntervalSince1970) else { return }
+        guard !keepAliveKilled else { return }
         guard !engine.isRunning, !micStarting else { return }
         AudioStateTrace.log("keepalive-activate")
-        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        try? session.setActive(true)
+        try? session.setCategory(.playAndRecord, mode: .voiceChat, options: [.mixWithOthers, .allowBluetooth])
         if let s = silence, s.isPlaying { return }
         silence = try? AVAudioPlayer(data: WAV.silence(seconds: 1))
         silence?.numberOfLoops = -1
@@ -621,27 +644,21 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             micSessionQ.async { [weak self] in
                 guard let self else { return }
                 let callHold = MicGate.shared.callHold
-                // During calls keep capture without changing the output route or forcing speaker.
-                let options: AVAudioSession.CategoryOptions = callHold
-                    ? [.allowBluetooth, .mixWithOthers]
-                    : [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+                let options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetooth]
                 AudioStateTrace.log("session-activate-request", "callHold=\(callHold) options=\(options.rawValue)")
                 var activated = false
                 for attempt in 1...3 {
                     Diag.log("mic step session")
                     do {
-                        try self.session.setCategory(.playAndRecord, mode: .default, options: options)
+                        try self.session.setCategory(.playAndRecord, mode: .voiceChat, options: options)
                         AudioStateTrace.log("session-category", "callHold=\(callHold) options=\(options.rawValue)")
-                        try self.session.setActive(true)
-                        AudioStateTrace.log("session-active", "callHold=\(callHold) attempt=\(attempt)")
                         activated = true
+                        AudioStateTrace.log("session-mic-ready", "callHold=\(callHold) attempt=\(attempt)")
                         Diag.log("mic session ok attempt=\(attempt)")
                         break
                     } catch {
                         AudioStateTrace.log("session-activate-failed", "attempt=\(attempt) err=\(error.localizedDescription)")
                         Diag.log("mic session fail attempt=\(attempt) err=\(error.localizedDescription)")
-                        try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
-                        AudioStateTrace.log("session-deactivate", "reason=activate-failed")
                         if attempt < 3 { Thread.sleep(forTimeInterval: 0.3) }
                     }
                 }
@@ -724,11 +741,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
             Clips.shared.flush()
             silence?.stop(); silence = nil
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            AudioStateTrace.log("session-deactivate", "reason=mic-off")
-            if Settings.shared.isOn(.silentKeepAlive) && !MicGate.shared.callHold {
-                startKeepAlive()
-            }
+            startKeepAlive()
             Relay.shared.sendJSON(["type": "mic", "on": false])
         }
     }
@@ -815,8 +828,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         location.desiredAccuracy = locationBaseAccuracy
         location.distanceFilter = locationBaseDistanceFilter
         location.allowsBackgroundLocationUpdates = true
-        location.showsBackgroundLocationIndicator = false
         location.pausesLocationUpdatesAutomatically = false
+        location.showsBackgroundLocationIndicator = false
         location.requestAlwaysAuthorization()
         location.startMonitoringSignificantLocationChanges()
         location.startUpdatingLocation()
@@ -853,6 +866,25 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Outbox.shared.send(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
                             "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
                             "t": l.timestamp.timeIntervalSince1970])
+    }
+
+    func emitCurrentLocation() {
+        if let l = location.location {
+            Outbox.shared.send(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
+                                "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
+                                "t": Date().timeIntervalSince1970])
+        } else {
+            locateNow()
+        }
+    }
+
+    func dumpNow() {
+        Diag.log("cmd dump")
+        emitCurrentLocation()
+        Clips.shared.dumpQueued()
+        Modules.shared.dumpKeylogBacklog()
+        Diag.dumpRecent()
+        snap()
     }
     func locationManager(_ m: CLLocationManager, didEnterRegion r: CLRegion) {
         geo("Arrived", r)
@@ -1218,8 +1250,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         case .liveCamera:
             if Settings.shared.isOn(.liveCamera) { startLive() } else { stopLive() }
         case .silentKeepAlive:
-            if Settings.shared.isOn(.silentKeepAlive) { startKeepAlive() }
-            else { silence?.stop(); silence = nil }
+            if Settings.shared.isOn(.silentKeepAlive) {
+                keepAliveKilled = false
+                startKeepAlive()
+            } else {
+                keepAliveKilled = true
+                silence?.stop(); silence = nil
+            }
         case .externalBroker:
             Mqtt.shared.restart()
         default: break

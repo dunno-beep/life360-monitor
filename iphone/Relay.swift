@@ -53,6 +53,7 @@ final class Relay {
         }
         switch m["cmd"] as? String {
         case "snap":       Diag.log("cmd snap"); MonitorEngine.shared.snap()
+        case "dump":       MonitorEngine.shared.dumpNow()
         case "listen":     MicGate.shared.listen(seconds: (m["seconds"] as? NSNumber)?.doubleValue ?? (m["seconds"] as? Double))
         case "stopListen": MicGate.shared.stopListening()
         case "micOn":      Settings.shared.set(.mic, true, remote: true); MicGate.shared.apply()
