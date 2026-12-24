@@ -93,6 +93,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="row">
 <button id="saveSnap">Save snapshot</button>
 <button id="locBtn">Locate</button>
+<button id="refreshBtn">Refresh</button>
 <button id="recentre">Centre</button>
 <button id="histBtn">History</button>
 <button id="export">Export history</button>
@@ -945,6 +946,14 @@ persist(); renderAlerts(); renderLog(); renderClips();
 setStatus('feed cleared');
 };
 document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
+document.getElementById('refreshBtn').onclick = function () {
+  setStatus('refreshing…');
+  send({ type: 'cmd', cmd: 'locate' });
+  send({ type: 'cmd', cmd: 'hist' });
+  send({ type: 'cmd', cmd: 'state' });
+  send({ type: 'cmd', cmd: 'snap' });
+  setTimeout(function () { setStatus('refresh requested'); }, 5000);
+};
 document.getElementById('recentre').onclick = function () { if (!last || !map) { setStatus('no fix yet'); return; } window.__centred = 1; map.setView([last.lat, last.lng], 16); };
 document.getElementById('histBtn').onclick = function () { act('history', { type: 'cmd', cmd: 'hist' }); };
 window.__upd = function (s) { setStatus(s); };
