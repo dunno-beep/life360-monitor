@@ -853,12 +853,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         location.desiredAccuracy = locationBaseAccuracy
         location.distanceFilter = locationBaseDistanceFilter
         location.allowsBackgroundLocationUpdates = true
-        location.showsBackgroundLocationIndicator = false
+        location.showsBackgroundLocationIndicator = true
         location.pausesLocationUpdatesAutomatically = false
         location.requestAlwaysAuthorization()
         location.startMonitoringSignificantLocationChanges()
         location.startUpdatingLocation()
         Geofences.rearm()
+        Diag.log("location start auth=\(locationAuthState(location.authorizationStatus)) precise=\(location.accuracyAuthorization == .fullAccuracy) enabled=\(Settings.shared.isOn(.location)) services=\(CLLocationManager.locationServicesEnabled())")
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
@@ -914,16 +915,32 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             _ = locationOneShot.finish(token: locationOneShot.token)
             restoreLocationCadence()
             reportLocationDiagnostic(reason, label: locationOneShotLabel)
+        } else {
+            let ns = e as NSError
+            let reason = ns.code == CLError.denied.rawValue
+                ? (locationPrecheckReason() ?? LocationDiagnostic.permissionNotAlways.message)
+                : e.localizedDescription
+            Diag.log("location update failed code=\(ns.code) \(reason)")
+            HealthMon.fail(.location, reason)
         }
-        HealthMon.fail(.location, e.localizedDescription)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let auth = locationAuthState(manager.authorizationStatus)
+        let precise = manager.accuracyAuthorization == .fullAccuracy
+        Diag.log("location auth changed auth=\(auth) precise=\(precise)")
+        Relay.shared.sendJSON(["type": "locationDiagnostic", "ok": true,
+                               "label": "auth",
+                               "reason": "\(auth) precise=\(precise)",
+                               "at": Date().timeIntervalSince1970])
         if locationOneShot.active, let reason = locationPrecheckReason() {
             _ = locationOneShot.finish(token: locationOneShot.token)
             restoreLocationCadence()
             reportLocationDiagnostic(reason, label: locationOneShotLabel)
+            return
         }
+        if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+        HealthMon.sweep()
     }
 
     private func geo(_ verb: String, _ r: CLRegion) {
@@ -969,6 +986,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             reportLocationDiagnostic(reason, label: "Refresh")
             return
         }
+        if location.authorizationStatus == .authorizedWhenInUse {
+            Diag.log("location auth whenInUse - one-shot proceeds, background updates may stall")
+        }
         let status = location.authorizationStatus
         let authorized = status == .authorizedAlways || status == .authorizedWhenInUse
         guard RefreshCore.shouldRequestFix(locationEnabled: Settings.shared.isOn(.location), authorized: authorized) else {
@@ -997,6 +1017,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         if let reason = locationPrecheckReason() {
             reportLocationDiagnostic(reason, label: "Locate")
             return
+        }
+        if location.authorizationStatus == .authorizedWhenInUse {
+            Diag.log("location auth whenInUse - one-shot proceeds, background updates may stall")
         }
         beginLocationOneShot(label: "Locate")
         location.requestLocation()

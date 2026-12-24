@@ -409,5 +409,6 @@ ck "ios disarm removes tap before stop" "awk '/func releaseSessionForDisarm/,/^ 
 ck "ci version offset" "grep -q 'VERSION_OFFSET=100' .github/workflows/android.yml && grep -q 'run_number }} + \${VERSION_OFFSET}' .github/workflows/android.yml"
 ck "ci publish stamped version" "grep -q 'VERSION_CODE:?missing' .github/workflows/android.yml"
 ck "ci offset comment" "grep -q 'never a downgrade' .github/workflows/android.yml"
+ck "ios location diagnostics" "grep -q 'case .always, .whenInUse:' iphone/TransportCore.swift && grep -q 'showsBackgroundLocationIndicator = true' iphone/Engine.swift && grep -q 'location auth changed auth=' iphone/Engine.swift && grep -q 'location update failed code=' iphone/Engine.swift && grep -q 'location start auth=' iphone/Engine.swift && grep -q 'one-shot proceeds' iphone/Engine.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

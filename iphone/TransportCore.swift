@@ -391,7 +391,12 @@ enum LocationDiagnostic: String, CaseIterable {
     static func precheck(locationEnabled: Bool, servicesEnabled: Bool,
                          auth: LocationAuthState, precise: Bool) -> String? {
         if !locationEnabled || !servicesEnabled { return LocationDiagnostic.locationDisabled.message }
-        if auth != .always { return LocationDiagnostic.permissionNotAlways.message }
+        switch auth {
+        case .denied, .restricted, .notDetermined:
+            return LocationDiagnostic.authReason(auth) ?? LocationDiagnostic.permissionNotAlways.message
+        case .always, .whenInUse:
+            break
+        }
         if !precise { return LocationDiagnostic.preciseLocationOff.message }
         return nil
     }
