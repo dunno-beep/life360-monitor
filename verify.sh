@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 cd "$(dirname "$0")"
-grep -q 'tok == null || (tok != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag token gate"; exit 1; }
+grep -q '!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
 grep -q 'Config.host):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
 echo "PASS watchdog host"
@@ -84,7 +84,7 @@ ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase
 ck "ios updater channel"   "grep -q version-ios.txt iphone/Updater.swift"
 ck "node replay persisted"  "grep -q bumpSave server/server.js"
 ck "kotlin replay persisted" "grep -q loadSeen android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "health route gated"     "grep -q 'if (t !== DEVICE && t !== VIEWER && t !== CONTROL)' server/server.js"
+ck "health route gated"     "grep -q 'if (!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL))' server/server.js"
 ck "keys route present"     "grep -q \"app.post('/keys'\" server/server.js"
 ck "keyword server-side"    "grep -q keywordTriggers server/server.js"
 ck "no client keyword loop" "! grep -q 'for kw in Settings' iphone/Modules.swift"
@@ -273,9 +273,9 @@ ck "ios config receiver counter" "grep -q 'rctr.' iphone/Crypto.swift"
 
 ck "node query token auth"       "grep -q 'const httpToken' server/server.js"
 ck "android query token auth"    "grep -q 'private fun httpToken' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "node device routes token gate" "grep -q 'httpToken(req) !== DEVICE' server/server.js"
-ck "android keys token gate"     "grep -q 'httpToken(s) != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android upload token gate"   "grep -q 'httpToken(session) != BuildConfig.TOKEN' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "node device routes token gate" "grep -q '!constEq(httpToken(req), DEVICE)' server/server.js"
+ck "android keys token gate"     "grep -q '!constEq(httpToken(s), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android upload token gate"   "grep -q '!constEq(httpToken(session), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "android seen ids durable"    "grep -q 'key: String = \"seenIds\"' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
 ck "android seen ids loaded"     "grep -q 'loadSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "android seen saved before ack" "grep -q 'saveSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
@@ -364,5 +364,7 @@ ck "force refresh dump" "grep -q \"case \\\"dump\\\":\" iphone/Relay.swift && gr
 ck "call capture gain" "grep -q 'enum CallAudioGainCore' iphone/TransportCore.swift && grep -q 'capturing' iphone/TransportCore.swift && grep -q 'callHold = false' iphone/TransportCore.swift && grep -q 'connected call starts capture' tests/swift/main.swift && grep -q 'disconnected call finalizes clip' tests/swift/main.swift && grep -q 'call.hasEnded' iphone/Access.swift && grep -q 'call.hasConnected' iphone/Access.swift"
 ck "clip playback parser tested" "grep -q 'object ClipPlaybackCore' android/app/src/main/java/com/you/life360monitor/CallAudioCore.kt && grep -q 'clipPlaybackParserAcceptsPcm16Wav' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
 ck "mqtt tokenless backward compatible" "grep -q \"reqUrl.pathname === '/mqtt'\" server/server.js && grep -q 'mqttUnauthed' server/server.js && grep -q 'mqttConnections' server/server.js && grep -q 'ws.close(4001' server/server.js && grep -q 'MqttClient(handshake, okMqtt, mqttAuthed)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'mqttUnauthed' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'mqttTok == null || mqttAuthed' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'okTok' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android relay starts without webview" "grep -q 'MY_PACKAGE_REPLACED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt && grep -q 'MY_PACKAGE_REPLACED' android/app/src/main/AndroidManifest.xml && grep -q 'ready does not require a WebView' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
+ck "relay audit hardening" "grep -q 'const tailnetOrLoopback' server/server.js && grep -q 'const constEq' server/server.js && grep -q 'if (!tailnetOrLoopback' server/server.js && grep -q 'decBin(data)' server/server.js && grep -q 'constEq(httpToken(s)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'Crypto.openBinary(frame.binaryPayload)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
