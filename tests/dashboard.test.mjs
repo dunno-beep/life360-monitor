@@ -687,3 +687,17 @@ test('Refresh button sends dump and reports frame count after 5 s', () => {
   assert.match(html, /setStatus\('refreshing…'\)/);
   assert.match(html, /frames in 5s/);
 });
+
+test('alerts render newest-first and fixed ages format, legacy keylog replay dedupes stably', () => {
+  const s = load();
+  const ordered = s.newestAlerts([{ t: 1000, text: 'oldest' }, { t: 3000, text: 'newest' }, { t: 2000, text: 'middle' }]);
+  assert.deepEqual(Array.from(ordered.map(x => x.text)), ['newest', 'middle', 'oldest']);
+  assert.equal(s.ageLabel(8237), '2h ago');
+  assert.match(html, /last-frame age: ' \+ ageLabel\(age\)/);
+  const snapA = { keys: ['legacy-key'], keyAts: [0] };
+  assert.equal(s.appendKeys(snapA, 1), 1);
+  assert.equal(s.appendKeys(snapA, 2), 0);
+  assert.match(html, /if \(kind === 'key'\) \{ if \(k !== 'key'\) return false; \}/);
+  assert.match(html, /window\.Android\) \? 'android'/);
+  assert.match(html, /#tabs\{flex-shrink:0;position:relative;z-index:5/);
+});
