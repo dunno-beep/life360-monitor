@@ -29,6 +29,16 @@ for (const [k, v] of [['DEVICE_TOKEN', DEVICE], ['VIEWER_TOKEN', VIEWER]]) {
   }
 }
 
+const constEq = (a, b) => typeof a === 'string' && typeof b === 'string' && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const tailnetOrLoopback = (addr) => {
+  const raw = String(addr || '').trim().replace(/^::ffff:/, '');
+  if (!raw) return false;
+  if (raw === '::1' || raw === '127.0.0.1' || raw.startsWith('127.')) return true;
+  if (raw.includes(':')) return raw.startsWith('fe80:') || raw.startsWith('fc') || raw.startsWith('fd');
+  const p = raw.split('.').map(Number);
+  return p.length === 4 && p.every(x => Number.isInteger(x) && x >= 0 && x <= 255) && p[0] === 100 && p[1] >= 64 && p[1] <= 127;
+};
+
 const MASTER = crypto.createHash('sha256').update(DEVICE).digest();
 const CLIP_DIR = process.env.CLIP_DIR || 'clips';
 const STATE_FILE = process.env.STATE_FILE || '.relay-state.json';
@@ -322,7 +332,7 @@ const online = (v) => { if (state.online !== v) { state.online = v; viewers.forE
 
 app.get('/health', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
-  if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
+  if (!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)) return res.status(403).end();
   res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, mqttUnauthed, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
@@ -330,7 +340,7 @@ const diag = [];
 const geoCache = new Map();
 
 app.post('/diag', express.json({ limit: '8kb' }), (req, res) => {
-  if (httpToken(req) !== DEVICE) return res.status(403).end();
+  if (!constEq(httpToken(req), DEVICE)) return res.status(403).end();
   const line = String(req.body?.line || '').slice(0, 400);
   if (!line) return res.status(204).end();
   diag.unshift({ at: Math.floor(Date.now() / 1000), line });
@@ -340,13 +350,13 @@ app.post('/diag', express.json({ limit: '8kb' }), (req, res) => {
 
 app.get('/diag', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
-  if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
+  if (!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)) return res.status(403).end();
   res.json({ lines: diag });
 });
 
 app.get('/geo', async (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
-  if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
+  if (!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)) return res.status(403).end();
   const lat = String(req.query.lat || ''), lon = String(req.query.lon || '');
   if (!lat || !lon) return res.status(400).end();
   const key = lat + ',' + lon;
@@ -363,7 +373,7 @@ app.get('/geo', async (req, res) => {
 });
 
 app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
-  if (httpToken(req) !== DEVICE) return res.status(403).json({ error: 'bad token' });
+  if (!constEq(httpToken(req), DEVICE)) return res.status(403).json({ error: 'bad token' });
   const name = clipName(req.query.name || `clip-${Date.now()}.wav`);
   if (!name) return res.status(400).json({ error: 'bad name', name: req.query.name || '' });
   try {
@@ -400,12 +410,12 @@ app.post('/upload', express.raw({ type: '*/*', limit: '20mb' }), (req, res) => {
 
 app.get('/export', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
-  if (![VIEWER, CONTROL, DEVICE].includes(t)) return res.status(403).end();
+  if (!constEq(t, VIEWER) && !constEq(t, CONTROL) && !constEq(t, DEVICE)) return res.status(403).end();
   res.json(state.keys);
 });
 
 app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
-  if (httpToken(req) !== DEVICE) return res.status(403).end();
+  if (!constEq(httpToken(req), DEVICE)) return res.status(403).end();
   const rawLines = Array.isArray(req.body?.lines) ? req.body.lines.map(String).slice(0, 50) : [];
   if (!rawLines.length) return res.status(204).end();
   const filtered = keyLines(rawLines, req.body?.lineIds || req.body?.ids,
@@ -441,7 +451,7 @@ app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
 app.get('/clips/:name', (req, res) => {
   res.set('Access-Control-Allow-Origin', '*');
   const t = bearer(req) || String(req.query.t || '');
-  if (![VIEWER, CONTROL, DEVICE].includes(t)) return res.status(403).end();
+  if (!constEq(t, VIEWER) && !constEq(t, CONTROL) && !constEq(t, DEVICE)) return res.status(403).end();
   const name = clipName(req.params.name);
   if (!name) return res.status(404).end();
   const p = path.join(CLIP_DIR, name);
@@ -453,7 +463,7 @@ app.get('/clips/:name', (req, res) => {
 
 app.get('/files', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
-  if (![VIEWER, CONTROL, DEVICE].includes(t)) return res.status(403).end();
+  if (!constEq(t, VIEWER) && !constEq(t, CONTROL) && !constEq(t, DEVICE)) return res.status(403).end();
   let names = [];
   try { names = fs.readdirSync(CLIP_DIR); } catch {}
   const files = names.filter(n => n.endsWith('.wav') && clipName(n)).map(n => {
@@ -745,6 +755,7 @@ let mqttUnauthed = 0;
 wss.on('connection', (ws, req) => {
   const reqUrl = new URL(req.url || '/', 'http://x');
   if (reqUrl.pathname === '/mqtt') {
+    if (!tailnetOrLoopback(req.socket?.remoteAddress)) return ws.close(4001, 'not tailnet');
     const hasToken = reqUrl.searchParams.has('token');
     const hasT = reqUrl.searchParams.has('t');
     const qTok = hasToken ? reqUrl.searchParams.get('token') : (hasT ? reqUrl.searchParams.get('t') : null);
@@ -752,7 +763,7 @@ wss.on('connection', (ws, req) => {
     const mqttTok = qTok !== null ? qTok : (hdr !== undefined && hdr !== '' ? bearer(req) : null);
     const mqttTokenPresent = mqttTok !== null;
     const mqttAuthed = mqttTokenPresent &&
-      (mqttTok === DEVICE || mqttTok === VIEWER || mqttTok === CONTROL);
+      (constEq(mqttTok, DEVICE) || constEq(mqttTok, VIEWER) || constEq(mqttTok, CONTROL));
     if (mqttTokenPresent && !mqttAuthed) {
       ws.send(JSON.stringify({ type: 'status', online: false, note: 'bad token' }));
       return ws.close(4001, 'bad token');
@@ -768,9 +779,9 @@ wss.on('connection', (ws, req) => {
   }
   const qs = reqUrl.searchParams;
   const tok = qs.get('token') || qs.get('t') || bearer(req);
-  const isDevice = tok === DEVICE;
-  const canControl = isDevice || tok === CONTROL;
-  if (!isDevice && tok !== VIEWER && tok !== CONTROL) {
+  const isDevice = constEq(tok, DEVICE);
+  const canControl = isDevice || constEq(tok, CONTROL);
+  if (!isDevice && !constEq(tok, VIEWER) && !constEq(tok, CONTROL)) {
     ws.send(JSON.stringify({ type: 'status', online: false, note: 'bad token' }));
     return ws.close(4001, 'bad token');
   }
@@ -798,7 +809,7 @@ wss.on('connection', (ws, req) => {
   ws.on('message', (data, isBinary) => {
     if (isDevice) {
       if (device !== ws) return;
-      if (isBinary) { viewers.forEach(v => v.readyState === 1 && v.send(data)); return; }
+      if (isBinary) { const plain = decBin(data); if (plain) viewers.forEach(v => v.readyState === 1 && v.send(plain)); return; }
       const r = dec(data.toString());
       if (!r) return;
       processDeviceMessage(r.json);
