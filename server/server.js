@@ -250,13 +250,11 @@ const keyLines = (rawLines, rawIds, rawAts, rawSessions, nowMs) => {
     if (lid) {
       touched = true;
       if (!firstSeenKey(lid)) continue;
-    } else if (idsGiven) {
-      // partial id array: mint deterministically so a retry reproduces it
-      id = 'h-' + crypto.createHash('sha1')
-        .update(lid + '|' + String(ats[i] ?? '') + '|' + lines[i]).digest('hex').slice(0, 16);
-      if (!firstSeenKey(id)) continue;
     } else {
-      id = newKeyId();
+      // deterministic mint: index disambiguates identical lines while retries reproduce ids
+      id = 'h-' + crypto.createHash('sha1')
+        .update(i + '|' + String(ats[i] ?? '') + '|' + lines[i]).digest('hex').slice(0, 16);
+      if (!firstSeenKey(id)) continue;
     }
     out.push(lines[i]);
     outIds.push(id);
