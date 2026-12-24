@@ -649,7 +649,7 @@ enum ClipRecoveryCore {
 
 /// Audio session lifetime: activated once at start, reactivated after interruptions/route loss,
 /// and deactivated only at teardown. Mic stops never release the session.
-enum AudioSessionLifetimeCore {
+struct AudioSessionLifetimeCore {
     enum Interruption: Equatable {
         case began
         case ended(shouldResume: Bool)
