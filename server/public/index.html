@@ -2347,7 +2347,7 @@ document.addEventListener('keydown', function (e) {
   var hdr = document.getElementById('hdr') || document.body;
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
-function trim(){
+window.trim = function(){
 if(state.log.length>20000){
 var removed=state.log.splice(0,state.log.length-20000);
 for(var i=0;i<removed.length;i++){
