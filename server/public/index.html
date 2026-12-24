@@ -325,6 +325,11 @@ function histNewestFirst(rows) {
   out.sort(function (a, b) { return ((b && b.t) || 0) - ((a && a.t) || 0); });
   return out;
 }
+function newestAlerts(rows) {
+  return (Array.isArray(rows) ? rows.slice() : []).sort(function (a, b) {
+    return (Number(b && b.t) || 0) - (Number(a && a.t) || 0);
+  });
+}
 function confirmText(kind) {
   if (kind === 'clear') return 'Clear all alerts, clips, keylog, snapshots and saved browser data?';
   if (kind === 'place') return 'Delete this place?';
@@ -343,7 +348,10 @@ function appendKeys(snapshot, now) {
   var rawAts = Array.isArray(snapshot.keyAts) ? snapshot.keyAts : (Array.isArray(snapshot.ats) ? snapshot.ats : []);
   var rawSessions = Array.isArray(snapshot.keySessions) ? snapshot.keySessions : (Array.isArray(snapshot.sessions) ? snapshot.sessions : []);
   var seen = Object.create(null);
-  state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
+  state.log.forEach(function (r) {
+    if (r && r.key) seen[r.key] = 1;
+    else if (r && r.text !== undefined) seen[logKey(r.text, r.d || '', 0)] = 1;
+  });
   var added = 0;
   // Relay snapshots are newest-first; append oldest-first so backfill keeps order.
   for (var i = rawKeys.length - 1; i >= 0; i--) {
@@ -693,7 +701,10 @@ var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : (meta && Array.is
 var ats = meta && Array.isArray(meta.ats) ? meta.ats : [];
 var sessions = meta && Array.isArray(meta.sessions) ? meta.sessions : [];
 var seen = Object.create(null);
-state.log.forEach(function (r) { if (r && r.key) seen[r.key] = 1; });
+state.log.forEach(function (r) {
+  if (r && r.key) seen[r.key] = 1;
+  else if (r && r.text !== undefined) seen[logKey(r.text, r.d || '', 0)] = 1;
+});
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
   var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
@@ -961,7 +972,7 @@ function renderAlerts() {
 var box = document.getElementById('alerts');
 box.innerHTML = '';
 if (!state.alerts.filter(visible).length) { box.innerHTML = '<div class="alert" style="border-color:#334155">nothing yet</div>'; return; }
-state.alerts.filter(visible).slice(0, 40).forEach(function (a) {
+newestAlerts(state.alerts.filter(visible)).slice(0, 40).forEach(function (a) {
 var d = document.createElement('div');
 d.className = 'alert' + (a.k ? ' a-' + a.k : '');
 d.setAttribute('role','button'); d.tabIndex = 0;
@@ -1664,17 +1675,20 @@ var url = base + '/?t=' + encodeURIComponent(TOK || '');
 setStatus('opening web dashboard');
 if (B && B.openUrl) B.openUrl(url); else window.open(url, '_blank');
 };
-var platform = /iPad|iPhone|iPod/.test(navigator.userAgent || '') ? 'ios' : (/Android/i.test(navigator.userAgent || '') ? 'android' : 'web');
+var platform = (typeof window !== 'undefined' && window.Android) ? 'android' : (/iPad|iPhone|iPod/.test(navigator.userAgent || '') ? 'ios' : (/Android/i.test(navigator.userAgent || '') ? 'android' : 'web'));
 var updateBtn = document.getElementById('update');
-if (updateBtn) updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
+if (updateBtn) {
+  updateBtn.textContent = platform === 'ios' ? 'Get iOS update' : (platform === 'android' ? 'Get Android update' : 'Check for update');
+  updateBtn.setAttribute('aria-label', updateBtn.textContent);
+}
 document.getElementById('update').onclick = function () {
   if (B && B.checkUpdate) {
     setStatus('checking...');
     try { B.checkUpdate(); } catch (e) { setStatus('update failed: ' + (e && e.message ? e.message : e)); }
     return;
   }
-  if (platform === 'android') location.href = 'https://github.com/dunno-beep/life360-monitor/releases/latest';
-  else location.href = 'https://dunno-beep.github.io/life360-monitor/';
+  if (platform === 'ios') location.href = 'https://dunno-beep.github.io/life360-monitor/';
+  else location.href = 'https://github.com/dunno-beep/life360-monitor/releases/latest';
 };
 var mmInit = lsGet('l360.micMode', 'voiceTrigger'); var mmEl = document.getElementById('micMode'); if (mmEl && mmInit) mmEl.value = mmInit;
 renderDevs(); renderShots(); renderAlerts(); renderLog(); renderClips(); renderPlaces(); renderWhere(); paintListen();
@@ -1916,7 +1930,7 @@ try { navigator.clipboard.writeText(detailText); setStatus('copied'); } catch (e
 :root{--bg:#0b0f17;--fg:#e5e7eb;--dim:#8b98a9;--line:#1e2734}
 html,body{height:100%;overflow:hidden}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px -apple-system,system-ui,Roboto,sans-serif;display:flex;flex-direction:column;height:100vh;height:100dvh;box-sizing:border-box;padding:calc(34px + env(safe-area-inset-top)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-#head{flex-shrink:0;display:flex;flex-direction:column;min-height:0}
+#head{flex-shrink:0;display:flex;flex-direction:column;min-height:0;position:relative;z-index:5;background:var(--bg)}
 #hdr{display:flex;flex-direction:column;gap:6px;padding:8px 10px 0;flex-shrink:0}
 #status{padding:0 10px;margin:2px 0;flex-shrink:0}
 #relay{padding:0 10px;margin:2px 0;flex-shrink:0}
@@ -1925,7 +1939,7 @@ body{margin:0;background:var(--bg);color:var(--fg);font:15px -apple-system,syste
 #pane{flex:1;min-height:0;overflow-y:auto;width:100%;max-width:860px;margin:0 auto;padding:0;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .pane{display:none;padding:10px}
 .pane.on{display:block}
-#tabs{flex-shrink:0;display:flex;gap:2px;padding:4px 6px;border-top:1px solid var(--line);background:#0e141c;overflow-x:auto;padding-bottom:calc(4px + env(safe-area-inset-bottom));padding-left:calc(4px + env(safe-area-inset-left));padding-right:calc(4px + env(safe-area-inset-right))}
+#tabs{flex-shrink:0;position:relative;z-index:5;display:flex;gap:2px;padding:4px 6px;border-top:1px solid var(--line);background:#0e141c;overflow-x:auto;padding-bottom:calc(4px + env(safe-area-inset-bottom));padding-left:calc(4px + env(safe-area-inset-left));padding-right:calc(4px + env(safe-area-inset-right))}
 .tab{flex:1 0 auto;min-width:64px;width:auto;padding:9px 10px;font-size:12px;background:transparent;border-radius:8px;color:var(--dim);white-space:nowrap}
 .tab.on{background:#1b2530;color:var(--fg)}
 #map{height:min(38vh,260px)}
@@ -1994,7 +2008,7 @@ function renderArrival() {
   var countEl = document.getElementById('frameCount');
   if (countEl) countEl.textContent = 'frames: ' + frameCount;
   var ageEl = document.getElementById('frameAge');
-  if (ageEl) ageEl.textContent = age === null ? 'last-frame age: --' : 'last-frame age: ' + age + 's';
+  if (ageEl) ageEl.textContent = age === null ? 'last-frame age: --' : 'last-frame age: ' + ageLabel(age);
 }
 renderArrival();
 setInterval(renderArrival, 1000);
@@ -2060,10 +2074,10 @@ function note(t){var d=document.createElement('div');d.className='status';d.styl
 var alertShown=200;
 var alertsBox=byId('alerts');
 renderAlerts=function(){
-var rows=state.alerts.filter(visible);
+var rows=newestAlerts(state.alerts.filter(visible));
 alertsBox.textContent='';
 var newest = rows.length ? rows[0].t : 0;
-if (newest) alertsBox.append(note('newest alert ' + Math.round((Date.now() - newest) / 60000) + ' min ago'));
+if (newest) alertsBox.append(note('newest alert ' + ageLabel((Date.now() - newest) / 1000)));
 var hid=state.alerts.length-rows.length;
 if(hid)alertsBox.append(note(hid+' hidden by device filter'));
 if(!rows.length){alertsBox.append(note('nothing yet'));return;}
