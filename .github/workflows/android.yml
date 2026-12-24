@@ -38,10 +38,18 @@ jobs:
           gradle-version: 8.5
       - name: verify invariants
         run: bash verify.sh
+      # versionCode = run_number + offset so a build is never a downgrade of an
+      # already-installed artifact. run_number alone lags any build installed
+      # ahead of the branch. The value is monotonic because run_number is.
+      - name: version offset
+        run: echo "VERSION_OFFSET=100" >> "$GITHUB_ENV"
       - name: stamp version
         run: |
-          echo "${{ github.run_number }}" > android/app/src/main/assets/version.txt
-          sed -i "s/versionCode = [0-9]\+/versionCode = ${{ github.run_number }}/" android/app/build.gradle.kts
+          floor=$(( ${{ github.run_number }} + ${VERSION_OFFSET} ))
+          echo "$floor" > android/app/src/main/assets/version.txt
+          sed -i "s/versionCode = [0-9]\+/versionCode = $floor/" android/app/build.gradle.kts
+          echo "VERSION_CODE=$floor" >> "$GITHUB_ENV"
+          echo "stamped $floor (run ${{ github.run_number }} + ${VERSION_OFFSET})"
       - name: check signing key
         run: |
           test -s android/debug.keystore || { echo "missing android/debug.keystore"; exit 1; }
@@ -60,7 +68,7 @@ jobs:
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
           prev=$(gh release download latest -p version.txt -O - 2>/dev/null | tr -dc '0-9' || true)
-          cur="${{ github.run_number }}"
+          cur="${VERSION_CODE:?missing VERSION_CODE}"
           if [ -n "$prev" ] && [ "$cur" -le "$prev" ]; then
             echo "publish skipped: run $cur <= published $prev"; exit 0
           fi

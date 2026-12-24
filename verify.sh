@@ -406,5 +406,8 @@ ck "ios clip duration samples" "grep -q 'Double(count) / 16_000.0' iphone/Engine
 ck "ios mic retry bounded" "grep -q 'micRetries < 6' iphone/Engine.swift"
 ck "ios clip writer sync close" "grep -q 'try? file?.close()' iphone/Engine.swift"
 ck "ios disarm removes tap before stop" "awk '/func releaseSessionForDisarm/,/^    }/' iphone/Engine.swift | grep -n 'removeTap\|engine.stop()' | head -2 | awk -F: 'NR==1&&\$1<999{print}' | grep -q 'removeTap'"
+ck "ci version offset" "grep -q 'VERSION_OFFSET=100' .github/workflows/android.yml && grep -q 'run_number }} + \${VERSION_OFFSET}' .github/workflows/android.yml"
+ck "ci publish stamped version" "grep -q 'VERSION_CODE:?missing' .github/workflows/android.yml"
+ck "ci offset comment" "grep -q 'never a downgrade' .github/workflows/android.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
