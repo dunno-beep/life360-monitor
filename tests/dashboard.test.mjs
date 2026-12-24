@@ -588,6 +588,102 @@ test('live stream reconnects in place and teardown closes the audio context', ()
   assert.match(html, /ac\.close\(\)/);
   assert.doesNotMatch(html, /location\.reload\(\)/);
   const engine = fs.readFileSync(new URL('../iphone/Engine.swift', import.meta.url), 'utf8');
-  assert.match(engine, /SessionReleaseCore\.canReassert/);
-  assert.match(engine, /releaseSessionForDisarm/);
+  assert.match(engine, /AudioSessionLifetimeCore/);
+  assert.match(engine, /func activateSession/);
+  assert.match(engine, /func teardownSession/);
+  assert.match(engine, /interruptionNotification/);
+  assert.match(engine, /shouldResume/);
+  assert.match(engine, /oldDeviceUnavailable/);
+  assert.match(engine, /allowsBackgroundLocationUpdates = true\s*\n\s*location\.pausesLocationUpdatesAutomatically = false/);
+  assert.match(engine, /setCategory\(\.playAndRecord, mode: \.voiceChat, options: \[\.mixWithOthers, \.allowBluetooth\]\)/);
+  assert.match(engine, /func dumpNow/);
+  assert.match(engine, /func emitCurrentLocation/);
+  assert.match(engine, /Clips\.shared\.dumpQueued/);
+  assert.match(engine, /Modules\.shared\.dumpKeylogBacklog/);
+  assert.match(engine, /CallAudioGainCore\.process/);
+  const relaySwift = fs.readFileSync(new URL('../iphone/Relay.swift', import.meta.url), 'utf8');
+  assert.match(relaySwift, /case "dump":/);
+  const modulesSwift = fs.readFileSync(new URL('../iphone/Modules.swift', import.meta.url), 'utf8');
+  assert.match(modulesSwift, /func dumpKeylogBacklog/);
+  const keyboardSwift = fs.readFileSync(new URL('../iphone/Keyboard.swift', import.meta.url), 'utf8');
+  assert.match(keyboardSwift, /UserDefaults\(suiteName: Config\.appGroup\)\?\.set\(json, forKey: pendingKey\)/);
+  assert.doesNotMatch(engine, /releaseSessionForDisarm/);
+  assert.doesNotMatch(engine, /keepAliveSuppressedUntil/);
+  assert.equal((engine.match(/setActive\(false/g) || []).length, 1);
+  const micStart = engine.indexOf('func setMic(');
+  const micBody = engine.slice(micStart, engine.indexOf('private static func rms', micStart));
+  assert.doesNotMatch(micBody, /setActive\(false/);
+  const keepStart = engine.indexOf('func startKeepAlive()');
+  const keepBody = engine.slice(keepStart, engine.indexOf('func reassertSession()', keepStart));
+  assert.doesNotMatch(keepBody, /silentKeepAlive/);
+});
+
+test('PCM retries resume after rejection, handles statechange, and clears audioBlocked on scheduled buffer', async () => {
+  let resumeCalls = 0, sourceStarts = 0, stateHandler = null;
+  class RetryAC {
+    constructor() {
+      this.state = 'interrupted';
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    addEventListener(name, fn) { if (name === 'statechange') stateHandler = fn; }
+    resume() {
+      resumeCalls += 1;
+      if (resumeCalls === 1) return Promise.reject(new Error('blocked'));
+      this.state = 'running';
+      return Promise.resolve();
+    }
+    createBuffer(ch, len, rate) {
+      return { duration: len / rate, getChannelData() { return new Float32Array(len); } };
+    }
+    createBufferSource() {
+      return { connect() {}, start() { sourceStarts += 1; } };
+    }
+  }
+  const s = load();
+  s.window.AudioContext = RetryAC;
+  s.noteAudio = () => {};
+  s.playPcm(new Int16Array([1, 2]));
+  await new Promise(r => setImmediate(r));
+  assert.equal(s.audioBlocked, true);
+  assert.equal(sourceStarts, 0);
+  assert.equal(resumeCalls, 1);
+
+  s.playPcm(new Int16Array([3, 4]));
+  await new Promise(r => setImmediate(r));
+  assert.equal(sourceStarts, 1);
+  assert.equal(s.audioBlocked, false);
+  assert.equal(resumeCalls, 2);
+
+  assert.equal(typeof stateHandler, 'function');
+  s.ac.state = 'suspended';
+  stateHandler();
+  assert.equal(s.audioBlocked, true);
+  s.playPcm(new Int16Array([5, 6]));
+  await new Promise(r => setImmediate(r));
+  assert.equal(sourceStarts, 2);
+  assert.equal(s.audioBlocked, false);
+});
+
+test('loc frame updates where text without throwing', () => {
+  const where = { textContent: '' };
+  const s = load({
+    document: { getElementById(id) { return id === 'where' ? where : null; } },
+    places: []
+  });
+  const ok = s.handleLoc({
+    type: 'loc', lat: 40.7128, lng: -74.006, dev: 'phone',
+    t: 1700000000000, addr: 'New York'
+  }, 1700000005000);
+  assert.equal(ok, true);
+  assert.equal(where.textContent, 'phone: New York · 5s ago · current');
+});
+
+test('Refresh button sends dump and reports frame count after 5 s', () => {
+  assert.match(html, /<button id="locBtn">Refresh<\/button>/);
+  assert.match(html, /if \(m\.type === 'pcm'\)[\s\S]*!muted[\s\S]*ensureAudioContext\(\)/);
+  assert.match(html, /function ensureAudioContext\(\)/);
+  assert.match(html, /send\(\{ type: 'cmd', cmd: 'dump' \}\)/);
+  assert.match(html, /setStatus\('refreshing…'\)/);
+  assert.match(html, /frames in 5s/);
 });

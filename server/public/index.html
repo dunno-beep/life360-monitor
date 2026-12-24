@@ -93,7 +93,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 </div>
 <div class="row">
 <button id="saveSnap">Save snapshot</button>
-<button id="locBtn">Locate</button>
+<button id="locBtn">Refresh</button>
 <button id="recentre">Centre</button>
 <button id="histBtn">History</button>
 <button id="export">Export history</button>
@@ -518,8 +518,28 @@ function makeAudioContext() {
   if (ac === null || ac.state === 'closed') {
     try { ac = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RATE }); }
     catch (e) { ac = new (window.AudioContext || window.webkitAudioContext)(); }
+    if (ac && typeof ac.addEventListener === 'function') {
+      try {
+        ac.addEventListener('statechange', function () {
+          if (!ac) return;
+          if (ac.state === 'interrupted' || ac.state === 'suspended') audioBlocked = true;
+          else if (ac.state === 'running') audioBlocked = false;
+        });
+      } catch (e) {}
+    }
   }
   return ac;
+}
+function ensureAudioContext() {
+  try {
+    makeAudioContext();
+    if (!ac) return null;
+    if (ac.state !== 'running') {
+      var p = ac.resume();
+      if (p && p.catch) p.catch(function () {});
+    }
+    return ac;
+  } catch (e) { return null; }
 }
 function playPcm(int16) {
   if (!int16 || int16.length === 0) return;
@@ -537,6 +557,7 @@ function playPcm(int16) {
       if (playhead < t || playhead > t + 1) playhead = t + 0.03;
       src.start(playhead);
       playhead += buf.duration;
+      audioBlocked = false;
       noteAudio();
     } catch (e) {
       audioError('Audio playback error: ' + (e && e.message ? e.message : e));
@@ -545,15 +566,18 @@ function playPcm(int16) {
   try {
     makeAudioContext();
     if (!ac) throw new Error('AudioContext unavailable');
-    if (ac.state === 'suspended') {
+    if (ac.state !== 'running') {
       var pr;
       try { pr = ac.resume(); }
       catch (e) { audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); return; }
       if (pr && pr.then) {
-        pr.then(start, function (e) { audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); });
+        pr.then(function () {
+          if (ac && ac.state === 'running') start();
+          else audioError('Audio blocked - tap Audio ON');
+        }, function (e) { audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); });
         return;
       }
-      if (ac.state === 'suspended') { audioError('Audio blocked - tap Audio ON'); return; }
+      if (ac.state !== 'running') { audioError('Audio blocked - tap Audio ON'); return; }
     }
     start();
   } catch (e) {
@@ -877,7 +901,6 @@ function handleLoc(m, nowArg) {
   }
   renderWhere(now);
   fences(lat, lng, dev, ts);
-  refreshNoteData();
   return true;
 }
 function keylogSort(rows) {
@@ -1179,7 +1202,13 @@ if (m.type === 'ack') {
   return;
 }
 if (m.type === 'status') { var deviceNote = statusNote(m); if (deviceNote) setStatus(deviceNote); return; }
-if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true))); return; }
+if (m.type === 'pcm') {
+  if (m.b64) {
+    if (!muted) playPcm(new Int16Array(b64(m.b64, true)));
+    else ensureAudioContext();
+  }
+  return;
+}
 if (m.type === 'photo') {
   setPhoto(m.b64, m.dev);
   if (B && B.saveB64) {
@@ -1362,7 +1391,7 @@ if (!m || typeof m !== 'object') return;
 if (m.__bin) {
   var dec = decodeBinary(new Uint8Array(b64(m.__bin)));
   if (dec.jpeg) { __frame(enc64(dec.jpeg)); return; }
-  if (muted) return;
+  if (muted) { ensureAudioContext(); return; }
   var pcm = pcmBytes(dec.pcm);
   if (pcm) playPcm(pcm);
   return;
@@ -1447,15 +1476,16 @@ function resumeAudio() {
   try {
     makeAudioContext();
     if (!ac) return Promise.reject(new Error('AudioContext unavailable'));
-    if (ac.state === 'suspended') {
+    if (ac.state !== 'running') {
       var p = ac.resume();
       if (p && p.then) return p;
-      if (ac.state === 'suspended') return Promise.reject(new Error('suspended'));
+      if (ac.state !== 'running') return Promise.reject(new Error('suspended'));
     }
     return Promise.resolve();
   } catch (e) { return Promise.reject(e); }
 }
 function audioToggle(seconds) {
+  try { makeAudioContext(); } catch (e) {}
   resumeAudio().then(function () {
     audioBlocked = false;
     listening = !listening;
@@ -1485,6 +1515,7 @@ document.getElementById('unlock').onclick = function () { audioToggle(300); };
 document.getElementById('mute').onclick = function () {
 muted = !muted;
 this.textContent = muted ? 'Unmute' : 'Mute';
+ensureAudioContext();
 if (ac) {
   try {
     var mp = muted ? ac.suspend() : ac.resume();
@@ -1589,7 +1620,17 @@ locLatest = null; last = null;
 persist(); renderAlerts(); renderLog(); renderClips(); renderWhere();
 setStatus('feed cleared');
 };
-document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
+var refreshTimer = null;
+document.getElementById('locBtn').onclick = function () {
+var start = frameCount;
+if (refreshTimer) clearTimeout(refreshTimer);
+setStatus('refreshing…');
+send({ type: 'cmd', cmd: 'dump' });
+refreshTimer = setTimeout(function () {
+  refreshTimer = null;
+  setStatus('refresh: ' + (frameCount - start) + ' frames in 5s');
+}, 5000);
+};
 document.getElementById('recentre').onclick = function () {
 var f = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
 if (!f || !map) { setStatus('no fix yet'); return; }
