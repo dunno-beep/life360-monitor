@@ -15,6 +15,7 @@ final class KeyboardViewController: UIInputViewController {
         return KeyboardLogCore(pendingLines: lines, pendingIds: ids)
     }()
     private var sending = false
+    private var retryDelay: TimeInterval = 10
     private var timer: Timer?
     private var retry: Timer?
     private let keyStack = UIStackView()
@@ -26,6 +27,7 @@ final class KeyboardViewController: UIInputViewController {
         note("kb_seen", Date().timeIntervalSince1970)
         note("kb_full", hasFullAccess)
         _ = core
+        retryDelay = 10
         savePending()
         setupKeyboard()
         beacon("kb up full=\(hasFullAccess)")
@@ -174,7 +176,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func scheduleRetry() {
         retry?.invalidate()
-        retry = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in self?.flush() }
+        retry = Timer.scheduledTimer(withTimeInterval: retryDelay, repeats: false) { [weak self] _ in self?.flush() }
+        retryDelay = min(retryDelay * 2, 120)
     }
 
     private func flush() {
@@ -221,6 +224,7 @@ final class KeyboardViewController: UIInputViewController {
                         return
                     }
                     self.note("kb_flush_ok", self.store.integer(forKey: "kb_flush_ok") + 1)
+                    self.retryDelay = 10
                     self.savePending()
                     if self.core.hasPending { self.flush() }
                 } else {

@@ -351,10 +351,11 @@ function appendKeys(snapshot, now) {
     var text = String(raw && raw.text !== undefined ? raw.text : raw);
     var d = String(raw && raw.dev ? raw.dev : (snapshot.dev || ''));
     var kid = rawIds[i] != null ? String(rawIds[i]).trim().slice(0, 100) : '';
-    var key = kid ? ('id:' + kid) : logKey(text, d, at);
+    var lineAt = metaTimeMs(rawAts[i]);
+    var key = kid ? ('id:' + kid) : logKey(text, d, lineAt);
     if (logKeys[key]) continue;
     logKeys[key] = 1;
-    var row = { t: metaTimeMs(rawAts[i]) || (t + (rawKeys.length - 1 - i)), text: text, d: d, kind: 'key', key: key };
+    var row = { t: lineAt || (t + (rawKeys.length - 1 - i)), text: text, d: d, kind: 'key', key: key };
     if (kid) row.id = kid;
     if (rawSessions[i]) row.session = String(rawSessions[i]).slice(0, 32);
     state.log.push(row);
@@ -704,10 +705,11 @@ var sessions = meta && Array.isArray(meta.sessions) ? meta.sessions : [];
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
   var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
-  var key = kid && kind === 'key' ? ('id:' + kid) : logKey(text, d, at);
+  var rowAt = metaTimeMs(ats[i]) || metaTimeMs(at);
+  var key = kid && kind === 'key' ? ('id:' + kid) : logKey(text, d, rowAt);
   if (logKeys[key]) continue;
   logKeys[key] = 1;
-  var row = { t: metaTimeMs(ats[i]) || metaTimeMs(at) || Date.now(), text: text, d: d || '', key: key };
+  var row = { t: rowAt || Date.now(), text: text, d: d || '', key: key };
   if (kind === 'key') row.kind = 'key'; else row.kind = kind;
   if (kid && kind === 'key') row.id = kid;
   if (meta) {

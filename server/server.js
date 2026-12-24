@@ -92,6 +92,8 @@ const state = { photo: null, gps: null, keys: [], keyIds: [], keyAts: [], keySes
 const last = [0n, 0n, 0n, 0n];
 const seenIds = new Set();
 const seenOrder = [];
+const keySeen = new Set();
+const keySeenOrder = [];
 
 let downCount = 0n;
 try {
@@ -114,6 +116,7 @@ try {
   while (state.keyAts.length < state.keys.length) state.keyAts.push(0);
   while (state.keySessions.length < state.keys.length) state.keySessions.push('');
   state.keyIds = state.keyIds.slice(0, state.keys.length);
+  for (const id of state.keyIds) if (id) { keySeen.add(id); keySeenOrder.push(id); }
   state.keyAts = state.keyAts.slice(0, state.keys.length);
   state.keySessions = state.keySessions.slice(0, state.keys.length);
   if (s && Array.isArray(s.hist)) state.hist = normHistRows(s.hist);
@@ -127,6 +130,13 @@ try {
       if (typeof id !== 'string' || !id || seenIds.has(id)) continue;
       seenIds.add(id); seenOrder.push(id);
       if (seenOrder.length > 2000) seenIds.delete(seenOrder.shift());
+    }
+  }
+  if (s && Array.isArray(s.keySeen)) {
+    for (const id of s.keySeen) {
+      if (typeof id !== 'string' || !id || keySeen.has(id)) continue;
+      keySeen.add(id); keySeenOrder.push(id);
+      if (keySeenOrder.length > 20000) keySeen.delete(keySeenOrder.shift());
     }
   }
 } catch {}
@@ -178,7 +188,7 @@ const saveDown = () => {
       downCount: downCount.toString(), last: last.map(String), settings: state.settings,
       clips: state.clips, alerts: state.alerts.slice(0, 200), gps: state.gps, photo: state.photo,
       keys: state.keys, keyIds: state.keyIds, keyAts: state.keyAts, keySessions: state.keySessions,
-      hist: state.hist.slice(-500), health: state.health, seenIds: seenOrder.slice(-2000), pair: state.pair
+      hist: state.hist.slice(-500), health: state.health, seenIds: seenOrder.slice(-2000), keySeen: keySeenOrder.slice(-20000), pair: state.pair
     }));
     fs.renameSync(tmp, STATE_FILE);
   } catch { try { fs.unlinkSync(tmp); } catch {} }
@@ -208,6 +218,14 @@ const firstSeen = (id) => {
   if (seenOrder.length > 2000) seenIds.delete(seenOrder.shift());
   return true;
 };
+const firstSeenKey = (id) => {
+  if (!id) return true;
+  if (keySeen.has(id)) return false;
+  keySeen.add(id);
+  keySeenOrder.push(id);
+  if (keySeenOrder.length > 20000) keySeen.delete(keySeenOrder.shift());
+  return true;
+};
 let keySeq = 0;
 const newKeyId = () => 'srv-' + Date.now().toString(36) + '-' + (++keySeq).toString(36);
 const keyTimeMs = (v, fallback) => {
@@ -216,19 +234,27 @@ const keyTimeMs = (v, fallback) => {
   return n < 1e11 ? Math.round(n * 1000) : Math.round(n);
 };
 const keyLines = (rawLines, rawIds, rawAts, rawSessions, nowMs) => {
-  const lines = Array.isArray(rawLines) ? rawLines.map(String).slice(0, 50) : [];
+  const lines = Array.isArray(rawLines) ? rawLines.map(String).slice(0, 500) : [];
   const ids = Array.isArray(rawIds) ? rawIds : [];
   const ats = Array.isArray(rawAts) ? rawAts : [];
   const sessions = Array.isArray(rawSessions) ? rawSessions : [];
+  const idsGiven = Array.isArray(rawIds) && rawIds.length > 0;
+  const idsComplete = idsGiven && rawIds.length >= lines.length;
   const fallbackAt = Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now();
   const out = [], outIds = [], outAts = [], outSessions = [];
   let touched = false;
   for (let i = 0; i < lines.length; i++) {
-    const lid = typeof ids[i] === 'string' ? ids[i].trim().slice(0, 100) : '';
+    const lid = idsComplete && typeof rawIds[i] === 'string'
+      ? rawIds[i].trim().slice(0, 100) : '';
     let id = lid;
     if (lid) {
       touched = true;
-      if (!firstSeen('k:' + lid)) continue;
+      if (!firstSeenKey(lid)) continue;
+    } else if (idsGiven) {
+      // partial id array: mint deterministically so a retry reproduces it
+      id = 'h-' + crypto.createHash('sha1')
+        .update(lid + '|' + String(ats[i] ?? '') + '|' + lines[i]).digest('hex').slice(0, 16);
+      if (!firstSeenKey(id)) continue;
     } else {
       id = newKeyId();
     }
@@ -444,10 +470,16 @@ app.all('/keys', (req, res, next) => {
 
 app.post('/keys', express.json({ limit: '256kb' }), (req, res) => {
   if (!constEq(httpToken(req), DEVICE)) return res.status(403).end();
-  const rawLines = Array.isArray(req.body?.lines) ? req.body.lines.map(String).slice(0, 50) : [];
+  const rawLines = Array.isArray(req.body?.lines) ? req.body.lines.map(String).slice(0, 500) : [];
   if (!rawLines.length) return res.status(204).end();
   const filtered = keyLines(rawLines, req.body?.lineIds || req.body?.ids,
     req.body?.ats || req.body?.times, req.body?.sessions, Date.now());
+  const reqId = typeof req.body?.id === 'string' ? req.body.id : '';
+  if (reqId && !filtered.lines.length && rawLines.length) {
+    diag.unshift({ at: Math.floor(Date.now() / 1000),
+                   line: 'keys dup batch req=' + reqId.slice(0, 36) + ' n=' + rawLines.length });
+    if (diag.length > 200) diag.pop();
+  }
   const lines = filtered.lines;
   const ids = filtered.ids;
   if (filtered.touched || !lines.length) bumpSave();

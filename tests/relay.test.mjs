@@ -640,3 +640,81 @@ test('mock agent responds to cmd dump with loc, keys, and clip within 5 s', asyn
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+async function postKeys(relay, body) {
+  return fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+}
+async function exportKeys(relay) {
+  const r = await fetch(`http://127.0.0.1:${relay.port}/export?t=${VIEWER}`);
+  assert.equal(r.status, 200);
+  return r.json();
+}
+
+test('keylog id dedupe: same lineIds batch stores once and persists keySeen separately', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { id: 'batch-1', lines: ['same-a', 'same-b'], lineIds: ['same-1', 'same-2'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x === 'same-a').length, 1);
+    assert.equal(keys.filter(x => x === 'same-b').length, 1);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog id dedupe handles more than 500 lineIds', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const lines = Array.from({ length: 501 }, (_, i) => 'long-' + i);
+    const lineIds = lines.map((_, i) => 'longid-' + i);
+    assert.equal((await postKeys(relay, { lines, lineIds })).status, 200);
+    assert.equal((await postKeys(relay, { lines, lineIds })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x.startsWith('long-')).length, 500);
+    assert.equal(new Set(keys.filter(x => x.startsWith('long-'))).size, 500);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog without lineIds stores duplicate retry twice (legacy path)', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    assert.equal((await postKeys(relay, { lines: ['legacy-dup'] })).status, 200);
+    assert.equal((await postKeys(relay, { lines: ['legacy-dup'] })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x === 'legacy-dup').length, 2);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog partial lineIds array deterministically dedupes retries', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { lines: ['partial-a', 'partial-b', 'partial-c'], lineIds: ['only-one'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x.startsWith('partial-')).length, 3);
+    assert.equal(new Set(keys.filter(x => x.startsWith('partial-'))).size, 3);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog dedupe survives 2500 later ids and does not resurrect batch 1', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const make = (prefix, from) => ({ lines: Array.from({ length: 500 }, (_, i) => prefix + '-' + (from + i)),
+      lineIds: Array.from({ length: 500 }, (_, i) => prefix + '-id-' + (from + i)) });
+    const first = make('old', 0);
+    assert.equal((await postKeys(relay, first)).status, 200);
+    for (let b = 1; b < 5; b++) assert.equal((await postKeys(relay, make('new', b * 500))).status, 200);
+    assert.equal((await postKeys(relay, first)).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 2000);
+    assert.equal(keys.filter(x => x.startsWith('old-')).length, 0);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});

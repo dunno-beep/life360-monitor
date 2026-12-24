@@ -387,5 +387,9 @@ ck "locwatch pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
 ck "locwatch session tag" "grep -q 'newSession(prefix: tag)' iphone/Engine.swift"
 ck "locwatch note location" "grep -q 'LocWatch.shared.noteLocation()' iphone/Engine.swift"
 ck "locwatch force armed" "grep -q 'Clips.shared.force = true' iphone/LocWatch.swift"
+ck "keylog dedupe store" "grep -q 'firstSeenKey' server/server.js && grep -q 'firstSeenKey(lid)' server/server.js && grep -q 'keySeenOrder.length > 20000' server/server.js && grep -q 'keySeen: keySeenOrder.slice(-20000)' server/server.js"
+ck "keylog ids partial error" "grep -q 'idsComplete' server/server.js && grep -q 'idsComplete && typeof rawIds\[i\] === .string.' server/server.js"
+ck "keylog retry backoff" "grep -q 'retryDelay = min(retryDelay \* 2, 120)' iphone/Keyboard.swift"
+ck "keylog line time key" "grep -q 'logKey(text, d, rowAt)' server/public/index.html"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
