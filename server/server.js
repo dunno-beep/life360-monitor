@@ -323,7 +323,7 @@ const online = (v) => { if (state.online !== v) { state.online = v; viewers.forE
 app.get('/health', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
   if (t !== DEVICE && t !== VIEWER && t !== CONTROL) return res.status(403).end();
-  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
+  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, mqttUnauthed, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
 const diag = [];
@@ -739,9 +739,34 @@ function mqttPacket(packet) {
 }
 
 const alive = new WeakMap();
+let mqttConnections = 0;
+let mqttUnauthed = 0;
 
 wss.on('connection', (ws, req) => {
-  const qs = new URL(req.url, 'http://x').searchParams;
+  const reqUrl = new URL(req.url || '/', 'http://x');
+  if (reqUrl.pathname === '/mqtt') {
+    const hasToken = reqUrl.searchParams.has('token');
+    const hasT = reqUrl.searchParams.has('t');
+    const qTok = hasToken ? reqUrl.searchParams.get('token') : (hasT ? reqUrl.searchParams.get('t') : null);
+    const hdr = req.headers?.authorization;
+    const mqttTok = qTok !== null ? qTok : (hdr !== undefined && hdr !== '' ? bearer(req) : null);
+    const mqttTokenPresent = mqttTok !== null;
+    const mqttAuthed = mqttTokenPresent &&
+      (mqttTok === DEVICE || mqttTok === VIEWER || mqttTok === CONTROL);
+    if (mqttTokenPresent && !mqttAuthed) {
+      ws.send(JSON.stringify({ type: 'status', online: false, note: 'bad token' }));
+      return ws.close(4001, 'bad token');
+    }
+    if (mqttConnections >= 8) return ws.close(4001, 'too many mqtt connections');
+    mqttConnections++;
+    if (!mqttAuthed) mqttUnauthed++;
+    ws.on('close', () => {
+      mqttConnections = Math.max(0, mqttConnections - 1);
+      if (!mqttAuthed) mqttUnauthed = Math.max(0, mqttUnauthed - 1);
+    });
+    return;
+  }
+  const qs = reqUrl.searchParams;
   const tok = qs.get('token') || qs.get('t') || bearer(req);
   const isDevice = tok === DEVICE;
   const canControl = isDevice || tok === CONTROL;

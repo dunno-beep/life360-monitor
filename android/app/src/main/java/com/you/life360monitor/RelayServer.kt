@@ -41,6 +41,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
     private val mqttClients = java.util.concurrent.CopyOnWriteArraySet<MqttClient>()
+    private val mqttUnauthed = java.util.concurrent.atomic.AtomicInteger(0)
     var downFallback: ((String) -> Boolean)? = null
     var onSettingsChanged: (() -> Unit)? = null
 
@@ -315,6 +316,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("alerts", synchronized(lock) { alerts.size })
             .put("broker", if (externalBrokerEnabled()) "external" else "embedded")
             .put("mqttClients", mqttClients.size)
+            .put("mqttUnauthed", mqttUnauthed.get())
             .put("tls", "off")
             .put("certAge", -1)
             .toString()
@@ -737,7 +739,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (!localOrTailnet(handshake.remoteIpAddress)) return Client(handshake, false, false, false)
         if (handshake.uri == "/mqtt") {
             if (!tailnetOrLoopback(handshake.remoteIpAddress)) return Client(handshake, false, false, false)
-            return MqttClient(handshake)
+            val mqttTok = handshake.parameters["token"]?.firstOrNull() ?: handshake.parameters["t"]?.firstOrNull() ?: bearer(handshake)
+            val mqttAuthed = mqttTok != null && (constEq(mqttTok, BuildConfig.TOKEN) || constEq(mqttTok, BuildConfig.VIEWER) || constEq(mqttTok, BuildConfig.CONTROL))
+            val okMqtt = mqttTok == null || mqttAuthed
+            return MqttClient(handshake, okMqtt, mqttAuthed)
         }
         val tok = handshake.parameters["token"]?.firstOrNull() ?: handshake.parameters["t"]?.firstOrNull() ?: bearer(handshake)
         if (tok == null) return Client(handshake, false, false, false)
@@ -745,18 +750,30 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return Client(handshake, isDevice, isDevice || constEq(tok, BuildConfig.VIEWER) || constEq(tok, BuildConfig.CONTROL), isDevice || constEq(tok, BuildConfig.CONTROL))
     }
 
-    inner class MqttClient(hs: NanoHTTPD.IHTTPSession) : WebSocket(hs) {
+    inner class MqttClient(hs: NanoHTTPD.IHTTPSession, private val okTok: Boolean, private val authed: Boolean) : WebSocket(hs) {
         private val topics = java.util.concurrent.CopyOnWriteArraySet<String>()
         private var rx = ByteArray(0)
+        private var unauthedCounted = false
 
         fun subscribed(topic: String): Boolean = topics.contains(topic)
         fun sendMqttBytes(b: ByteArray) {
             try { sendFrame(WebSocketFrame(WebSocketFrame.OpCode.Binary, true, b)) } catch (e: IOException) {}
         }
 
-        override fun onOpen() { mqttClients.add(this) }
-        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { mqttClients.remove(this) }
-        override fun onException(e: IOException) { mqttClients.remove(this) }
+        override fun onOpen() {
+            if (!okTok) { close(WebSocketFrame.CloseCode.PolicyViolation, "bad token", false); return }
+            if (mqttClients.size >= 8) { close(WebSocketFrame.CloseCode.PolicyViolation, "too many mqtt clients", false); return }
+            mqttClients.add(this)
+            if (!authed) { unauthedCounted = true; mqttUnauthed.incrementAndGet() }
+        }
+
+        @Synchronized private fun release() {
+            mqttClients.remove(this)
+            if (unauthedCounted) { unauthedCounted = false; mqttUnauthed.decrementAndGet() }
+        }
+
+        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { release() }
+        override fun onException(e: IOException) { release() }
         override fun onPong(p: WebSocketFrame) {}
 
         override fun onMessage(frame: WebSocketFrame) {
