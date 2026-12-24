@@ -54,11 +54,17 @@ jobs:
           name: Monitor-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
       - name: publish
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/audit/pass-3')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
+          prev=$(gh release download latest -p version.txt -O - 2>/dev/null | tr -dc '0-9' || true)
+          cur="${{ github.run_number }}"
+          if [ -n "$prev" ] && [ "$cur" -le "$prev" ]; then
+            echo "publish skipped: run $cur <= published $prev"; exit 0
+          fi
+          echo "publishing $cur (previous $prev)"
           cp android/app/build/outputs/apk/debug/app-debug.apk life360-monitor.apk
           sha256sum life360-monitor.apk | cut -d' ' -f1 > life360-monitor.apk.sha256
           gh release upload latest life360-monitor.apk --clobber

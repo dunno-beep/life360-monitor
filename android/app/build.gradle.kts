@@ -11,6 +11,7 @@ android {
         applicationId = "com.you.life360monitor"
         minSdk = 26
         targetSdk = 33
+        // Overwritten on every CI build from github.run_number. Local value only.
         versionCode = 300
         versionName = "1.0"
         buildConfigField("String", "RELAY", "\"100.94.117.23:8080\"")

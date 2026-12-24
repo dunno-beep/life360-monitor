@@ -397,5 +397,9 @@ ck "android pending push buffer" "grep -q 'pendingPush.addLast(json)' android/ap
 ck "android boot package replaced" "grep -q 'ACTION_MY_PACKAGE_REPLACED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt"
 ck "android activity keeps relay" "grep -q 'Relay deliberately outlives the Activity' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "android boot permission" "grep -q 'RECEIVE_BOOT_COMPLETED' android/app/src/main/AndroidManifest.xml"
+ck "ci publish working branch" "grep -q 'refs/heads/audit/pass-3' .github/workflows/android.yml"
+ck "ci refuse stale publish" "grep -q 'publish skipped: run' .github/workflows/android.yml"
+ck "gradle versionCode comment" "grep -q 'Overwritten on every CI build' android/app/build.gradle.kts"
+ck "legacy update numeric compare" "grep -q 'mineN != null && remoteN != null' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
