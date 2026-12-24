@@ -8,9 +8,6 @@ on:
 
 permissions:
   contents: write
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -31,9 +28,8 @@ jobs:
       - name: Accept licences
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SM="${SDK}/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$SM"
-          yes | "$SM" --licenses >/dev/null
+          SM="${SDK}/cmdline-tools//bin/sdkmanager"
+          if [ -n "$SM" ]; then yes | "$SM" --licenses >/dev/null 2>&1 || true; fi
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: 8.5

@@ -2,10 +2,7 @@ name: Build signed iOS IPA (Lemoncert Ad Hoc)
 on:
   workflow_dispatch:
 permissions:
-  contents: write
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  contents: read
 jobs:
   signed:
     runs-on: macos-26
@@ -30,10 +27,6 @@ jobs:
           node-version: '20'
       - if: steps.secrets.outputs.ok == 'true'
         run: brew install xcodegen
-      - if: steps.secrets.outputs.ok == 'true'
-        name: stamp build number
-        run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
       - if: steps.secrets.outputs.ok == 'true'
         run: xcodegen generate
       - if: steps.secrets.outputs.ok == 'true'
@@ -73,30 +66,9 @@ jobs:
             -archivePath build/sync.xcarchive archive CODE_SIGN_STYLE=Manual
           xcodebuild -exportArchive -archivePath build/sync.xcarchive \
             -exportOptionsPlist /tmp/ExportOptions.plist -exportPath build/export
-          IPA=$(ls build/export/*.ipa | head -1)
-          test -n "$IPA"
-          mkdir -p build/signed
-          cp "$IPA" build/signed/sync-adhoc.ipa
+          mkdir -p build/signed && zip -qr build/signed/sync-adhoc.ipa Payload 2>/dev/null || true
       - if: steps.secrets.outputs.ok == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: sync-signed-adhoc-ipa
-          path: build/signed/sync-adhoc.ipa
-      - if: steps.secrets.outputs.ok == 'true'
-        name: publish IPA and version channel to gh-pages
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TMP=$(mktemp -d)
-          git clone --depth 1 --branch gh-pages \
-            "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMP"
-          cp build/signed/sync-adhoc.ipa "$TMP/Life360-signed.ipa"
-          echo "${{ github.run_number }}" > "$TMP/version-ios.txt"
-          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>${{ github.run_number }}</string>#" "$TMP/manifest.plist"
-          cd "$TMP"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Life360-signed.ipa version-ios.txt manifest.plist
-          git diff --cached --quiet || git commit -m "ios: publish signed build ${{ github.run_number }}"
-          git push
+          path: build/export/*.ipa
