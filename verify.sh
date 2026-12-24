@@ -322,7 +322,7 @@ ck "dashboard clip save failure" "grep -q 'save failed' server/public/index.html
 ck "swift harness present" "test -s tests/swift/main.swift && grep -q 'swiftc iphone/TransportCore.swift' .github/workflows/ios.yml"
 ck "android junit present" "test -s android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'gradle testDebugUnitTest' .github/workflows/android.yml"
 ck "protocol e2e test" "test -s tests/e2e.test.mjs && test -s tests/startup.test.mjs"
-ck "clip close guarded" "grep -q 'if #available(iOS 18.0, \*) { try? file?.close() }' iphone/Engine.swift"
+ck "clip close guarded" "grep -q 'try? file?.close()' iphone/Engine.swift"
 ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift"
 ck "keyboard single capture path" "grep -q 'func insertText(_ text: String)' iphone/Keyboard.swift"
 ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
@@ -401,5 +401,10 @@ ck "ci publish working branch" "grep -q 'refs/heads/audit/pass-3' .github/workfl
 ck "ci refuse stale publish" "grep -q 'publish skipped: run' .github/workflows/android.yml"
 ck "gradle versionCode comment" "grep -q 'Overwritten on every CI build' android/app/build.gradle.kts"
 ck "legacy update numeric compare" "grep -q 'mineN != null && remoteN != null' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
+ck "ios audio engine reset" "grep -q 'engine.reset()' iphone/Engine.swift && grep -q 'self.engine.reset()' iphone/Engine.swift && grep -q 'self.engine.prepare()' iphone/Engine.swift"
+ck "ios clip duration samples" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swift"
+ck "ios mic retry bounded" "grep -q 'micRetries < 6' iphone/Engine.swift"
+ck "ios clip writer sync close" "grep -q 'try? file?.close()' iphone/Engine.swift"
+ck "ios disarm removes tap before stop" "awk '/func releaseSessionForDisarm/,/^    }/' iphone/Engine.swift | grep -n 'removeTap\|engine.stop()' | head -2 | awk -F: 'NR==1&&\$1<999{print}' | grep -q 'removeTap'"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

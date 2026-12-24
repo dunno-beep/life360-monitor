@@ -387,15 +387,13 @@ final class Clips {
     }
 
     private func closeWriter() {
-        // AVAudioFile.close() is iOS 18+. On 17 the deinit finalizes the RIFF header,
-        // so dropping the last reference is the close. Both must run before the read.
-        if #available(iOS 18.0, *) { try? file?.close() }
+        try? file?.close()
         file = nil
     }
 
     private func end() {
         guard let u = url, let s = started else { return }
-        let dur = Date().timeIntervalSince(s)
+        let wall = Date().timeIntervalSince(s)
         let count = framesWritten
         let need = Int(Settings.shared.clipMinSeconds * 16000)
         closeWriter()
@@ -403,11 +401,12 @@ final class Clips {
         let data = try? Data(contentsOf: u)
         let wavOk = data.map(MediaValidation.isWAV) ?? false
         guard count >= need, let d = data, wavOk else {
-            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", dur))")
+            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", wall))")
             try? FileManager.default.removeItem(at: u)
             if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
             return
         }
+        let dur = Double(count) / 16_000.0
         Diag.log("clip end frames=\(count) bytes=\(d.count) dur=\(String(format: "%.2f", dur))")
         recordSession(dur)
         upload(u, seconds: dur)
@@ -482,6 +481,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let camQ = DispatchQueue(label: "cam")
     private let micSessionQ = DispatchQueue(label: "monitor.mic.session")
     private var micStartToken = 0
+    private var micRetries = 0
     private var micStarting = false
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
@@ -566,10 +566,12 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func releaseSessionForDisarm(reassert: Bool = true) {
         micStartToken += 1
+        micRetries = 0
         micStarting = false
         let wasRunning = engine.isRunning || tapInstalled
-        if engine.isRunning { engine.stop() }
         if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+        if engine.isRunning { engine.stop() }
+        engine.reset()
         silence?.stop(); silence = nil
         keepAliveSuppressedUntil = SessionReleaseCore.suppressedUntil(at: Date().timeIntervalSince1970)
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
@@ -674,7 +676,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     guard activated else {
                         HealthMon.fail(.mic, "Microphone unavailable: session activation failed")
                         Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                        guard self.micRetries < 6 else { return }
+                        self.micRetries += 1
+                        let wait = min(2.0 * Double(self.micRetries), 20.0)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                             guard let self, self.micStartToken == token, !self.engine.isRunning else { return }
                             self.setMic(true)
                         }
@@ -691,6 +696,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         }
                         guard fmt.sampleRate == self.session.sampleRate else {
                             HealthMon.fail(.mic, "Microphone format mismatch \(fmt.sampleRate) vs \(self.session.sampleRate)")
+                            if self.micRetries < 6 {
+                                self.micRetries += 1
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                                    guard let self, self.micStartToken == token, !self.engine.isRunning else { return }
+                                    self.setMic(true)
+                                }
+                            }
                             return
                         }
                         Clips.shared.prepare(fmt)
@@ -715,6 +727,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     }
                     Diag.log("mic step start")
                     AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
+                    self.engine.reset()
+                    self.engine.prepare()
                     do { try self.engine.start() } catch {
                         if self.tapInstalled {
                             self.engine.inputNode.removeTap(onBus: 0)
@@ -734,6 +748,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         return
                     }
                     AudioStateTrace.log("engine-running", "callHold=\(MicGate.shared.callHold) route=\(self.session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))")
+                    self.micRetries = 0
                     Relay.shared.sendJSON(["type": "mic", "on": true])
                 }
             }
@@ -742,8 +757,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             micStarting = false
             guard engine.isRunning || tapInstalled else { return }
             AudioStateTrace.log("engine-stop", "callHold=\(MicGate.shared.callHold)")
-            engine.stop()
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+            engine.stop()
+            engine.reset()
             Clips.shared.flush()
             silence?.stop(); silence = nil
             try? session.setActive(false, options: .notifyOthersOnDeactivation)
