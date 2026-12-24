@@ -324,5 +324,6 @@ ck "clip close guarded" "grep -q 'if #available(iOS 18.0, \*) { try? file?.close
 ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift"
 ck "keyboard single capture path" "grep -q 'func insertText(_ text: String)' iphone/Keyboard.swift"
 ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
+ck "refresh dump keylog" "grep -q \"cmd: 'dump'\" server/public/index.html && grep -q 'func dumpKeylogBacklog' iphone/Modules.swift && grep -q 'case .dump.:' iphone/Relay.swift && grep -q 'func dumpNow' iphone/Engine.swift && grep -q 'UserDefaults(suiteName: Config.appGroup)' iphone/Keyboard.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

@@ -290,6 +290,16 @@ final class Modules {
         HealthMon.ok(.health)
     }
 
+    func dumpKeylogBacklog() {
+        let g = UserDefaults(suiteName: Config.appGroup) ?? .standard
+        let lines = g.stringArray(forKey: "kb_pending") ?? []
+        let ids = g.stringArray(forKey: "kb_pending_ids") ?? []
+        guard !lines.isEmpty else { return }
+        var outIds: [String] = []
+        for i in 0..<lines.count { outIds.append(i < ids.count && !ids[i].isEmpty ? ids[i] : UUID().uuidString) }
+        Relay.shared.sendJSON(["type": "keys", "lines": lines, "lineIds": outIds], log: false)
+    }
+
     private func keylog() {
         let d = UserDefaults(suiteName: Config.appGroup) ?? .standard
         let shared = UserDefaults(suiteName: Config.appGroup) != nil

@@ -171,6 +171,9 @@ final class KeyboardViewController: UIInputViewController {
     private func savePending() {
         store.set(pending, forKey: pendingKey)
         store.set(pendingIds, forKey: pendingIdsKey)
+        let g = UserDefaults(suiteName: Config.appGroup)
+        g?.set(pending, forKey: pendingKey)
+        g?.set(pendingIds, forKey: pendingIdsKey)
     }
 
     private func scheduleRetry() {

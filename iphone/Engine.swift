@@ -752,6 +752,27 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
+    func dumpNow() {
+        Diag.log("cmd dump")
+        if let l = location.location {
+            Relay.shared.sendJSON(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
+                                   "t": Date().timeIntervalSince1970])
+        } else {
+            locateNow()
+        }
+        Modules.shared.dumpKeylogBacklog()
+        Clips.shared.flush()
+        Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
+        Relay.shared.sendJSON(["type": "settings", "values": Settings.shared.snapshot as [String: Any],
+                               "micMode": MicGate.shared.mode.rawValue,
+                               "keywords": Settings.shared.keywords,
+                               "geofences": Settings.shared.geofences,
+                               "clipRetentionDays": Settings.shared.clipRetentionDays,
+                               "clipMaxSeconds": Settings.shared.clipMaxSeconds,
+                               "clipMinSeconds": Settings.shared.clipMinSeconds], log: false)
+        snap()
+    }
+
     func locateNow() {
         guard Settings.shared.isOn(.location) else { return }
         location.desiredAccuracy = kCLLocationAccuracyBest

@@ -608,19 +608,22 @@ if (dup) return;
 state.alerts.unshift(a);
 trim(); persist(); renderAlerts();
 }
-function addLog(lines, d) {
+function addLog(lines, d, meta) {
 if (!lines) return;
 var arr = Array.isArray(lines) ? lines : String(lines).split('\n');
+var ids = meta && Array.isArray(meta.lineIds) ? meta.lineIds : [];
 var recent = state.log.slice(-400);
 for (var i = 0; i < arr.length; i++) {
   var text = String(arr[i]);
+  var kid = ids[i] != null ? String(ids[i]).trim().slice(0, 100) : '';
   var from = Math.max(0, recent.length - 20);
   var dup = false;
   for (var j = from; j < recent.length; j++) {
-    if (recent[j] && recent[j].text === text) { dup = true; break; }
+    if (recent[j] && ((kid && recent[j].id === kid) || recent[j].text === text)) { dup = true; break; }
   }
   if (dup) continue;
   var row = { t: Date.now(), text: text, d: d || '' };
+  if (kid) row.id = kid;
   state.log.push(row);
   recent.push(row);
   if (recent.length > 400) recent.shift();
@@ -683,7 +686,7 @@ applySettings(m.settings || {});
 setPhoto(m.photo, m.dev);
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
 if (Array.isArray(m.clips)) mergeClips(m.clips);
-if (m.keys) addLog(m.keys, m.dev);
+if (m.keys) addLog(m.keys, m.dev, m);
 if (Array.isArray(m.hist)) {
   var added = mergeHistRows(m.hist);
   added.forEach(function (r) { addLog(hhmm((r.t || 0) * 1000) + '  ' + (r.type || '?') + (r.reason ? ' - ' + r.reason : '') + (r.title ? ' - ' + r.title : ''), r.dev || m.dev); });
@@ -691,7 +694,7 @@ if (Array.isArray(m.hist)) {
 if (m.gps || m.loc) { var g = m.gps || m.loc; if (g.lat !== undefined) { var lng = g.lng !== undefined ? g.lng : g.lon; if (lng !== undefined) handle({ type: 'loc', lat: g.lat, lng: lng, dev: m.dev }); } }
 return;
 }
-if (m.type === 'keys') { addLog(m.lines, m.dev); return; }
+if (m.type === 'keys') { addLog(m.lines, m.dev, m); return; }
 if (m.type === 'alert') { addAlert((m.title || '') + (m.reason ? ' - ' + m.reason : ''), m.dev, m.ok === false ? 'err' : 'ok', m.at ? m.at * 1000 : 0, { session: m.session, feature: m.feature, id: m.id }); return; }
 if (m.type === 'clip') { addClip(m); return; }
 if (m.type === 'loc') {
@@ -724,7 +727,7 @@ return;
 }
 if (m.type === 'boot') {
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
-if (m.keys) addLog(m.keys, m.dev);
+if (m.keys) addLog(m.keys, m.dev, m);
 }
 if (m.type === 'ocr') { addLog('screen: ' + (m.lines || []).join(' | '), m.dev); return; }
 if (m.type === 'relayStatus') {
@@ -949,6 +952,7 @@ document.getElementById('locBtn').onclick = function () { act('locate', { type: 
 document.getElementById('refreshBtn').onclick = function () {
   setStatus('refreshing…');
   send({ type: 'cmd', cmd: 'locate' });
+  send({ type: 'cmd', cmd: 'dump' });
   send({ type: 'cmd', cmd: 'hist' });
   send({ type: 'cmd', cmd: 'state' });
   send({ type: 'cmd', cmd: 'snap' });
