@@ -166,6 +166,7 @@ final class KeyboardViewController: UIInputViewController {
         if let json = core.encodedState() {
             store.set(json, forKey: pendingKey)
             store.removeObject(forKey: pendingIdsKey)
+            UserDefaults(suiteName: Config.appGroup)?.set(json, forKey: pendingKey)
         } else {
             note("kb_gap", "keylog-gap storage-full")
         }

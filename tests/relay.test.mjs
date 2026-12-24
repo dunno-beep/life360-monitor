@@ -596,3 +596,47 @@ test('device connect settings sync is marked non-authoritative for iPhone callRe
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
 });
+
+test('mock agent responds to cmd dump with loc, keys, and clip within 5 s', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  let agent;
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    const control = await connect(relay.port, CONTROL);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    agent = spawn(process.execPath, [
+      path.join(ROOT, 'tools/mock-agent/index.mjs'), '--host', '127.0.0.1', '--port', String(relay.port),
+      '--token', DEVICE, '--duration', '4', '--rate', '1500', '--state', path.join(dirs.base, 'mock-state.json')
+    ], { cwd: ROOT, env: { ...process.env, DEVICE_TOKEN: DEVICE }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    agent.stdout.on('data', d => { out += d.toString(); });
+    agent.stderr.on('data', d => { err += d.toString(); });
+    const exited = new Promise(resolve => agent.once('exit', resolve));
+    const deadline = Date.now() + 3000;
+    let connected = false;
+    while (Date.now() < deadline) {
+      const h = await (await fetch(`http://127.0.0.1:${relay.port}/health?t=${VIEWER}`)).json();
+      if (h.device) { connected = true; break; }
+      await new Promise(r => setTimeout(r, 25));
+    }
+    assert.equal(connected, true, 'mock agent connected');
+    control.ws.send(JSON.stringify({ type: 'cmd', cmd: 'dump' }));
+    await waitFor(() => viewer.messages.find(m => m.type === 'loc' && m.dev === 'mock-agent'), 'dump loc', 5000);
+    const keys = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.dev === 'mock-agent'), 'dump keys', 5000);
+    const clip = await waitFor(() => viewer.messages.find(m => m.type === 'clip' && m.name === 'mock-dump.wav'), 'dump clip', 5000);
+    assert.ok(keys.lineIds.includes('dump-key-1'));
+    assert.equal(clip.session, 'mock-dump');
+    const code = await exited;
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(code, 0, err);
+    const summary = JSON.parse(out);
+    assert.equal(summary.ok, true);
+    assert.deepEqual(summary.protocolViolations, []);
+    viewer.ws.close(); control.ws.close();
+  } finally {
+    if (agent && agent.exitCode === null) agent.kill('SIGKILL');
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});

@@ -4655,3 +4655,31 @@ index c768a42..0d2ea71 100755
  verify.sh                                          |    6 +-
  17 files changed, 3290 insertions(+), 679 deletions(-)
 ```
+
+## Audit hardening pass — 2026-12-24
+
+### Phase 1 evidence / triage
+- `git status --short`: 11 modified app/dashboard/test/mock files.
+- `node --test tests/*.test.mjs`: fail 0 (baseline 64 passed; final 65 passed).
+- `./verify.sh`: `FAIL all dashboard copies match`, `FAIL dashboard copies match` -> **T4 MD5 DRIFT**.
+- `md5sum`: server copy `7e5405b...`, Android copies `135eb9c...` -> copies drifted after dashboard edits.
+- Port `8080/18080`: no listener output; `ss` netlink unavailable in Termux.
+- `refreshNoteData`: call existed at `handleLoc` with no definition -> T7 fixed by defining it.
+
+### Fixes
+- **T4 / FIX-C:** ran `./build.sh`; all three index copies now `7e5405b94c3e276f23aa947f19072f5f`; `ALL GOOD`.
+- **T7 / FIX-R:** defined `refreshNoteData(nowArg)` beside `renderWhere`; refreshes `#where` and arrival strip safely when no fix; `handleLoc` passes `now` through so the where line is not overwritten with wall-clock staleness. Regression test `loc frame updates where text and leaves error strip hidden` asserts text and hidden error strip. Negative check deleting the definition: test failed `✖ loc frame updates where text and leaves error strip hidden`; restored `✔`.
+- **F2 / Refresh dump:** `#locBtn` renamed `Refresh`; click sends `{type:'cmd', cmd:'dump'}`, shows `refreshing…`, then `refresh: N frames in 5s`. iPhone handles `dump` in `Relay.swift` -> `Engine.dumpNow()` emitting current location, keylog backlog, queued clips, diag, hist/settings and fresh photo; mock agent responds to `cmd: dump` with loc/keys/clip. Test `mock agent responds to cmd dump with loc, keys, and clip within 5 s` passed. Older clients still use `default: break`.
+- **F4:** removed duplicate `var histRows` and duplicate `trim` definition.
+
+### F3 pagehide verification
+`pagehide` firing in the Android WebView on background: **unverified** — no working device/adb runtime check was available. No code change made.
+
+### Final acceptance
+```text
+A1: ℹ tests 65, ℹ pass 65, ℹ fail 0
+A2: ALL GOOD
+A3: synced 3 copies from server/public
+A4: mock_exit=0, protocolViolations []
+```
+Blocked: hardware/WebView `pagehide` and live keylog Full Access check (no iPhone/adb).

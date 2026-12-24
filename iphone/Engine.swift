@@ -955,6 +955,20 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         location.requestLocation()
     }
 
+    func dumpNow() {
+        Diag.log("cmd dump")
+        if let l = location.location {
+            Relay.shared.sendJSON(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
+                                   "t": Date().timeIntervalSince1970])
+        } else { locateNow() }
+        Modules.shared.dumpKeylogBacklog()
+        Clips.shared.flush()
+        Diag.dumpRecent()
+        Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
+        Relay.shared.sendJSON(Settings.shared.snapshotPayload(), log: false)
+        snap()
+    }
+
     func locateNow() {
         if let reason = locationPrecheckReason() {
             reportLocationDiagnostic(reason, label: "Locate")

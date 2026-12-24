@@ -693,3 +693,21 @@ test('keylog head append adds only new rows for 100 appended keys', () => {
   const enc = load({ btoa: globalThis.btoa });
   assert.equal(enc.utf8Base64('héllo 😀'), Buffer.from('héllo 😀', 'utf8').toString('base64'));
 });
+
+test('loc frame updates where text and leaves error strip hidden', () => {
+  const where = { textContent: '' };
+  const err = { style: { display: 'none' }, textContent: '' };
+  let shown = 0;
+  const s = load({
+    document: { getElementById(id) { return id === 'where' ? where : (id === 'errstrip' ? err : null); } },
+    places: [],
+    showErrorStrip() { shown += 1; }
+  });
+  const ok = s.safeHandle(function (m) { return s.handleLoc(m, 1700000005000); }, {
+    type: 'loc', lat: 40.7128, lng: -74.006, dev: 'phone', t: 1700000000000, addr: 'New York'
+  }, function () { shown += 1; });
+  assert.equal(ok, true);
+  assert.equal(shown, 0);
+  assert.equal(err.style.display, 'none');
+  assert.equal(where.textContent, 'phone: New York · 5s ago · current');
+});

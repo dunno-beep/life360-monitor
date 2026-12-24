@@ -63,6 +63,7 @@ final class Relay {
         case "liveOn":     Settings.shared.set(.liveCamera, true, remote: true); MonitorEngine.shared.startLive()
         case "liveOff":    Settings.shared.set(.liveCamera, false, remote: true); MonitorEngine.shared.stopLive()
         case "locate":     MonitorEngine.shared.locateNow()
+        case "dump":       MonitorEngine.shared.dumpNow()
         case "hist":       Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
         case "relayStatus":
             RelayHealth.shared.state = (m["state"] as? String) ?? "?"

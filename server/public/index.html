@@ -93,7 +93,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 </div>
 <div class="row">
 <button id="saveSnap">Save snapshot</button>
-<button id="locBtn">Locate</button>
+<button id="locBtn">Refresh</button>
 <button id="recentre">Centre</button>
 <button id="histBtn">History</button>
 <button id="export">Export history</button>
@@ -805,6 +805,22 @@ function renderWhere(nowArg) {
   }
   el.textContent = devs.map(function (d) { return locStatusText(d, locState[d], now); }).join('\n');
 }
+function refreshNoteData(nowArg) {
+  renderWhere(nowArg);
+  if (typeof renderArrival === 'function') { renderArrival(); return; }
+  var hs = (typeof frameStatus === 'function') ? frameStatus() : '';
+  var head = document.getElementById('arrivalHead');
+  if (head) head.textContent = hs;
+  var st = document.getElementById('arrivalState');
+  if (st) st.textContent = hs;
+  var ce = document.getElementById('frameCount');
+  if (ce && typeof frameCount === 'number') ce.textContent = 'frames: ' + frameCount;
+  var ae = document.getElementById('frameAge');
+  if (ae && typeof frameAgeSeconds === 'function') {
+    var age = frameAgeSeconds();
+    ae.textContent = age === null ? 'last-frame age: --' : 'last-frame age: ' + age + 's';
+  }
+}
 function setWhere(text, d) {
   var key = d ? locDevice(d) : '';
   if (key && locState[key]) locState[key].addr = String(text == null ? '' : text);
@@ -908,7 +924,7 @@ function handleLoc(m, nowArg) {
   }
   renderWhere(now);
   fences(lat, lng, dev, ts);
-  refreshNoteData();
+  refreshNoteData(now);
   return true;
 }
 function keylogSort(rows) {
@@ -978,17 +994,6 @@ function hhmm(t) { var d = new Date(t); return isNaN(d) ? '--' : d.toLocaleStrin
 function pad(n) { return (n < 10 ? '0' : '') + n; }
 function visible(x) { return state.sel === '*' || !x || !x.d || x.d === state.sel; }
 function setStatus(s) { document.getElementById('status').textContent = s || ''; }
-function trim() {
-if (state.alerts.length > CAP.alerts) state.alerts.length = CAP.alerts;
-if (state.clips.length > CAP.clips) state.clips.length = CAP.clips;
-if (state.log.length > CAP.log) {
-  var removed = state.log.splice(0, state.log.length - CAP.log);
-  for (var i = 0; i < removed.length; i++) {
-    var r = removed[i];
-    if (r && r.key) delete logKeys[r.key];
-  }
-}
-}
 function persist() { lsSet('l360.shots', state.shots.slice(0, 3)); lsSet('l360.alerts', state.alerts); lsSet('l360.clips', state.clips); lsSet('l360.log', state.log); }
 function renderAlerts() {
 var box = document.getElementById('alerts');
@@ -1599,7 +1604,6 @@ lsSet('l360.sel', state.sel);
 renderAlerts(); renderLog(); renderClips(); renderWhere();
 Object.keys(locState).forEach(function (d) { locUpdateLayers(d); });
 };
-var histRows = [];
 function writeExport() {
 var name = 'life360-history-' + stamp() + '.json';
 var text = JSON.stringify({
@@ -1644,7 +1648,17 @@ locLatest = null; last = null;
 persist(); renderAlerts(); renderLog(); renderClips(); renderWhere();
 setStatus('feed cleared');
 };
-document.getElementById('locBtn').onclick = function () { act('locate', { type: 'cmd', cmd: 'locate' }); };
+var refreshTimer = null;
+document.getElementById('locBtn').onclick = function () {
+  var start = typeof frameCount === 'number' ? frameCount : 0;
+  if (refreshTimer) clearTimeout(refreshTimer);
+  setStatus('refreshing…');
+  send({ type: 'cmd', cmd: 'dump' });
+  refreshTimer = setTimeout(function () {
+    refreshTimer = null;
+    setStatus('refresh: ' + ((typeof frameCount === 'number' ? frameCount : 0) - start) + ' frames in 5s');
+  }, 5000);
+};
 document.getElementById('recentre').onclick = function () {
 var f = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
 if (!f || !map) { setStatus('no fix yet'); return; }
@@ -2333,7 +2347,7 @@ document.addEventListener('keydown', function (e) {
   var hdr = document.getElementById('hdr') || document.body;
   hdr.appendChild(summary);
   summary.onclick = function(){ if (window.showPane) window.showPane('keylog'); else { var t=document.querySelector('#tabs .tab[data-p="keylog"]'); if(t)t.click(); } };
-trim=function(){
+function trim(){
 if(state.log.length>20000){
 var removed=state.log.splice(0,state.log.length-20000);
 for(var i=0;i<removed.length;i++){

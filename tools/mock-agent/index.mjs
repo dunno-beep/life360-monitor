@@ -73,6 +73,29 @@ function sealCounter(dir, obj) {
   const head = Buffer.alloc(9); head[0] = dir; head.writeBigUInt64BE(BigInt(counter), 1);
   return Buffer.concat([head, iv, ct, c.getAuthTag()]).toString('base64');
 }
+function sealClip(name, bytes) {
+  const key = Buffer.from(crypto.hkdfSync('sha256', master, Buffer.from('clip:' + name), 'l360.clip', 32));
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', key, iv);
+  return Buffer.concat([iv, c.update(bytes), c.final(), c.getAuthTag()]);
+}
+function makeWav(data = Buffer.alloc(320, 7)) {
+  const b = Buffer.alloc(44 + data.length);
+  b.write('RIFF', 0, 'ascii'); b.writeUInt32LE(36 + data.length, 4); b.write('WAVE', 8, 'ascii');
+  b.write('fmt ', 12, 'ascii'); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write('data', 36, 'ascii'); b.writeUInt32LE(data.length, 40); data.copy(b, 44); return b;
+}
+async function sendDump(ws) {
+  const at = Math.floor(Date.now() / 1000);
+  ws.send(sealCounter(0, { type: 'loc', id: 'dump-loc-' + Date.now(), proto: 2, dev: 'mock-agent', lat: 1.25, lon: 2.5, t: at }));
+  ws.send(sealCounter(0, { type: 'keys', id: 'dump-keys-' + Date.now(), proto: 2, dev: 'mock-agent', lines: ['mock dump key'], lineIds: ['dump-key-1'], ats: [at], sessions: ['mock-dump'] }));
+  const name = 'mock-dump.wav';
+  const r = await fetch(`http://${HOST}:${PORT}/upload?name=${encodeURIComponent(name)}&seconds=1&session=mock-dump`, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN, 'Content-Type': 'application/octet-stream' }, body: sealClip(name, makeWav())
+  });
+  if (r.status !== 200) violation('dump clip upload HTTP ' + r.status);
+}
 function openFrame(b64) {
   const b = Buffer.from(b64, 'base64');
   if (b.length < 37 || b[0] > 3) throw new Error('invalid frame');
@@ -161,6 +184,7 @@ async function main() {
         if (m.type === 'ack') summary.acks++;
         if (m.type === 'cmd') {
           summary.commands++;
+          if (m.cmd === 'dump') sendDump(ws).catch(e => violation('dump failed: ' + e.message));
           ws.send(sealCounter(0, { type: 'ack', id: m.id || crypto.randomUUID(), proto: 2, dev: 'mock-agent', cmd: m.cmd || 'cmd' }));
         }
       } catch (e) { violation('receive protocol error: ' + e.message); }
