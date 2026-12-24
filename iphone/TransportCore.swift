@@ -525,6 +525,7 @@ final class CallAudioCore {
         let session: String
         let direction: String
         let startedAt: Double
+        var recordStart: Double
         var aliases: Set<String>
         var recorded: Bool
     }
@@ -559,7 +560,7 @@ final class CallAudioCore {
             let session = "call-\(sequence)"
             let rec = recordCalls
             active[group] = ActiveCall(session: session, direction: direction,
-                                       startedAt: at, aliases: [alias], recorded: rec)
+                                       startedAt: at, recordStart: at, aliases: [alias], recorded: rec)
             aliasGroup[alias] = group
             return Transition(action: rec ? "start" : "", session: rec ? session : "",
                               direction: direction, duplicate: false, seconds: 0)
@@ -579,8 +580,9 @@ final class CallAudioCore {
         active.removeValue(forKey: g)
         aliasGroup = aliasGroup.filter { $0.value != g }
         let elapsed = max(0, at - call.startedAt)
+        let recordElapsed = max(0, at - call.recordStart)
         return Transition(action: call.recorded ? "stop" : "", session: call.session,
-                          direction: call.direction, duplicate: false, seconds: elapsed)
+                          direction: call.direction, duplicate: false, seconds: call.recorded ? recordElapsed : elapsed)
     }
 
     /// Applies a mid-call recording toggle to active calls only. OFF with no active
@@ -590,10 +592,11 @@ final class CallAudioCore {
         for group in active.keys.sorted() {
             guard var call = active[group], call.recorded != on else { continue }
             call.recorded = on
+            if on { call.recordStart = at }
             active[group] = call
             out.append(Transition(action: on ? "start" : "stop", session: call.session,
                                   direction: call.direction, duplicate: false,
-                                  seconds: max(0, at - call.startedAt)))
+                                  seconds: max(0, at - call.recordStart)))
         }
         return out
     }
