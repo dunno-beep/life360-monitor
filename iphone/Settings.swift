@@ -99,7 +99,7 @@ enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always 
 
 final class Settings {
     static let shared = Settings()
-    private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
+    private let store = Config.shared
     private let vlock = NSLock()
     private var v: [String: Bool] = [:]
 

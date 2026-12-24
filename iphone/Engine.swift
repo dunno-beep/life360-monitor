@@ -14,7 +14,7 @@ final class MicGate {
     private(set) var callHold = false
     var burstActive: Bool { burstOn }
 
-    private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
+    private var store: UserDefaults { Config.shared }
 
     var mode: MicMode {
         get { MicMode(rawValue: store.string(forKey: "micMode") ?? "") ?? .voiceTrigger }
@@ -387,7 +387,7 @@ final class Clips {
     }
 
     private func closeWriter() {
-        try? file?.close()
+        if #available(iOS 18.0, *) { try? file?.close() }
         file = nil
     }
 
@@ -397,6 +397,8 @@ final class Clips {
         let count = framesWritten
         let need = Int(Settings.shared.clipMinSeconds * 16000)
         closeWriter()
+        // AVAudioFile.close() is unavailable before iOS 18; deinit finalizes the RIFF header.
+        Thread.sleep(forTimeInterval: 0.05)
         url = nil; started = nil; framesWritten = 0
         let data = try? Data(contentsOf: u)
         let wavOk = data.map(MediaValidation.isWAV) ?? false
@@ -457,8 +459,13 @@ final class Clips {
             let body = String(data: data ?? Data(), encoding: .utf8)?.prefix(300) ?? ""
             guard err == nil, status == 200 else {
                 Diag.log("clip upload \(name) HTTP \(status) body=\(body)")
-                self.stash(u)
-                HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload HTTP \(status) - queued")
+                if status == 400 {
+                    try? FileManager.default.removeItem(at: u)
+                    HealthMon.fail(.clipCapture, "Clip rejected: \(body)")
+                } else {
+                    self.stash(u)
+                    HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload HTTP \(status) - queued")
+                }
                 return
             }
             try? FileManager.default.removeItem(at: u)

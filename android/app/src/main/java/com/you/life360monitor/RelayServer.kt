@@ -41,6 +41,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
     private val mqttClients = java.util.concurrent.CopyOnWriteArraySet<MqttClient>()
+    private val keySeen = HashSet<String>()
+    private val keySeenOrder = ArrayDeque<String>()
     private val mqttUnauthed = java.util.concurrent.atomic.AtomicInteger(0)
     private val metaSaveHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var metaSavePending = false
@@ -67,6 +69,30 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     private fun loadSeenIds() { seenStore.restore() }
+
+    private fun loadKeySeen() {
+        synchronized(lock) {
+            keySeen.clear(); keySeenOrder.clear()
+            val raw = prefs.getString("keySeen", "") ?: ""
+            if (raw.isNotEmpty()) for (id in raw.split('\n')) {
+                if (id.isNotEmpty() && keySeen.add(id)) keySeenOrder.addLast(id)
+            }
+            while (keySeenOrder.size > 20000) keySeen.remove(keySeenOrder.removeFirst())
+        }
+    }
+
+    private fun saveKeySeen() {
+        synchronized(lock) { prefs.edit().putString("keySeen", keySeenOrder.joinToString("\n")).commit() }
+    }
+
+    private fun firstSeenKey(id: String): Boolean = synchronized(lock) {
+        if (id.isEmpty()) return true
+        if (!keySeen.add(id)) return false
+        keySeenOrder.addLast(id)
+        while (keySeenOrder.size > 20000) keySeen.remove(keySeenOrder.removeFirst())
+        prefs.edit().putString("keySeen", keySeenOrder.joinToString("\n")).commit()
+        true
+    }
 
     fun saveSeenIds() { seenStore.save() }
 
@@ -106,6 +132,12 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         clipCatalog.restore()
         loadSeenIds()
         meta.restore()
+        loadKeySeen()
+        synchronized(lock) {
+            for (id in keyIdsList) if (id.isNotEmpty() && keySeen.add(id)) keySeenOrder.addLast(id)
+            while (keySeenOrder.size > 20000) keySeen.remove(keySeenOrder.removeFirst())
+        }
+        saveKeySeen()
         sweep()
         pingHandler.postDelayed(pingRun, 20_000)
     }
@@ -117,6 +149,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         flushMetaSave()
         saveClips()
         saveSeenIds()
+        saveKeySeen()
         saveSettings()
         synchronized(pendingPushLock) { pendingPush.clear(); pendingBin.clear() }
         try { stop() } catch (e: Exception) {}
@@ -202,20 +235,27 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         val outSessions = ArrayList<String>()
         var touched = false
         val fallback = System.currentTimeMillis()
+        val idsGiven = idArr != null && idArr.length() > 0
+        val idsComplete = idsGiven && idArr!!.length() >= raw.size
         for (i in raw.indices) {
-            val lid = idArr?.optString(i)?.trim()?.take(100).orEmpty()
+            val lid = if (idsComplete) idArr?.optString(i)?.trim()?.take(100).orEmpty() else ""
             val id: String
             if (lid.isNotEmpty()) {
                 touched = true
-                if (!firstSeen("k:" + lid)) continue
+                if (!firstSeenKey(lid)) continue
                 id = lid
             } else {
-                id = newKeyId()
+                val atRaw = if (atArr != null && !atArr.isNull(i)) atArr.optString(i, "") else ""
+                val md = java.security.MessageDigest.getInstance("SHA-1")
+                val digest = md.digest((i.toString() + "|" + atRaw + "|" + raw[i]).toByteArray(Charsets.UTF_8))
+                id = "h-" + digest.joinToString("") { "%02x".format(it) }.take(16)
+                if (!firstSeenKey(id)) continue
             }
             out.add(raw[i])
             outIds.add(id)
             outAts.add(keyTimeMs(if (atArr != null && !atArr.isNull(i)) atArr.optLong(i, 0L) else null, fallback))
             outSessions.add(sessArr?.optString(i)?.take(32).orEmpty())
+            if (idsGiven && !idsComplete) touched = true
         }
         return KeyFilter(out, outIds, outAts, outSessions, touched)
     }

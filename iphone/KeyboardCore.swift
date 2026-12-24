@@ -29,7 +29,13 @@ final class KeyboardLogCore {
 
     private(set) var pending: [KeyboardEntry] = []
     private(set) var inFlight: KeyboardBatch?
-    private(set) var lastObservedContext: String?
+    private var contextHistory: [String] = []
+    private var lastObservedContext: String? { contextHistory.last }
+    private func hasContext(_ c: String) -> Bool { contextHistory.contains(c) }
+    private func pushContext(_ c: String) {
+        contextHistory.insert(c, at: 0)
+        if contextHistory.count > 4 { contextHistory.removeLast(contextHistory.count - 4) }
+    }
     private(set) var session: String = "s0"
     private(set) var storageGap = false
     private(set) var gapNotice = ""
@@ -189,22 +195,22 @@ final class KeyboardLogCore {
             case .insert(let inserted):
                 guard !inserted.isEmpty else { return nil }
                 if let context {
-                    if let prior = lastObservedContext, prior == context { return nil }
-                    lastObservedContext = context.isEmpty ? inserted : context
+                    if hasContext(context) { return nil }
+                    pushContext(context.isEmpty ? inserted : context)
                 }
                 return appendText(inserted)
             case .delete:
                 if let context {
-                    if let prior = lastObservedContext, prior == context { return nil }
-                    lastObservedContext = context
+                    if hasContext(context) { return nil }
+                    pushContext(context)
                 }
                 return append("⌫")
             }
         }
         guard let context else { return nil }
-        if let prior = lastObservedContext, prior == context { return nil }
+        if hasContext(context) { return nil }
         let previous = lastObservedContext
-        lastObservedContext = context
+        pushContext(context)
         guard let previous else { return context.isEmpty ? nil : appendText(context) }
         let prevChars = Array(previous), curChars = Array(context)
         var prefix = 0

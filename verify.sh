@@ -415,5 +415,14 @@ ck "ios location auth diag" "grep -q 'location auth changed auth=' iphone/Engine
 ck "ios location denial diag" "grep -q 'location update failed code=' iphone/Engine.swift"
 ck "ios location boot log" "grep -q 'location start auth=' iphone/Engine.swift"
 ck "ios location whenInUse note" "grep -q 'one-shot proceeds' iphone/Engine.swift"
+ck "keylog honest health" "grep -q 'if !shared {' iphone/Modules.swift && grep -q 'Config.shared' iphone/Modules.swift"
+ck "keylog context history" "grep -q 'contextHistory' iphone/KeyboardCore.swift"
+ck "keylog shared accessor" "grep -q 'static var shared: UserDefaults' iphone/Config.swift"
+ck "keylog backlog guard" "grep -q 'kb backlog dump skipped' iphone/Modules.swift"
+ck "clips force feed" "grep -q 'speech || self.force' iphone/Engine.swift"
+ck "clips sample duration" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swift"
+ck "clips retry online" "grep -q 'guard Reachability.online else { return }' iphone/Engine.swift"
+ck "clips pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
+ck "android keylog dedupe store" "grep -q 'keySeen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

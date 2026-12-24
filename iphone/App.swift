@@ -360,7 +360,7 @@ final class Outbox {
 
 final class Onboarding: NSObject, CLLocationManagerDelegate {
     static let shared = Onboarding()
-    private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
+    private let store = Config.shared
     private let loc = CLLocationManager()
     private var locWait: CheckedContinuation<Void, Never>?
     private var bootTask: Task<Void, Never>?

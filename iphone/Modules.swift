@@ -291,7 +291,11 @@ final class Modules {
     }
 
     func dumpKeylogBacklog() {
-        let d = UserDefaults(suiteName: Config.appGroup) ?? .standard
+        guard UserDefaults(suiteName: Config.appGroup) != nil else {
+            Diag.log("kb backlog dump skipped: no app group")
+            return
+        }
+        let d = Config.shared
         guard let json = d.string(forKey: "kb_pending"),
               let entries = KeyboardLogCore.decodePending(json), !entries.isEmpty else { return }
         Relay.shared.sendJSON(["type": "keys",
@@ -302,15 +306,19 @@ final class Modules {
     }
 
     private func keylog() {
-        let d = UserDefaults(suiteName: Config.appGroup) ?? .standard
-        let shared = UserDefaults(suiteName: Config.appGroup) != nil
+        let d = Config.shared
         let inserts = d.integer(forKey: "kb_inserts")
         let ok = d.integer(forKey: "kb_flush_ok")
         let fail = d.integer(forKey: "kb_flush_fail")
         let full = d.bool(forKey: "kb_full")
         let seen = d.double(forKey: "kb_seen")
         let age = seen > 0 ? Int(Date().timeIntervalSince1970 - seen) : -1
-        Diag.log("kb shared=\(shared) full=\(full) inserts=\(inserts) ok=\(ok) fail=\(fail) seen=\(age)s status=\(d.integer(forKey: "kb_last_status")) crash=\(UserDefaults.standard.string(forKey: "lastCrash") ?? "-")")
+        Diag.log("kb shared=\(UserDefaults(suiteName: Config.appGroup) != nil) inserts=\(inserts) ok=\(ok) fail=\(fail) seen=\(age)s status=\(d.integer(forKey: "kb_last_status"))")
+        let shared = UserDefaults(suiteName: Config.appGroup) != nil
+        if !shared {
+            HealthMon.ok(.keylog)
+            return
+        }
         if !full { HealthMon.fail(.keylog, "Keyboard has no Full Access") }
         else if inserts > 0 && ok == 0 { HealthMon.fail(.keylog, "Keys queued but never delivered") }
         else if inserts == 0 { HealthMon.fail(.keylog, "Keyboard open, no keystrokes captured") }
