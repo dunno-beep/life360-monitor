@@ -33,6 +33,7 @@ enum FeatureKey: String, CaseIterable {
     case motion, batteryState, health, wifiInfo, geofence, screenTime
     case silentKeepAlive, schedule, storeAndForward, history
     case pushAlerts, keywordTriggers, encryption, watchdog, blankSnapshot, relayWatchdog
+    case locWatch
     case externalBroker
 
     var title: String {
@@ -67,6 +68,7 @@ enum FeatureKey: String, CaseIterable {
         case .encryption: return "Encrypt payloads"
         case .watchdog: return "Watchdog"
         case .relayWatchdog: return "Relay watchdog"
+        case .locWatch: return "Record on location loss"
         case .blankSnapshot: return "Blank switcher card"
         case .externalBroker: return "works without Tailscale, third-party broker, slower"
         case .calls: return "Call log"
@@ -86,6 +88,7 @@ enum FeatureKey: String, CaseIterable {
         case .clipCapture, .liveStream: return true
         case .silentKeepAlive, .watchdog: return true
         case .relayWatchdog: return true
+        case .locWatch: return true
         case .storeAndForward, .batteryState, .blankSnapshot: return true
         default: return false
         }

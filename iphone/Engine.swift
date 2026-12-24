@@ -68,10 +68,10 @@ final class MicGate {
         }
     }
 
-    func listen(seconds: Double? = nil) {
+    func listen(seconds: Double? = nil, tag: String = "") {
         listening = true
         manualStop = false
-        Clips.shared.newSession()
+        Clips.shared.newSession(prefix: tag)
         MonitorEngine.shared.setMic(true)
         Relay.shared.sendJSON(["type": "mic", "on": true])
         disarm?.invalidate()
@@ -89,6 +89,7 @@ final class MicGate {
     }
 
     func stopListening() {
+        Clips.shared.force = false
         manualStop = !shouldRun
         disarm?.invalidate(); disarm = nil
         disarmNow()
@@ -102,6 +103,7 @@ final class MicGate {
     }
 
     func callEnd(session: String = "call") {
+        Clips.shared.force = false
         callHold = false
         AudioStateTrace.log("call-hold-end", "session=\(session) listening=\(listening)")
         guard listening else { return }
@@ -110,6 +112,7 @@ final class MicGate {
     }
 
     func finishCallRecording(session: String = "call") {
+        Clips.shared.force = false
         callHold = false
         AudioStateTrace.log("call-record-stop", "session=\(session) listening=\(listening)")
         guard listening else { return }
@@ -124,6 +127,7 @@ final class MicGate {
     }
 
     private func disarmNow() {
+        Clips.shared.force = false
         listening = false
         disarm = nil
         let keep = shouldRun
@@ -145,6 +149,7 @@ final class Clips {
     private var started: Date?
     private var active = false
     private var preroll: [AVAudioPCMBuffer] = []
+    var force = false
     var session = "-"
     private let statsLock = NSLock()
     private var sessionClips = 0
@@ -156,8 +161,9 @@ final class Clips {
     private var recovered = Set<String>()
 
     @discardableResult
-    func newSession() -> String {
-        session = String(UUID().uuidString.prefix(6)).lowercased()
+    func newSession(prefix: String = "") -> String {
+        let p = prefix.isEmpty ? "" : prefix + "-"
+        session = p + String(UUID().uuidString.prefix(6)).lowercased()
         statsLock.lock()
         sessionClips = 0; sessionSeconds = 0
         statsLock.unlock()
@@ -190,7 +196,7 @@ final class Clips {
         q.async {
             guard let small = self.down.process(copy),
                   let work = small.copy() as? AVAudioPCMBuffer else { return }
-            if speech {
+            if speech || self.force {
                 if !self.active { self.active = true; self.begin(preRoll: true) }
                 self.append(work)
             } else {
@@ -266,7 +272,7 @@ final class Clips {
         let trim = ClipRecoveryCore.trim(files: candidates.map { $0.1 },
                                          uploading: snap.uploading,
                                          recovered: snap.recovered,
-                                         maxCount: 40, maxBytes: 50 * 1_048_576)
+                                         maxCount: 120, maxBytes: 150 * 1_048_576)
         let byName = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.name, $0.0) })
         for name in trim {
             if let u = byName[name] {
@@ -287,7 +293,7 @@ final class Clips {
         let plan = ClipRecoveryCore.plan(files: candidates.map { $0.1 },
                                         uploading: snap.uploading,
                                         recovered: snap.recovered,
-                                        maxCount: 40, maxBytes: 50 * 1_048_576)
+                                        maxCount: 120, maxBytes: 150 * 1_048_576)
         let byName = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.name, $0.0) })
         for name in plan.removeInvalid {
             if let u = byName[name] { try? fm.removeItem(at: u) }
@@ -312,6 +318,7 @@ final class Clips {
     }
 
     func retryPending() {
+        guard Reachability.online else { return }
         recoverPending(reason: "retry")
     }
 
@@ -857,6 +864,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             return
         }
         lastLocationTimestamp = l.timestamp
+        LocWatch.shared.noteLocation()
         let mph = max(l.speed, 0) * 2.23694
         if mph > 25, l.timestamp.timeIntervalSince(lastSpeedAlert) > 120 {
             lastSpeedAlert = l.timestamp

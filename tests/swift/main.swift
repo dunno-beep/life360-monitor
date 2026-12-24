@@ -356,3 +356,37 @@ _ = micOffMid.event(id: "ck-mic", peer: "+15550200", direction: "outgoing",
                     phase: "start", at: 10, recordCalls: false)
 check(micOffMid.setRecording(false, at: 20).isEmpty, "effective OFF during call cannot activate capture")
 print("swift transport tests passed: \(passed) checks")
+
+// LocWatchCore: bounded auto-record decision gates, streak, cooldown, hourly cap, silence, battery.
+func lw(enabled: Bool = true, inWindow: Bool = true, micOn: Bool = true, listening: Bool = false,
+        callHold: Bool = false, alwaysOn: Bool = false, online: Bool = false,
+        offlineStreak: Int = 3, silentFor: TimeInterval = 0, sinceLastBurst: TimeInterval = 120,
+        burstsThisHour: Int = 0, lowPower: Bool = false, charging: Bool = false,
+        batteryLevel: Int = 50) -> Bool {
+    LocWatchCore.shouldBurst(enabled: enabled, inWindow: inWindow, micOn: micOn, listening: listening,
+                             callHold: callHold, alwaysOn: alwaysOn, online: online,
+                             offlineStreak: offlineStreak, silentFor: silentFor,
+                             sinceLastBurst: sinceLastBurst, burstsThisHour: burstsThisHour,
+                             lowPower: lowPower, charging: charging, batteryLevel: batteryLevel)
+}
+check(lw(), "locwatch baseline offline burst allowed")
+check(!lw(enabled: false), "locwatch disabled gate")
+check(!lw(inWindow: false), "locwatch window gate")
+check(!lw(micOn: false), "locwatch mic gate")
+check(!lw(listening: true), "locwatch listening gate")
+check(!lw(callHold: true), "locwatch call gate")
+check(!lw(alwaysOn: true), "locwatch always gate")
+check(!lw(offlineStreak: 2), "locwatch offline streak 2 no")
+check(lw(offlineStreak: 3), "locwatch offline streak 3 yes")
+check(!lw(sinceLastBurst: 119), "locwatch cooldown 119 no")
+check(lw(sinceLastBurst: 120), "locwatch cooldown 120 yes")
+check(!lw(burstsThisHour: 6), "locwatch hourly cap no")
+check(lw(burstsThisHour: 5), "locwatch hourly cap yes")
+check(!lw(online: true, silentFor: 599), "locwatch silence 599 no")
+check(lw(online: true, silentFor: 600), "locwatch silence 600 yes")
+check(lw(online: false, silentFor: 0), "locwatch offline silent 0 yes")
+check(!lw(batteryLevel: 15, charging: false), "locwatch low battery not charging no")
+check(lw(batteryLevel: 15, charging: true), "locwatch low battery charging yes")
+check(lw(batteryLevel: -1, charging: false), "locwatch unknown battery yes")
+check(LocWatchCore.burstSeconds(lowPower: true) == 20, "locwatch low power burst 20")
+check(LocWatchCore.burstSeconds(lowPower: false) == 45, "locwatch normal burst 45")

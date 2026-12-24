@@ -23,8 +23,8 @@ final class Relay {
             else { return }
             self?.handle(m, source: "sock")
         }
-        Mqtt.shared.onUp = { Outbox.shared.flush(); Settings.shared.publishSnapshot() }
-        Sock.shared.onUp = { Outbox.shared.flush(); Settings.shared.publishSnapshot() }
+        Mqtt.shared.onUp = { Outbox.shared.flush(); Settings.shared.publishSnapshot(); Clips.shared.retryPending() }
+        Sock.shared.onUp = { Outbox.shared.flush(); Settings.shared.publishSnapshot(); Clips.shared.retryPending() }
         Mqtt.shared.start()
         Sock.shared.start()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }

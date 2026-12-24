@@ -85,6 +85,7 @@ struct Life360App: App {
                     await MainActor.run {
                         MonitorEngine.shared.boot()
                         Modules.shared.boot()
+                        LocWatch.shared.boot()
                         MicGate.shared.apply()
                         Updater.openPending()
                         PermissionsHealth.check()

@@ -377,5 +377,15 @@ ck "node pair enrollment scoped" "grep -q \"app.get('/pair'\" server/server.js &
 ck "dashboard utf8 export copy fallback" "grep -A25 'function utf8Base64' server/public/index.html | grep -q 'TextEncoder' && grep -A25 'else { var a = document.createElement' server/public/index.html | grep -q 'utf8Base64(text)' && grep -A25 'getElementById(.detailCopy.)' server/public/index.html | grep -q 'navigator.clipboard.writeText(detailText)' && grep -A25 'getElementById(.detailCopy.)' server/public/index.html | grep -q 'document.execCommand' && grep -A25 'function renderShots' server/public/index.html | grep -q 'filterShots(state.shots' && grep -A25 'function addAlert' server/public/index.html | grep -q 'alertTime(ts)' && grep -A25 'if (map) L.tileLayer' server/public/index.html | grep -q 'OpenStreetMap contributors' && ! grep -q 'attributionControl: false' server/public/index.html && ! grep -q 'zoomControl: false' server/public/index.html"
 ck "keylog incremental head append" "grep -A25 'function keylogNewHeadRows' server/public/index.html | grep -q 'previousKeys' && grep -A25 'renderLog = function' server/public/index.html | grep -q 'keylogNewHeadRows(existing, rows)' && grep -A60 'renderLog = function' server/public/index.html | grep -q 'insertBefore(frag' && grep -q 'lastFilter' server/public/index.html"
 ck "android webview snapshot push" "grep -q 'fun pushSnapshot' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'RelayService.onWebViewReady' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'onWebViewReady' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "locwatch core exists" "test -f iphone/LocWatch.swift"
+ck "locwatch boot" "grep -q 'LocWatch.shared.boot()' iphone/App.swift"
+ck "locwatch setting" "grep -q 'case locWatch' iphone/Settings.swift"
+ck "locwatch force feed" "grep -q 'if speech || self.force' iphone/Engine.swift"
+ck "locwatch retry online" "grep -q 'guard Reachability.online else { return }' iphone/Engine.swift"
+ck "locwatch reconnect retry" "grep -q 'Clips.shared.retryPending()' iphone/Relay.swift"
+ck "locwatch pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
+ck "locwatch session tag" "grep -q 'newSession(prefix: tag)' iphone/Engine.swift"
+ck "locwatch note location" "grep -q 'LocWatch.shared.noteLocation()' iphone/Engine.swift"
+ck "locwatch force armed" "grep -q 'Clips.shared.force = true' iphone/LocWatch.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

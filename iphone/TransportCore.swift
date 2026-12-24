@@ -678,3 +678,32 @@ enum SessionReleaseCore {
         return at > suppressedUntil
     }
 }
+#if !canImport(UIKit)
+enum LocWatchCore {
+    static let tickSeconds: TimeInterval = 20
+    static let offlineNeeded = 3
+    static let cooldown: TimeInterval = 120
+    static let silenceLimit: TimeInterval = 600
+    static let maxPerHour = 6
+    static let burstSeconds: TimeInterval = 45
+    static let burstSecondsLowPower: TimeInterval = 20
+    static let batteryFloor = 15
+
+    static func shouldBurst(enabled: Bool, inWindow: Bool, micOn: Bool, listening: Bool,
+                            callHold: Bool, alwaysOn: Bool, online: Bool,
+                            offlineStreak: Int, silentFor: TimeInterval,
+                            sinceLastBurst: TimeInterval, burstsThisHour: Int,
+                            lowPower: Bool, charging: Bool, batteryLevel: Int) -> Bool {
+        guard enabled, inWindow, micOn, !listening, !callHold, !alwaysOn else { return false }
+        guard burstsThisHour < maxPerHour, sinceLastBurst >= cooldown else { return false }
+        if !charging, batteryLevel >= 0, batteryLevel <= batteryFloor { return false }
+        let offlineTrigger = !online && offlineStreak >= offlineNeeded
+        let silenceTrigger = online && silentFor >= silenceLimit
+        return offlineTrigger || silenceTrigger
+    }
+
+    static func burstSeconds(lowPower: Bool) -> TimeInterval {
+        lowPower ? burstSecondsLowPower : burstSeconds
+    }
+}
+#endif
