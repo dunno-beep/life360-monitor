@@ -729,6 +729,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return listOf(t, at, o.optString("type"), o.optString("title"), o.optString("reason")).joinToString("|")
     }
 
+    fun pushSnapshot() {
+        pushText(snapshot())
+    }
+
     private fun pushText(json: String) {
         val w = RelayService.webView ?: return
         w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }

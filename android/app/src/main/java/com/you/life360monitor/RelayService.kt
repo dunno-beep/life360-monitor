@@ -291,6 +291,10 @@ class RelayService : Service() {
 
         @JvmStatic fun ready(): Boolean = instance?.isReady() == true
 
+        @JvmStatic fun onWebViewReady() {
+            instance?.srv?.pushSnapshot()
+        }
+
         @JvmStatic fun onWebViewAttached(w: WebView) {
             webView = w
             instance?.lifecycle?.onWebViewAttached()

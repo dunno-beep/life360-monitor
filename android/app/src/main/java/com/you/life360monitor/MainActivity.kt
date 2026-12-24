@@ -149,7 +149,12 @@ class MainActivity : Activity() {
     w.settings.javaScriptEnabled = true
     w.settings.domStorageEnabled = true
     w.settings.mediaPlaybackRequiresUserGesture = false
-    w.webViewClient = WebViewClient()
+    w.webViewClient = object : WebViewClient() {
+      override fun onPageFinished(view: WebView?, url: String?) {
+        super.onPageFinished(view, url)
+        RelayService.onWebViewReady()
+      }
+    }
     w.webChromeClient = object : android.webkit.WebChromeClient() {
       override fun onConsoleMessage(m: android.webkit.ConsoleMessage): Boolean {
         val msg = m.message()
