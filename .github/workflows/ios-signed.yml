@@ -51,25 +51,35 @@ jobs:
           security default-keychain -s sign.keychain
           security unlock-keychain -p actions sign.keychain
           security list-keychains -d user -s sign.keychain
-          echo "$SIGN_P12_B64" | base64 -d > /tmp/sign.p12
-          echo "$SIGN_PROVISION_B64" | base64 -d > /tmp/sign.mobileprovision
+          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.p12 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.p12
+          test "$(wc -c < /tmp/sign.p12 | tr -d ' ')" -gt 500 || { echo "p12 decode failed"; exit 1; }
+          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.mobileprovision 2>/dev/null \
+            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.mobileprovision
+          SIZE=$(wc -c < /tmp/sign.mobileprovision | tr -d ' ')
+          echo "profile bytes=$SIZE"
+          test "$SIZE" -gt 1000 || { echo "profile decode failed: $SIZE bytes"; head -c 64 /tmp/sign.mobileprovision | xxd | head -4; exit 1; }
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp /tmp/sign.mobileprovision \
              "$HOME/Library/MobileDevice/Provisioning Profiles/sign.mobileprovision"
-          UUID=$(security cms -D -i /tmp/sign.mobileprovision \
-                 | /usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin)
-          TEAM=$(security cms -D -i /tmp/sign.mobileprovision \
-                 | /usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /dev/stdin)
-          NAME=$(security cms -D -i /tmp/sign.mobileprovision \
-                 | /usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin)
-          test -n "$UUID" && test -n "$TEAM"
+          parse() {
+            security cms -D -i /tmp/sign.mobileprovision 2>/dev/null \
+              | /usr/libexec/PlistBuddy -c "Print :$1" /dev/stdin 2>/dev/null \
+              || /usr/libexec/PlistBuddy -c "Print :$1" /tmp/sign.mobileprovision 2>/dev/null
+          }
+          UUID=$(parse UUID)
+          TEAM=$(parse TeamIdentifier:0)
+          NAME=$(parse Name)
+          echo "profile name=$NAME uuid=$UUID team=$TEAM"
+          test -n "$UUID" || { echo "no UUID in profile"; exit 1; }
+          test -n "$NAME" || { echo "no Name in profile"; exit 1; }
+          test -n "$TEAM" || { echo "no TeamIdentifier in profile"; exit 1; }
           echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
           echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
           echo "TEAM_ID=$TEAM" >> "$GITHUB_ENV"
-          echo "profile $NAME uuid=$UUID team=$TEAM"
       - if: steps.secrets.outputs.ok == 'true'
         name: Archive, ad-hoc export and upload IPA
         env:
