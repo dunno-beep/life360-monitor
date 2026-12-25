@@ -38,15 +38,6 @@ jobs:
           printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/p.mobileprovision 2>/dev/null \
             || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/p.mobileprovision
           echo "p12 bytes=$(wc -c < /tmp/p.p12) profile bytes=$(wc -c < /tmp/p.mobileprovision)"
-          security delete-keychain sign.keychain 2>/dev/null || true
-          security create-keychain -p actions sign.keychain
-          security default-keychain -s sign.keychain
-          security unlock-keychain -p actions sign.keychain
-          security list-keychains -d user -s sign.keychain
-          security import /tmp/p.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A >/dev/null 2>&1 || true
-          IDS=$(security find-identity -v -p codesigning sign.keychain | grep -c 'iPhone Distribution\|Apple Distribution' || true)
-          echo "distribution identities=$IDS"
-          [ "$IDS" -gt 0 ] || { echo "FAIL: no distribution identity with private key in p12"; security find-identity -v -p codesigning sign.keychain; exit 1; }
           P=/tmp/p.mobileprovision
           if security cms -D -i /tmp/p.mobileprovision > /tmp/p.profile.plist 2>/dev/null && [ -s /tmp/p.profile.plist ]; then
             P=/tmp/p.profile.plist
@@ -67,6 +58,30 @@ jobs:
           esac
           [ "$DEV" -gt 0 ] || { echo "FAIL: profile has no ProvisionedDevices (not ad-hoc)"; FAIL=1; }
           [ "$FAIL" -eq 0 ] || exit 1
+          security delete-keychain sign.keychain 2>/dev/null || true
+          security create-keychain -p actions sign.keychain
+          security default-keychain -s sign.keychain
+          security unlock-keychain -p actions sign.keychain
+          security list-keychains -d user -s sign.keychain
+          if ! security import /tmp/p.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A 2>/tmp/imp.err; then
+            echo "FAIL: p12 import failed:"; cat /tmp/imp.err; exit 1
+          fi
+          echo "--- identities in p12 ---"
+          security find-identity -v sign.keychain | sed 's/^/  /'
+          DIST=$(security find-identity -v -p codesigning sign.keychain | grep -c 'iPhone Distribution\|Apple Distribution' || true)
+          DEV=$(security find-identity -v -p codesigning sign.keychain | grep -c 'Apple Development\|iPhone Developer' || true)
+          echo "distribution=$DIST development=$DEV"
+          echo "--- certificate subjects ---"
+          openssl pkcs12 -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
+            | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /' || echo "  (openssl could not read p12)"
+          if [ "$DIST" -gt 0 ]; then
+            echo "CERT_KIND=distribution"; echo "PROFILE_METHOD=ad-hoc"
+          elif [ "$DEV" -gt 0 ]; then
+            echo "CERT_KIND=development"; echo "PROFILE_METHOD=development"
+          else
+            echo "FAIL: no codesigning identity with private key in p12" >&2; exit 1
+          fi >> "$GITHUB_ENV"
+          if [ "${CERT_KIND:-}" = development ]; then echo "WARNING: development certificate; build expires with profile and ad-hoc is preferred"; fi
       - name: Import temporary keychain
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}

@@ -431,5 +431,6 @@ ck "ios signed package verify" "grep -q 'Package signed IPA and manifest' .githu
 ck "ios signing decode harden" "grep -q 'profile bytes=' .github/workflows/ios-signed.yml && grep -q 'base64 -D' .github/workflows/ios-signed.yml && grep -q 'UUID=\$(parse UUID)' .github/workflows/ios-signed.yml"
 ck "ios signing never skips" "! grep -qE 'skipping signed|steps\\.signing\\.outputs\\.ok' .github/workflows/ios-signed.yml && grep -q 'Missing signing secrets' .github/workflows/ios-signed.yml && grep -q 'Sign app and extensions' .github/workflows/ios-signed.yml"
 ck "ios signing preflight" "grep -q 'Preflight signing material' .github/workflows/ios-signed.yml && grep -q 'cannot sign .keyboard or .screen' .github/workflows/ios-signed.yml && grep -q 'distribution identities=' .github/workflows/ios-signed.yml && grep -q 'iPhone Distribution' .github/workflows/ios-signed.yml"
+ck "ios signing identity classification" "grep -q 'identities in p12' .github/workflows/ios-signed.yml && grep -q 'CERT_KIND=' .github/workflows/ios-signed.yml && grep -q 'p12 import failed' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
