@@ -432,5 +432,6 @@ ck "ios signing decode harden" "grep -q 'profile bytes=' .github/workflows/ios-s
 ck "ios signing never skips" "! grep -qE 'skipping signed|steps\\.signing\\.outputs\\.ok' .github/workflows/ios-signed.yml && grep -q 'Missing signing secrets' .github/workflows/ios-signed.yml && grep -q 'Sign app and extensions' .github/workflows/ios-signed.yml"
 ck "ios signing preflight" "grep -q 'Preflight signing material' .github/workflows/ios-signed.yml && grep -q 'cannot sign .keyboard or .screen' .github/workflows/ios-signed.yml && grep -q 'distribution=\$DIST development=\$DEV' .github/workflows/ios-signed.yml && grep -q 'iPhone Distribution' .github/workflows/ios-signed.yml"
 ck "ios signing identity classification" "grep -q 'identities in p12' .github/workflows/ios-signed.yml && grep -q 'CERT_KIND=' .github/workflows/ios-signed.yml && grep -q 'p12 import failed' .github/workflows/ios-signed.yml"
+ck "ios signing cert kind pair" "grep -q 'CERT_KIND=distribution' .github/workflows/ios-signed.yml && grep -q 'needs an ad-hoc profile' .github/workflows/ios-signed.yml && grep -q 'needs a development profile' .github/workflows/ios-signed.yml && grep -Fq 'CERT_KIND\" = distribution ] && echo '\''iPhone Distribution'\''' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

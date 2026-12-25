@@ -48,16 +48,8 @@ jobs:
           NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$P" 2>/dev/null)
           DEV=$(/usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$P" 2>/dev/null | grep -c '-' || true)
           EXP=$(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' "$P" 2>/dev/null)
-          echo "profile name=$NAME platform=$PLAT appid=$APPID team=$TEAM devices=$DEV expires=$EXP"
-          FAIL=0
-          case "$PLAT" in *iOS*) ;; *) echo "FAIL: platform is '$PLAT', not iOS"; FAIL=1;; esac
-          case "$APPID" in
-            *'*') echo "wildcard app id: one profile covers all three targets";;
-            *'.keyboard'|*'.screen') echo "FAIL: profile is for an extension, not the app"; FAIL=1;;
-            *) echo "FAIL: explicit app id '$APPID' cannot sign .keyboard or .screen"; echo "::error::profile is not wildcard; provide SIGN_PROVISION_KB_B64 and SIGN_PROVISION_SCREEN_B64"; FAIL=1;;
-          esac
-          [ "$DEV" -gt 0 ] || { echo "FAIL: profile has no ProvisionedDevices (not ad-hoc)"; FAIL=1; }
-          [ "$FAIL" -eq 0 ] || exit 1
+          GTA=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:get-task-allow' "$P" 2>/dev/null)
+          echo "profile name=$NAME platform=$PLAT appid=$APPID team=$TEAM devices=$DEV get-task-allow=$GTA expires=$EXP"
           security delete-keychain sign.keychain 2>/dev/null || true
           security create-keychain -p actions sign.keychain
           security default-keychain -s sign.keychain
@@ -75,13 +67,32 @@ jobs:
           openssl pkcs12 -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
             | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /' || echo "  (openssl could not read p12)"
           if [ "$DIST" -gt 0 ]; then
-            echo "CERT_KIND=distribution"; echo "PROFILE_METHOD=ad-hoc"
+            echo "CERT_KIND=distribution" >> "$GITHUB_ENV"
+            echo "PROFILE_METHOD=ad-hoc" >> "$GITHUB_ENV"
+            CERT_KIND=distribution
           elif [ "$DEV" -gt 0 ]; then
-            echo "CERT_KIND=development"; echo "PROFILE_METHOD=development"
+            echo "CERT_KIND=development" >> "$GITHUB_ENV"
+            echo "PROFILE_METHOD=development" >> "$GITHUB_ENV"
+            CERT_KIND=development
           else
-            echo "FAIL: no codesigning identity with private key in p12" >&2; exit 1
-          fi >> "$GITHUB_ENV"
-          if [ "${CERT_KIND:-}" = development ]; then echo "WARNING: development certificate; build expires with profile and ad-hoc is preferred"; fi
+            echo "FAIL: no codesigning identity with private key in p12"; exit 1
+          fi
+          if [ "$CERT_KIND" = development ]; then echo "WARNING: development certificate; build expires with profile and ad-hoc is preferred"; fi
+          FAIL=0
+          case "$PLAT" in *iOS*) ;; *) echo "FAIL: platform is '$PLAT', not iOS"; FAIL=1;; esac
+          case "$APPID" in
+            *'*') echo "wildcard app id: one profile covers all three targets";;
+            *'.keyboard'|*'.screen') echo "FAIL: profile is for an extension, not the app"; FAIL=1;;
+            *) echo "FAIL: explicit app id '$APPID' cannot sign .keyboard or .screen"; echo "::error::profile is not wildcard; provide SIGN_PROVISION_KB_B64 and SIGN_PROVISION_SCREEN_B64"; FAIL=1;;
+          esac
+          [ "$DEV" -gt 0 ] || { echo "FAIL: profile has no ProvisionedDevices (not ad-hoc)"; FAIL=1; }
+          if [ "$CERT_KIND" = distribution ] && [ "$GTA" != "false" ]; then
+            echo "FAIL: distribution cert but profile get-task-allow=$GTA (needs an ad-hoc profile)"; exit 1
+          fi
+          if [ "$CERT_KIND" = development ] && [ "$GTA" != "true" ]; then
+            echo "FAIL: development cert but profile get-task-allow=$GTA (needs a development profile)"; exit 1
+          fi
+          [ "$FAIL" -eq 0 ] || exit 1
       - name: Import temporary keychain
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
@@ -128,7 +139,13 @@ jobs:
               exit 1
               ;;
           esac
-          ID=$(security find-identity -v -p codesigning sign.keychain | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          WANT="$([ "$CERT_KIND" = distribution ] && echo 'iPhone Distribution' || echo 'Apple Development')"
+          echo "signing certificate kind=$WANT"
+          if [ "$CERT_KIND" = distribution ]; then
+            ID=$(security find-identity -v -p codesigning sign.keychain | grep -E 'iPhone Distribution|Apple Distribution' | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          else
+            ID=$(security find-identity -v -p codesigning sign.keychain | grep -E 'Apple Development|iPhone Developer' | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          fi
           test -n "$ID" || { echo "::error::No codesigning identity with private key found"; exit 1; }
           echo "$ID" > identity.txt
           echo "SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
