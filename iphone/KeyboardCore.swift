@@ -30,7 +30,7 @@ final class KeyboardLogCore {
     private(set) var pending: [KeyboardEntry] = []
     private(set) var inFlight: KeyboardBatch?
     private var contextHistory: [String] = []
-    private var lastObservedContext: String? { contextHistory.last }
+    private var lastObservedContext: String? { contextHistory.first }
     private func hasContext(_ c: String) -> Bool { contextHistory.contains(c) }
     private func pushContext(_ c: String) {
         contextHistory.insert(c, at: 0)
