@@ -9,6 +9,8 @@
 - **Private APIs:** private APIs are permitted for this personal project, but none are currently used. Call history via a private framework is a candidate, not a commitment.
 - **Screen Time:** Apple Family Controls entitlement approval is required and still gates Screen Time. If the signing account cannot enable Family Controls, Screen Time is unavailable in v1.
 - **Signing:** hosted runners currently top out at Xcode 26.6 (iOS 26 SDK); simulator smoke uses the newest iOS 27 runtime where obtainable. Revisit on the first `macos-27` image.
+- **iOS signed workflow:** `.github/workflows/ios-signed.yml` builds unsigned, manually codesigns the app and both extensions with the single wildcard Lemoncert certificate/profile, and packages/publishes the IPA + manifest + `version-ios.txt`. It fails closed if signing secrets are missing or invalid; it must never silently skip. Re-run it after changing bundle IDs, profiles, or entitlements.
+- **App Groups:** deliberately not used in current builds; planned for a future phase. The current wildcard signing setup does not rely on cross-process shared storage; extensions keep their own defaults and post over HTTP. Enabling App Groups later requires explicit app + extension provisioning profiles and entitlements, plus a review of every `UserDefaults(suiteName:)` / `Config.shared` call site.
 
 ## Stored mojibake repair
 

@@ -4,8 +4,10 @@ import CryptoKit
 enum Config {
     static let appGroup = "group.f0f60c3925d8a7e3.1"
 
-    /// App group when the profile allows one, otherwise the app's own
-    /// container. With a wildcard profile this is always .standard.
+    /// Reserved for a future App Group phase. App Groups are intentionally not
+    /// enabled in current signing/builds; do not rely on cross-process sharing
+    /// yet (extensions keep their own defaults and post over HTTP). Callers
+    /// must tolerate the suite being isolated and fall back to `.standard`.
     static var shared: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
     static let token   = "400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367"

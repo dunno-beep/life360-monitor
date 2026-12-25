@@ -13,7 +13,7 @@
 
 - Strict `/mqtt` flip waits until the new IPA is installed and `mqttUnauthed` reads 0.
 - APNs is the only way to wake the iPhone when the Android process is gone.
-- App groups are unavailable under the wildcard provisioning profile and cannot carry the entitlement.
+- App Groups are intentionally not used yet under the current wildcard signing setup and are planned for a future phase; extensions keep their own defaults and post over HTTP for now. Enabling later needs explicit app + extension profiles and App Group entitlements.
 - Both-sides call audio remains limited; there is no digital far-end on handset.
 
 ## Caveats that will bite

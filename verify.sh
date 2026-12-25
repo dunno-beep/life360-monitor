@@ -425,10 +425,10 @@ ck "clips sample duration" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swi
 ck "clips retry online" "grep -q 'guard Reachability.online else { return }' iphone/Engine.swift"
 ck "clips pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
 ck "android keylog dedupe store" "grep -q 'keySeen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "ios signed profile install" "grep -q 'Provisioning Profiles/sign.mobileprovision' .github/workflows/ios-signed.yml && grep -q 'PROVISIONING_PROFILE_SPECIFIER' .github/workflows/ios-signed.yml && grep -q 'provisioningProfiles' .github/workflows/ios-signed.yml"
-ck "ios signed build offset" "grep -q 'IOS_BUILD' .github/workflows/ios-signed.yml"
-ck "ios signed allowed yes" "grep -q 'CODE_SIGNING_ALLOWED=YES' .github/workflows/ios-signed.yml"
-ck "ios signing decode harden" "grep -q 'profile bytes=' .github/workflows/ios-signed.yml && grep -q 'no UUID in profile' .github/workflows/ios-signed.yml && grep -q 'base64 -D' .github/workflows/ios-signed.yml"
-ck "ios signing skips without dev" "grep -q 'No iOS Distribution signing certificate' .github/workflows/ios-signed.yml && grep -q 'skipping signed iOS IPA without an Apple Developer account' .github/workflows/ios-signed.yml && grep -q 'steps.signing.outputs.ok' .github/workflows/ios-signed.yml"
+ck "ios signed manual codesign" "grep -q 'Sign app and extensions' .github/workflows/ios-signed.yml && grep -q 'codesign --force --sign' .github/workflows/ios-signed.yml && grep -q 'embedded.mobileprovision' .github/workflows/ios-signed.yml"
+ck "ios signed monotonic version" "grep -q 'name: resolve version' .github/workflows/ios-signed.yml && grep -q 'IOS_BUILD=' .github/workflows/ios-signed.yml && test -s ios-version-floor.txt && grep -qE '^[0-9]+$' ios-version-floor.txt"
+ck "ios signed package verify" "grep -q 'Package signed IPA and manifest' .github/workflows/ios-signed.yml && grep -q 'codesign --verify --deep --strict' .github/workflows/ios-signed.yml && grep -q 'sync-signed-adhoc-ipa' .github/workflows/ios-signed.yml"
+ck "ios signing decode harden" "grep -q 'profile bytes=' .github/workflows/ios-signed.yml && grep -q 'base64 -D' .github/workflows/ios-signed.yml && grep -q 'UUID=\$(parse UUID)' .github/workflows/ios-signed.yml"
+ck "ios signing never skips" "! grep -qE 'skipping signed|steps\\.signing\\.outputs\\.ok' .github/workflows/ios-signed.yml && grep -q 'Missing signing secrets' .github/workflows/ios-signed.yml && grep -q 'Sign app and extensions' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
