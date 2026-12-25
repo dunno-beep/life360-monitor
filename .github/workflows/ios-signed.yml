@@ -65,10 +65,12 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp /tmp/sign.mobileprovision \
              "$HOME/Library/MobileDevice/Provisioning Profiles/sign.mobileprovision"
+          PROFILE=/tmp/sign.mobileprovision
+          if security cms -D -i /tmp/sign.mobileprovision > /tmp/sign.profile.plist 2>/dev/null && [ -s /tmp/sign.profile.plist ]; then
+            PROFILE=/tmp/sign.profile.plist
+          fi
           parse() {
-            security cms -D -i /tmp/sign.mobileprovision 2>/dev/null \
-              | /usr/libexec/PlistBuddy -c "Print :$1" /dev/stdin 2>/dev/null \
-              || /usr/libexec/PlistBuddy -c "Print :$1" /tmp/sign.mobileprovision 2>/dev/null
+            /usr/libexec/PlistBuddy -c "Print :$1" "$PROFILE" 2>/dev/null
           }
           UUID=$(parse UUID)
           TEAM=$(parse TeamIdentifier:0)
