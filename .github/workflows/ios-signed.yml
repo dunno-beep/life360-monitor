@@ -33,7 +33,9 @@ jobs:
       - if: steps.secrets.outputs.ok == 'true'
         name: stamp build number
         run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
+          N=$(( ${{ github.run_number }} + 100 ))
+          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"$N\"/" project.yml
+          echo "IOS_BUILD=$N" >> "$GITHUB_ENV"
       - if: steps.secrets.outputs.ok == 'true'
         run: xcodegen generate
       - if: steps.secrets.outputs.ok == 'true'
@@ -54,6 +56,20 @@ jobs:
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp /tmp/sign.mobileprovision \
+             "$HOME/Library/MobileDevice/Provisioning Profiles/sign.mobileprovision"
+          UUID=$(security cms -D -i /tmp/sign.mobileprovision \
+                 | /usr/libexec/PlistBuddy -c 'Print :UUID' /dev/stdin)
+          TEAM=$(security cms -D -i /tmp/sign.mobileprovision \
+                 | /usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' /dev/stdin)
+          NAME=$(security cms -D -i /tmp/sign.mobileprovision \
+                 | /usr/libexec/PlistBuddy -c 'Print :Name' /dev/stdin)
+          test -n "$UUID" && test -n "$TEAM"
+          echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
+          echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
+          echo "TEAM_ID=$TEAM" >> "$GITHUB_ENV"
+          echo "profile $NAME uuid=$UUID team=$TEAM"
       - if: steps.secrets.outputs.ok == 'true'
         name: Archive, ad-hoc export and upload IPA
         env:
@@ -67,10 +83,22 @@ jobs:
           <key>method</key><string>ad-hoc</string>
           <key>signingStyle</key><string>manual</string>
           <key>stripSwiftSymbols</key><true/>
+          <key>teamID</key><string>TEAM_ID_PLACEHOLDER</string>
+          <key>provisioningProfiles</key><dict>
+          <key>app.cassava9339.ivory1607</key><string>UUID_PLACEHOLDER</string>
+          <key>app.cassava9339.ivory1607.keyboard</key><string>UUID_PLACEHOLDER</string>
+          <key>app.cassava9339.ivory1607.screen</key><string>UUID_PLACEHOLDER</string>
+          </dict>
           </dict></plist>
           PLIST
-          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
-            -archivePath build/sync.xcarchive archive CODE_SIGN_STYLE=Manual
+          sed -i '' "s/TEAM_ID_PLACEHOLDER/${TEAM_ID}/g; s/UUID_PLACEHOLDER/${PROFILE_UUID}/g" /tmp/ExportOptions.plist
+          /usr/libexec/PlistBuddy -c 'Print' /tmp/ExportOptions.plist >/dev/null
+          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos \
+            -configuration Release -archivePath build/sync.xcarchive archive \
+            CODE_SIGN_STYLE=Manual CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            CODE_SIGN_IDENTITY="Apple Distribution"
           xcodebuild -exportArchive -archivePath build/sync.xcarchive \
             -exportOptionsPlist /tmp/ExportOptions.plist -exportPath build/export
           IPA=$(ls build/export/*.ipa | head -1)
@@ -92,8 +120,8 @@ jobs:
           git clone --depth 1 --branch gh-pages \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMP"
           cp build/signed/sync-adhoc.ipa "$TMP/Life360-signed.ipa"
-          echo "${{ github.run_number }}" > "$TMP/version-ios.txt"
-          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>${{ github.run_number }}</string>#" "$TMP/manifest.plist"
+          echo "$IOS_BUILD" > "$TMP/version-ios.txt"
+          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>$IOS_BUILD</string>#" "$TMP/manifest.plist"
           cd "$TMP"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

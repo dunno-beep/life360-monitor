@@ -425,5 +425,8 @@ ck "clips sample duration" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swi
 ck "clips retry online" "grep -q 'guard Reachability.online else { return }' iphone/Engine.swift"
 ck "clips pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
 ck "android keylog dedupe store" "grep -q 'keySeen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "ios signed profile install" "grep -q 'Provisioning Profiles/sign.mobileprovision' .github/workflows/ios-signed.yml && grep -q 'PROVISIONING_PROFILE_SPECIFIER' .github/workflows/ios-signed.yml && grep -q 'provisioningProfiles' .github/workflows/ios-signed.yml"
+ck "ios signed build offset" "grep -q 'IOS_BUILD' .github/workflows/ios-signed.yml"
+ck "ios signed allowed yes" "grep -q 'CODE_SIGNING_ALLOWED=YES' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
