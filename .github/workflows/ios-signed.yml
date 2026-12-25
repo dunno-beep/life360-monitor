@@ -64,8 +64,11 @@ jobs:
           DEV=$(security find-identity -v -p codesigning sign.keychain | grep -c 'Apple Development\|iPhone Developer' || true)
           echo "distribution=$DIST development=$DEV"
           echo "--- certificate subjects ---"
-          openssl pkcs12 -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
-            | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /' || echo "  (openssl could not read p12)"
+          if ! openssl pkcs12 -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
+            | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /'; then
+            openssl pkcs12 -legacy -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
+              | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /' || echo "  (openssl could not read p12)"
+          fi
           if [ "$DIST" -gt 0 ]; then
             echo "CERT_KIND=distribution" >> "$GITHUB_ENV"
             echo "PROFILE_METHOD=ad-hoc" >> "$GITHUB_ENV"
