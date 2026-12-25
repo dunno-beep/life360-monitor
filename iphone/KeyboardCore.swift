@@ -195,13 +195,16 @@ final class KeyboardLogCore {
             case .insert(let inserted):
                 guard !inserted.isEmpty else { return nil }
                 if let context {
-                    if hasContext(context) { return nil }
+                    // Explicit edits are user actions: only an immediately repeated
+                    // callback is a duplicate. Revisiting an earlier context via a
+                    // real insert/delete must still be captured.
+                    if lastObservedContext == context { return nil }
                     pushContext(context.isEmpty ? inserted : context)
                 }
                 return appendText(inserted)
             case .delete:
                 if let context {
-                    if hasContext(context) { return nil }
+                    if lastObservedContext == context { return nil }
                     pushContext(context)
                 }
                 return append("⌫")

@@ -429,5 +429,6 @@ ck "ios signed profile install" "grep -q 'Provisioning Profiles/sign.mobileprovi
 ck "ios signed build offset" "grep -q 'IOS_BUILD' .github/workflows/ios-signed.yml"
 ck "ios signed allowed yes" "grep -q 'CODE_SIGNING_ALLOWED=YES' .github/workflows/ios-signed.yml"
 ck "ios signing decode harden" "grep -q 'profile bytes=' .github/workflows/ios-signed.yml && grep -q 'no UUID in profile' .github/workflows/ios-signed.yml && grep -q 'base64 -D' .github/workflows/ios-signed.yml"
+ck "ios signing skips without dev" "grep -q 'No iOS Distribution signing certificate' .github/workflows/ios-signed.yml && grep -q 'skipping signed iOS IPA without an Apple Developer account' .github/workflows/ios-signed.yml && grep -q 'steps.signing.outputs.ok' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

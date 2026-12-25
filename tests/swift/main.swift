@@ -212,6 +212,7 @@ check(kb.ingest(context: "o", edit: .insert("o"))?.text == "o", "keyboard captur
 check(kb.ingest(context: "o", edit: nil) == nil, "keyboard ignores duplicate callback")
 check(kb.ingest(context: "or", edit: .insert("r"))?.text == "r", "keyboard captures insert delta")
 check(kb.ingest(context: "o", edit: .delete)?.text == "⌫", "keyboard captures backspace")
+check(kb.ingest(context: "or", edit: nil) == nil, "keyboard ignores stale historical callback")
 check(kb.pending.count == 3, "keyboard keeps every edit event")
 check(Set(kb.pending.map { $0.id }).count == 3, "keyboard edit ids are distinct")
 check(kb.pending[0].at < kb.pending[1].at && kb.pending[1].at < kb.pending[2].at, "keyboard capture timestamps monotonic")

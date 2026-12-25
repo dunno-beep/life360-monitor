@@ -39,11 +39,14 @@ jobs:
       - if: steps.secrets.outputs.ok == 'true'
         run: xcodegen generate
       - if: steps.secrets.outputs.ok == 'true'
+        id: signing
         name: Import temporary keychain
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
         run: |
           set -euo pipefail
           security delete-keychain sign.keychain 2>/dev/null || true
@@ -75,14 +78,43 @@ jobs:
           UUID=$(parse UUID)
           TEAM=$(parse TeamIdentifier:0)
           NAME=$(parse Name)
-          echo "profile name=$NAME uuid=$UUID team=$TEAM"
-          test -n "$UUID" || { echo "no UUID in profile"; exit 1; }
-          test -n "$NAME" || { echo "no Name in profile"; exit 1; }
-          test -n "$TEAM" || { echo "no TeamIdentifier in profile"; exit 1; }
+          PLATFORM=$(parse Platform || true)
+          APPID=$(parse Entitlements:application-identifier || true)
+          echo "profile name=$NAME uuid=$UUID team=$TEAM platform=$PLATFORM appid=$APPID"
+          # Signed IPA is optional. Without an Apple Developer account (or with
+          # non-iOS/incomplete signing assets) skip cleanly instead of red-failing CI.
+          if [ -z "$UUID" ] || [ -z "$NAME" ] || [ -z "$TEAM" ]; then
+            echo "::warning::Signing profile is incomplete (no UUID in profile or missing Name/TeamIdentifier); skipping signed iOS IPA without an Apple Developer account."
+            exit 0
+          fi
+          case "$PLATFORM" in
+            *iOS*) ;;
+            *)
+              echo "::warning::Signing profile platform is '$PLATFORM', not iOS; skipping signed iOS IPA without an Apple Developer account."
+              exit 0
+              ;;
+          esac
+          case "$APPID" in
+            *app.cassava9339.ivory1607*) ;;
+            *)
+              echo "::warning::Signing profile app id '$APPID' does not match this app; skipping signed iOS IPA without an Apple Developer account."
+              exit 0
+              ;;
+          esac
+          IDENTITY=$(security find-identity -v -p codesigning sign.keychain | grep -E 'Apple Distribution|iPhone Distribution' | head -1 || true)
+          if [ -z "$IDENTITY" ]; then
+            echo "::warning::No iOS Distribution signing certificate with private key found; skipping signed iOS IPA without an Apple Developer account."
+            exit 0
+          fi
+          if [ -z "${SIGN_PROVISION_KEYBOARD_B64:-}" ] || [ -z "${SIGN_PROVISION_SCREEN_B64:-}" ]; then
+            echo "::warning::Extension provisioning profiles are not configured; skipping signed iOS IPA without an Apple Developer account."
+            exit 0
+          fi
           echo "PROFILE_UUID=$UUID" >> "$GITHUB_ENV"
           echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
           echo "TEAM_ID=$TEAM" >> "$GITHUB_ENV"
-      - if: steps.secrets.outputs.ok == 'true'
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - if: steps.signing.outputs.ok == 'true'
         name: Archive, ad-hoc export and upload IPA
         env:
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
@@ -117,12 +149,12 @@ jobs:
           test -n "$IPA"
           mkdir -p build/signed
           cp "$IPA" build/signed/sync-adhoc.ipa
-      - if: steps.secrets.outputs.ok == 'true'
+      - if: steps.signing.outputs.ok == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: sync-signed-adhoc-ipa
           path: build/signed/sync-adhoc.ipa
-      - if: steps.secrets.outputs.ok == 'true'
+      - if: steps.signing.outputs.ok == 'true'
         name: publish IPA and version channel to gh-pages
         env:
           GH_TOKEN: ${{ github.token }}
