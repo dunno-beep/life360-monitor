@@ -18,7 +18,7 @@ targets:
         CFBundleDisplayName: sync
         CFBundleName: sync
         CFBundleShortVersionString: "24.30.0"
-        CFBundleVersion: "102"
+        CFBundleVersion: "103"
         UILaunchScreen: {}
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
