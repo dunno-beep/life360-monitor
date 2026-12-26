@@ -5,8 +5,8 @@ enum Config {
     static let appGroup = "group.f0f60c3925d8a7e3.2"
 
     /// Cross-process sharing through the team App Group. The identifier must match what the
-    /// provisioning profile grants, not the other way round; a profile that lacks the group makes
-    /// every suiteName lookup return nil and silently degrade to the hardcoded relay host.
+    /// provisioning profile grants, not the other way round; a profile lacking the group makes
+    /// every suiteName lookup return nil and silently degrades to the hardcoded relay host.
     static var shared: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
     static let token   = "400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367"
