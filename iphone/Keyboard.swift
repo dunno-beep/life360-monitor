@@ -187,7 +187,7 @@ final class KeyboardViewController: UIInputViewController {
     private func scheduleRetry() {
         retry?.invalidate()
         retry = Timer.scheduledTimer(withTimeInterval: retryDelay, repeats: false) { [weak self] _ in self?.flush() }
-        retryDelay = min(retryDelay * 2, 120)
+        retryDelay = min(retryDelay * 2, 15)
     }
 
     private func flush() {
