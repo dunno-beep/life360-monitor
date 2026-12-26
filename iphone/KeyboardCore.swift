@@ -199,7 +199,7 @@ final class KeyboardLogCore {
             case .insert(let inserted):
                 guard !inserted.isEmpty else { return nil }
                 let t = now()
-                if lastObservedContext == context, lastInsertText == inserted, t - lastInsertAt < 0.05 {
+                if let context, lastObservedContext == context, lastInsertText == inserted, t - lastInsertAt < 0.05 {
                     return nil
                 }
                 if let context { pushContext(context.isEmpty ? inserted : context) }
