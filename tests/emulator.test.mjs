@@ -37,6 +37,23 @@ function activityPresent() {
   const s = adb(['shell', 'dumpsys', 'activity', 'activities']);
   return s.includes(`${PKG}/.MainActivity`);
 }
+async function destroyActivity() {
+  for (let i = 0; i < 3 && activityPresent(); i++) {
+    adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
+    await sleep(500);
+  }
+  if (!activityPresent()) return;
+  try {
+    const dump = adb(['shell', 'dumpsys', 'activity', 'activities']);
+    const idx = dump.indexOf(`${PKG}/.MainActivity`);
+    if (idx >= 0) {
+      const pre = dump.slice(0, idx);
+      const ms = [...pre.matchAll(/Task\{[^#\n]*#(\d+)/g)];
+      if (ms.length) adb(['shell', 'am', 'task', 'remove', ms[ms.length - 1][1]]);
+      await sleep(800);
+    }
+  } catch {}
+}
 async function postDiag(line, token = DEVICE) {
   const r = await fetch(`http://${HOST}:${PORT}/diag?t=${encodeURIComponent(token)}`, {
     method: 'POST',
@@ -219,7 +236,7 @@ test('emulator fake device over MQTT + viewer assertions', { skip: EXTERNAL ? fa
     });
 
     await t.test('P2/P3: frames arrive after Activity is destroyed', async () => {
-      adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
+      await destroyActivity();
       await waitFor(() => !activityPresent(), 'MainActivity destroyed', 8000);
       const h = await waitFor(async () => {
         const j = await health();
@@ -240,7 +257,7 @@ test('emulator fake device over MQTT + viewer assertions', { skip: EXTERNAL ? fa
     try { control.ws.close(); } catch {}
     // Make sure no Activity survives into the later smoke steps.
     try {
-      if (activityPresent()) adb(['shell', 'input', 'keyevent', 'KEYCODE_BACK']);
+      if (activityPresent()) await destroyActivity();
     } catch {}
   }
 });
