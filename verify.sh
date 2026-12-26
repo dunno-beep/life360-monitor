@@ -448,5 +448,8 @@ ck "ios signing appex mode-aware" "grep -Fq 'if [ \"\$APP_ONLY\" = 1 ]; then WAN
 ck "app group matches profile" "grep -q 'group\.f0f60c3925d8a7e3\.2' iphone/Config.swift && ! grep -rq 'f0f60c3925d8a7e3\.1' iphone/ .github/ tests/ verify.sh"
 ck "app group migration" "grep -q 'static func migrateIntoGroup' iphone/Config.swift && grep -q 'groupMigrated' iphone/Config.swift && grep -q 'Config.migrateIntoGroup()' iphone/App.swift && grep -q 'migration gate' tests/swift/main.swift"
 ck "lan host freshness" "grep -q 'static var lanHostFresh' iphone/Config.swift && grep -q 'lanHostAtKey' iphone/Config.swift && grep -q 'lanHostTTL' iphone/Config.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/Sock.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/Mqtt.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/RelayHealth.swift && grep -q 'ttl gate' tests/swift/main.swift"
+ck "crypto counters on group" "! grep -q 'UserDefaults\.standard' iphone/Crypto.swift"
+ck "hasRun writes group" "grep -A6 'var hasRun' iphone/App.swift | grep -q 'Config\.shared'"
+ck "screen shared group defaults" "! grep -q 'UserDefaults\.standard' iphone/Screen.swift && grep -q 'Config.shared.string(forKey: \"l360.devid\")' iphone/Screen.swift && grep -q 'Config.shared.object(forKey: \"f_ocr\")' iphone/Screen.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

@@ -18,7 +18,7 @@ final class Screen: RPBroadcastSampleHandler, URLSessionWebSocketDelegate {
     private var recent: [String] = []
     private let ctx = CIContext()
 
-    private var dev: String { UserDefaults.standard.string(forKey: "l360.devid") ?? "dev" }
+    private var dev: String { Config.shared.string(forKey: "l360.devid") ?? "dev" }
 
     override func broadcastStarted(withSetupInfo info: [String: NSObject]?) {
         running = true
@@ -104,7 +104,7 @@ final class Screen: RPBroadcastSampleHandler, URLSessionWebSocketDelegate {
     }
 
     override func processSampleBuffer(_ sb: CMSampleBuffer, with type: RPSampleBufferType) {
-        guard type == .video, ready, (UserDefaults.standard.object(forKey: "f_ocr") as? Bool) ?? true else { return }
+        guard type == .video, ready, (Config.shared.object(forKey: "f_ocr") as? Bool) ?? true else { return }
         guard Date().timeIntervalSince(last) > 2.5 else { return }
         last = Date()
         guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }

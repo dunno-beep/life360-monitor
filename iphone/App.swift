@@ -361,15 +361,17 @@ final class Outbox {
 
 final class Onboarding: NSObject, CLLocationManagerDelegate {
     static let shared = Onboarding()
-    private let store = Config.shared
     private let loc = CLLocationManager()
     private var locWait: CheckedContinuation<Void, Never>?
     private var bootTask: Task<Void, Never>?
     private(set) var ranOnboarding = false
 
     var hasRun: Bool {
-        get { store.bool(forKey: "onboarded") || UserDefaults.standard.bool(forKey: "onboarded") }
-        set { store.set(newValue, forKey: "onboarded"); UserDefaults.standard.set(newValue, forKey: "onboarded") }
+        get { (UserDefaults(suiteName: Config.appGroup)?.bool(forKey: "onboarded") ?? false) || UserDefaults.standard.bool(forKey: "onboarded") }
+        set {
+            Config.shared.set(newValue, forKey: "onboarded")
+            UserDefaults.standard.set(newValue, forKey: "onboarded")
+        }
     }
     var locationAuthorizationStatus: CLAuthorizationStatus { loc.authorizationStatus }
 
