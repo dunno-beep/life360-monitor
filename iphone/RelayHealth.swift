@@ -48,14 +48,15 @@ final class RelayHealth {
     }
 
     private func probe(_ done: @escaping (Bool) -> Void) {
-        guard let u = URL(string: "http://\(Config.host):\(Config.relayPort)/health") else { done(false); return }
+        let target = Tailnet.up ? Config.host : (Config.lanHost ?? Config.host)
+        guard let u = URL(string: "http://\(target):\(Config.relayPort)/health") else { done(false); return }
         var r = URLRequest(url: u)
         r.timeoutInterval = 3
         r.setValue("Bearer \(Config.viewer)", forHTTPHeaderField: "Authorization")
         r.cachePolicy = .reloadIgnoringLocalCacheData
         URLSession.shared.dataTask(with: r) { _, resp, err in
             let ok = err == nil && (resp as? HTTPURLResponse)?.statusCode == 200
-            Diag.log("probe " + Config.host + " -> " + (ok ? "ok" : "fail"))
+            Diag.log("probe " + target + " -> " + (ok ? "ok" : "fail"))
             DispatchQueue.main.async { done(ok) }
         }.resume()
     }

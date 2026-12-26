@@ -2,7 +2,7 @@
 cd "$(dirname "$0")"
 sed -n '/private fun diag(s: NanoHTTPD.IHTTPSession)/,/^    }/p' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q '!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)' || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
-grep -q 'Config.host):\\(Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
+grep -q 'Config.lanHost ?? Config.host' iphone/RelayHealth.swift && grep -q 'Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
 echo "PASS watchdog host"
 test -f iphone/Diag.swift || { echo "FAIL diag.swift"; exit 1; }
 grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite"; exit 1; }

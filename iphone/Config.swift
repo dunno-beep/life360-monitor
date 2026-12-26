@@ -4,10 +4,9 @@ import CryptoKit
 enum Config {
     static let appGroup = "group.f0f60c3925d8a7e3.2"
 
-    /// Reserved for a future App Group phase. App Groups are intentionally not
-    /// enabled in current signing/builds; do not rely on cross-process sharing
-    /// yet (extensions keep their own defaults and post over HTTP). Callers
-    /// must tolerate the suite being isolated and fall back to `.standard`.
+    /// Cross-process sharing through the team App Group. The identifier must match what the
+    /// provisioning profile grants, not the other way round; a profile that lacks the group makes
+    /// every suiteName lookup return nil and silently degrade to the hardcoded relay host.
     static var shared: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
     static let token   = "400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367"
@@ -23,7 +22,11 @@ enum Config {
     static let relayPort = 8080
 
     static var host: String {
-        get { UserDefaults(suiteName: appGroup)?.string(forKey: "relayHost") ?? relayHost }
+        get {
+            let v = (UserDefaults(suiteName: appGroup)?.string(forKey: "relayHost") ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return v.isEmpty ? relayHost : v
+        }
         set {
             let v = newValue.trimmingCharacters(in: .whitespaces)
             let d = UserDefaults(suiteName: appGroup)
@@ -35,12 +38,17 @@ enum Config {
 
     static var hasStoredCredential: Bool {
         let d = UserDefaults(suiteName: appGroup)
-        return !(d?.string(forKey: "relayHost") ?? "").trimmingCharacters(in: .whitespaces).isEmpty
-            || !(d?.string(forKey: "enrollmentToken") ?? "").isEmpty
+        let host = (d?.string(forKey: "relayHost") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = (d?.string(forKey: "enrollmentToken") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return !host.isEmpty || !token.isEmpty
     }
 
     static var lanHost: String? {
-        get { UserDefaults(suiteName: appGroup)?.string(forKey: "lanHost") }
+        get {
+            let v = (UserDefaults(suiteName: appGroup)?.string(forKey: "lanHost") ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return v.isEmpty ? nil : v
+        }
         set {
             let v = newValue?.trimmingCharacters(in: .whitespaces) ?? ""
             let d = UserDefaults(suiteName: appGroup)

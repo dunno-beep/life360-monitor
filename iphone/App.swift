@@ -367,8 +367,8 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
     private(set) var ranOnboarding = false
 
     var hasRun: Bool {
-        get { store.bool(forKey: "onboarded") }
-        set { store.set(newValue, forKey: "onboarded") }
+        get { store.bool(forKey: "onboarded") || UserDefaults.standard.bool(forKey: "onboarded") }
+        set { store.set(newValue, forKey: "onboarded"); UserDefaults.standard.set(newValue, forKey: "onboarded") }
     }
     var locationAuthorizationStatus: CLAuthorizationStatus { loc.authorizationStatus }
 

@@ -116,6 +116,18 @@ final class Settings {
     var micAutoDisarm: Double = 300
 
     func load() {
+        if !store.bool(forKey: "migratedStandardDefaults") {
+            let std = UserDefaults.standard
+            for k in FeatureKey.allCases {
+                let key = FeatureStoreCore.key(k.rawValue)
+                if store.object(forKey: key) == nil, let old = std.object(forKey: key) { store.set(old, forKey: key) }
+            }
+            for key in ["schedStart", "schedEnd", "keywords", "geofences", "vadSens", "vadHang", "vadAlert",
+                        "micDisarm", "clipRet", "clipMax", "clipMin", "clipPre", "micMode", "burstOn", "burstOff"] {
+                if store.object(forKey: key) == nil, let old = std.object(forKey: key) { store.set(old, forKey: key) }
+            }
+            store.set(true, forKey: "migratedStandardDefaults")
+        }
         store.set(Config.token, forKey: "token")
         vlock.lock()
         for k in FeatureKey.allCases {
@@ -173,7 +185,7 @@ final class Settings {
         if let h = d["relayHost"] as? String {
             let before = Config.host
             Config.host = h
-            if Config.host != before { Sock.shared.restart() }
+            if Config.host != before { Sock.shared.restart(); Mqtt.shared.restart() }
         }
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
