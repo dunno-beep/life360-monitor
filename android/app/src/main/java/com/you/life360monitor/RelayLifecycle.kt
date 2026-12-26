@@ -23,7 +23,7 @@ class RelayLifecycle {
     @Synchronized fun onWebViewDetached() { webViewAttached = false }
     @Synchronized fun onActivityStopped() { activityStops += 1 }
     @Synchronized fun onActivityDestroyed() { activityStops += 1 }
-    @Synchronized fun ready(): Boolean = serviceActive && serverBound && webViewAttached
+    @Synchronized fun ready(): Boolean = serviceActive && serverBound
     @Synchronized fun serviceActiveNow(): Boolean = serviceActive
     @Synchronized fun webViewAttachedNow(): Boolean = webViewAttached
     @Synchronized fun activityStopsCount(): Int = activityStops
