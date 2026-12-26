@@ -97,7 +97,7 @@ function launchAgent(extraArgs, duration = 1.5) {
     child.once('exit', (code) => {
       clearTimeout(timer);
       let summary = null;
-      try { summary = JSON.parse(out.slice(out.lastIndexOf('{'))); } catch {}
+      try { const at = out.indexOf('{'); summary = at >= 0 ? JSON.parse(out.slice(at)) : null; } catch {}
       if (code !== 0 || !summary || !summary.ok) reject(new Error(`mock agent exit ${code}: ${err || out.slice(-400)}`));
       else resolve(summary);
     });
