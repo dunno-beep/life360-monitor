@@ -57,7 +57,7 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         connecting = true
         ready = false
         epoch = state.beginConnect()
-        let target = Tailnet.up ? Config.host : (Config.lanHost ?? Config.host)
+        let target = Tailnet.up ? Config.host : (Config.lanHostFresh ?? Config.host)
         guard let u = URL(string: "ws://\(target):\(Config.relayPort)/?token=\(Config.token)") else {
             connecting = false; return
         }

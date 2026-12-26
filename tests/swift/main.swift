@@ -391,3 +391,34 @@ check(lw(charging: true, batteryLevel: 15), "locwatch low battery charging yes")
 check(lw(charging: false, batteryLevel: -1), "locwatch unknown battery yes")
 check(LocWatchCore.burstSeconds(lowPower: true) == 20, "locwatch low power burst 20")
 check(LocWatchCore.burstSeconds(lowPower: false) == 45, "locwatch normal burst 45")
+
+// App Group migration and LAN freshness gates.
+let cfgStd = UserDefaults.standard
+let cfgGrp = UserDefaults(suiteName: Config.appGroup)!
+cfgGrp.removePersistentDomain(forName: Config.appGroup)
+for k in ["relayHost", "clipCapMB", "f_keylog", "kb_shouldNotMigrate"] { cfgStd.removeObject(forKey: k) }
+cfgStd.set("100.64.1.2", forKey: "relayHost")
+cfgStd.set(2048, forKey: "clipCapMB")
+cfgStd.set(true, forKey: "f_keylog")
+cfgStd.set("skip-me", forKey: "kb_shouldNotMigrate")
+Config.migrateIntoGroup()
+check(cfgGrp.string(forKey: "relayHost") == "100.64.1.2", "migration copies relayHost")
+check(cfgGrp.integer(forKey: "clipCapMB") == 2048, "migration copies clipCapMB")
+check(cfgGrp.bool(forKey: "f_keylog") == true, "migration copies toggle")
+check(cfgGrp.object(forKey: "kb_shouldNotMigrate") == nil, "migration skips kb_ prefix")
+cfgStd.set("100.64.9.9", forKey: "relayHost")
+Config.migrateIntoGroup()
+check(cfgGrp.string(forKey: "relayHost") == "100.64.1.2", "second migration is a no-op")
+print("migration gate: relayHost=\(cfgGrp.string(forKey: "relayHost") ?? "nil") clipCapMB=\(cfgGrp.integer(forKey: "clipCapMB")) toggle=\(cfgGrp.bool(forKey: "f_keylog"))")
+
+cfgGrp.removePersistentDomain(forName: Config.appGroup)
+Config.lanHost = "192.168.1.20"
+let freshLan = Config.lanHostFresh
+check(freshLan == "192.168.1.20", "fresh lanHost returned")
+cfgGrp.set(Date().timeIntervalSince1970 - 90_000, forKey: "lanHostAt")
+let staleLan = Config.lanHostFresh
+check(staleLan == nil, "stale lanHost rejected")
+print("ttl gate: fresh=\(freshLan ?? "nil") expired=\(staleLan ?? "nil")")
+
+cfgGrp.removePersistentDomain(forName: Config.appGroup)
+for k in ["relayHost", "clipCapMB", "f_keylog", "kb_shouldNotMigrate"] { cfgStd.removeObject(forKey: k) }

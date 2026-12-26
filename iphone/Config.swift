@@ -9,6 +9,21 @@ enum Config {
     /// every suiteName lookup return nil and silently degrades to the hardcoded relay host.
     static var shared: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
 
+    private static let migrateKey = "groupMigrated"
+
+    static func migrateIntoGroup() {
+        let d = UserDefaults(suiteName: appGroup)
+        guard let d, !d.bool(forKey: migrateKey) else { return }
+        let skip: Set<String> = ["groupMigrated"]
+        let systemPrefixes = ["Apple", "NS", "AK", "com.apple", "kb_"]
+        for (k, v) in UserDefaults.standard.dictionaryRepresentation() {
+            if skip.contains(k) { continue }
+            if systemPrefixes.contains(where: { k.hasPrefix($0) }) { continue }
+            if d.object(forKey: k) == nil { d.set(v, forKey: k) }
+        }
+        d.set(true, forKey: migrateKey)
+    }
+
     static let token   = "400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367"
     static let viewer  = "675025e1ac34f0e5ef360aaa6c2f7b6d959287e34c005eae"
     static let control = "7f8ae455d8ea36a31a4c0ffbda0011aa954b779c1b088a5d"
@@ -40,7 +55,19 @@ enum Config {
         let d = UserDefaults(suiteName: appGroup)
         let host = (d?.string(forKey: "relayHost") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let token = (d?.string(forKey: "enrollmentToken") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return !host.isEmpty || !token.isEmpty
+        let onboarded = d?.bool(forKey: "onboarded") ?? false
+        return !host.isEmpty || !token.isEmpty || onboarded
+    }
+
+    private static let lanHostAtKey = "lanHostAt"
+    static let lanHostTTL: TimeInterval = 86_400
+
+    static var lanHostFresh: String? {
+        guard let d = UserDefaults(suiteName: appGroup) else { return nil }
+        let at = d.double(forKey: lanHostAtKey)
+        guard at > 0, Date().timeIntervalSince1970 - at < lanHostTTL else { return nil }
+        let v = (d.string(forKey: "lanHost") ?? "").trimmingCharacters(in: .whitespaces)
+        return v.isEmpty ? nil : v
     }
 
     static var lanHost: String? {
@@ -52,7 +79,13 @@ enum Config {
         set {
             let v = newValue?.trimmingCharacters(in: .whitespaces) ?? ""
             let d = UserDefaults(suiteName: appGroup)
-            if v.isEmpty { d?.removeObject(forKey: "lanHost") } else { d?.set(v, forKey: "lanHost") }
+            if v.isEmpty {
+                d?.removeObject(forKey: "lanHost")
+                d?.removeObject(forKey: lanHostAtKey)
+            } else {
+                d?.set(v, forKey: "lanHost")
+                d?.set(Date().timeIntervalSince1970, forKey: lanHostAtKey)
+            }
         }
     }
 

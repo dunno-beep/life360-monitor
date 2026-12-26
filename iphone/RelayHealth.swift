@@ -48,7 +48,7 @@ final class RelayHealth {
     }
 
     private func probe(_ done: @escaping (Bool) -> Void) {
-        let target = Tailnet.up ? Config.host : (Config.lanHost ?? Config.host)
+        let target = Tailnet.up ? Config.host : (Config.lanHostFresh ?? Config.host)
         guard let u = URL(string: "http://\(target):\(Config.relayPort)/health") else { done(false); return }
         var r = URLRequest(url: u)
         r.timeoutInterval = 3

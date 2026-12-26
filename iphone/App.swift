@@ -23,6 +23,7 @@ struct Life360App: App {
     @State private var revealTaps: [Date] = []
 
     init() {
+        Config.migrateIntoGroup()
         Diag.log("launch b" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"))
         NSSetUncaughtExceptionHandler { e in
             UserDefaults.standard.set("\(e.name.rawValue): \(e.reason ?? "")", forKey: "lastCrash")

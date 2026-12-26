@@ -2,7 +2,7 @@
 cd "$(dirname "$0")"
 sed -n '/private fun diag(s: NanoHTTPD.IHTTPSession)/,/^    }/p' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q '!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)' || { echo "FAIL diag token gate"; exit 1; }
 echo "PASS diag token gate"
-grep -q 'Config.lanHost ?? Config.host' iphone/RelayHealth.swift && grep -q 'Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
+grep -q 'Config.lanHostFresh ?? Config.host' iphone/RelayHealth.swift && grep -q 'Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
 echo "PASS watchdog host"
 test -f iphone/Diag.swift || { echo "FAIL diag.swift"; exit 1; }
 grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite"; exit 1; }
@@ -319,7 +319,7 @@ ck "dashboard hist dedupe" "grep -q 'function mergeHistRows' server/public/index
 ck "android diag objects" "grep -q 'ArrayDeque<JSONObject>()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'diagList.addFirst(JSONObject()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "dashboard diag normalizes" "grep -q 'function normalizeDiagRows' server/public/index.html"
 ck "dashboard clip save failure" "grep -q 'save failed' server/public/index.html"
-ck "swift harness present" "test -s tests/swift/main.swift && grep -q 'swiftc iphone/TransportCore.swift' .github/workflows/ios.yml"
+ck "swift harness present" "test -s tests/swift/main.swift && grep -q 'swiftc iphone/Config.swift iphone/TransportCore.swift' .github/workflows/ios.yml"
 ck "android junit present" "test -s android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'gradle testDebugUnitTest' .github/workflows/android.yml"
 ck "protocol e2e test" "test -s tests/e2e.test.mjs && test -s tests/startup.test.mjs"
 ck "clip close guarded" "grep -q 'try? file?.close()' iphone/Engine.swift"
@@ -446,5 +446,7 @@ ck "android smoke foreground assertions" "grep -q 'connectedDevice|dataSync' too
 ck "ios signing app-only mode" "grep -q 'APP_ONLY=0' .github/workflows/ios-signed.yml && grep -q 'BUILD_MODE=' .github/workflows/ios-signed.yml && grep -q 'Strip extensions for app-only' .github/workflows/ios-signed.yml && grep -q 'SyncAppOnly: false' project.yml && grep -q 'SyncAppOnly: true' .github/workflows/ios-signed.yml && grep -q 'sync-\${VERSION}-apponly.ipa' .github/workflows/ios-signed.yml && grep -q 'extension not in this build' iphone/Modules.swift && grep -q 'extension not in this build' iphone/Settings.swift"
 ck "ios signing appex mode-aware" "grep -Fq 'if [ \"\$APP_ONLY\" = 1 ]; then WANT=0; else WANT=2; fi' .github/workflows/ios-signed.yml && grep -Fq 'expected \$WANT appex' .github/workflows/ios-signed.yml"
 ck "app group matches profile" "grep -q 'group\.f0f60c3925d8a7e3\.2' iphone/Config.swift && ! grep -rq 'f0f60c3925d8a7e3\.1' iphone/ .github/ tests/ verify.sh"
+ck "app group migration" "grep -q 'static func migrateIntoGroup' iphone/Config.swift && grep -q 'groupMigrated' iphone/Config.swift && grep -q 'Config.migrateIntoGroup()' iphone/App.swift && grep -q 'migration gate' tests/swift/main.swift"
+ck "lan host freshness" "grep -q 'static var lanHostFresh' iphone/Config.swift && grep -q 'lanHostAtKey' iphone/Config.swift && grep -q 'lanHostTTL' iphone/Config.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/Sock.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/Mqtt.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/RelayHealth.swift && grep -q 'ttl gate' tests/swift/main.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
