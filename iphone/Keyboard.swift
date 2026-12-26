@@ -8,11 +8,11 @@ final class KeyboardViewController: UIInputViewController {
     private lazy var core: KeyboardLogCore = {
         let d = UserDefaults.standard
         if let json = d.string(forKey: pendingKey), KeyboardLogCore.decodePending(json) != nil {
-            return KeyboardLogCore(pendingLines: [], pendingIds: [], persistedJSON: json)
+            return KeyboardLogCore(pendingLines: [], pendingIds: [], flushThreshold: 12, persistedJSON: json)
         }
         let lines = d.stringArray(forKey: pendingKey) ?? []
         let ids = d.stringArray(forKey: pendingIdsKey) ?? []
-        return KeyboardLogCore(pendingLines: lines, pendingIds: ids)
+        return KeyboardLogCore(pendingLines: lines, pendingIds: ids, flushThreshold: 12)
     }()
     private var sending = false
     private var retryDelay: TimeInterval = 10

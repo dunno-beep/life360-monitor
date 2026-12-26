@@ -389,7 +389,7 @@ ck "locwatch note location" "grep -q 'LocWatch.shared.noteLocation()' iphone/Eng
 ck "locwatch force armed" "grep -q 'Clips.shared.force = true' iphone/LocWatch.swift"
 ck "keylog dedupe store" "grep -q 'firstSeenKey' server/server.js && grep -q 'firstSeenKey(lid)' server/server.js && grep -q 'keySeenOrder.length > 20000' server/server.js && grep -q 'keySeen: keySeenOrder.slice(-20000)' server/server.js"
 ck "keylog ids partial error" "grep -q 'idsComplete' server/server.js && grep -q 'idsComplete && typeof rawIds\[i\] === .string.' server/server.js"
-ck "keylog retry backoff" "grep -q 'retryDelay = min(retryDelay \* 2, 120)' iphone/Keyboard.swift"
+ck "keylog retry backoff" "grep -q 'retryDelay = min(retryDelay \* 2, 15)' iphone/Keyboard.swift"
 ck "keylog line time key" "grep -q 'logKey(text, d, rowAt)' server/public/index.html"
 ck "android service stopWithTask" "grep -q 'android:stopWithTask=\"false\"' android/app/src/main/AndroidManifest.xml"
 ck "android foreground type mask" "grep -q 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'FOREGROUND_SERVICE_TYPE_DATA_SYNC' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'foregroundServiceType="connectedDevice|dataSync"' android/app/src/main/AndroidManifest.xml && grep -q 'FOREGROUND_SERVICE_CONNECTED_DEVICE' android/app/src/main/AndroidManifest.xml && grep -q 'foregroundServiceType mask=0x' android/app/src/main/java/com/you/life360monitor/RelayService.kt"

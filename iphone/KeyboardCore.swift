@@ -131,6 +131,8 @@ final class KeyboardLogCore {
     func beginSession() {
         sessionSeq += 1
         session = "s\(sessionSeq)"
+        lastInsertText = ""
+        lastInsertAt = 0
     }
 
     private func nextTime() -> TimeInterval {
