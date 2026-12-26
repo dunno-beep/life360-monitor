@@ -809,19 +809,7 @@ function renderWhere(nowArg) {
 }
 function refreshNoteData(nowArg) {
   renderWhere(nowArg);
-  if (typeof renderArrival === 'function') { renderArrival(); return; }
-  var hs = (typeof frameStatus === 'function') ? frameStatus() : '';
-  var head = document.getElementById('arrivalHead');
-  if (head) head.textContent = hs;
-  var st = document.getElementById('arrivalState');
-  if (st) st.textContent = hs;
-  var ce = document.getElementById('frameCount');
-  if (ce && typeof frameCount === 'number') ce.textContent = 'frames: ' + frameCount;
-  var ae = document.getElementById('frameAge');
-  if (ae && typeof frameAgeSeconds === 'function') {
-    var age = frameAgeSeconds();
-    ae.textContent = age === null ? 'last-frame age: --' : 'last-frame age: ' + age + 's';
-  }
+  renderArrival();
 }
 function setWhere(text, d) {
   var key = d ? locDevice(d) : '';
@@ -885,6 +873,14 @@ function geocode(lat, lng, cb, isCurrent) {
   }, wait);
   return function () { clearTimeout(timer); };
 }
+var __renderErrs = [];
+function diagLocal(line) {
+  __renderErrs.push({ at: Date.now() / 1000, line: String(line).slice(0, 200) });
+  if (__renderErrs.length > 20) __renderErrs.shift();
+}
+function safe(fn) {
+  try { return fn(); } catch (e) { diagLocal('render: ' + e); }
+}
 function handleLoc(m, nowArg) {
   var lat = Number(m.lat);
   var rawLng = m.lng !== undefined ? m.lng : m.lon;
@@ -924,9 +920,9 @@ function handleLoc(m, nowArg) {
       });
     }
   }
-  renderWhere(now);
-  fences(lat, lng, dev, ts);
-  refreshNoteData(now);
+  safe(function(){ renderWhere(now); });
+  safe(function(){ fences(lat, lng, dev, ts); });
+  safe(function(){ refreshNoteData(now); });
   return true;
 }
 function keylogSort(rows) {
@@ -1339,7 +1335,7 @@ if (m.type === 'gps') { handle({ type: 'loc', lat: m.lat, lng: m.lng !== undefin
 }
 function onmessage(e) {
 noteReceivedFrame();
-if (typeof renderArrival === 'function') renderArrival();
+safe(function(){ if (typeof renderArrival === 'function') renderArrival(); });
 if (typeof e.data !== 'string') {
 var dec = decodeBinary(new Uint8Array(e.data));
 if (dec.jpeg) { __frame(enc64(dec.jpeg)); return; }
@@ -1369,9 +1365,9 @@ function attachWs(sock) {
     if (ws !== sock) return;
     try { sessionStorage.removeItem('l360.closes'); } catch (e) {}
     closes = 0;
-    renderRelay();
+    safe(function(){ renderRelay(); });
     resetFrameCount();
-    if (typeof renderArrival === 'function') renderArrival();
+    safe(function(){ if (typeof renderArrival === 'function') renderArrival(); });
     if (outq.length) flushSendQueue();
     else send(requestDeviceSettings());
   };
@@ -1420,7 +1416,7 @@ window.addEventListener('pagehide', function () { teardownLive(true); });
 window.addEventListener('beforeunload', function () { teardownLive(true); });
 function onmsg(m) {
 noteReceivedFrame();
-if (typeof renderArrival === 'function') renderArrival();
+safe(function(){ if (typeof renderArrival === 'function') renderArrival(); });
 if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return; } }
 if (!m || typeof m !== 'object') return;
 if (m.__bin) {
@@ -1768,7 +1764,7 @@ renderKws();
 <script>
 var diagTimer = null;
 function renderDiag(lines) {
-lines = normalizeDiagRows(lines);
+lines = normalizeDiagRows(__renderErrs.concat(lines || []));
 var box = document.getElementById('diag'); box.innerHTML = '';
 if (!lines.length) { box.innerHTML = '<div class="pl"><b>no lines yet</b><span>waiting for a launch</span></div>'; return; }
 lines.forEach(function (o) {
