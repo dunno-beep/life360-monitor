@@ -158,6 +158,121 @@ class RuntimeLogicTest {
         assertEquals("", r.health.optString("camera"))
     }
 
+    @Test fun relayLifecycleReachesReadyWithoutAnyWebView() {
+        val lc = RelayLifecycle()
+        assertFalse("not ready before service starts", lc.ready())
+        lc.onServiceCreated()
+        assertFalse("not ready before relay listener binds", lc.ready())
+        lc.onServerStarted()
+        assertTrue("relay reaches ready without a WebView", lc.ready())
+        assertFalse("ready does not require a WebView", lc.webViewAttachedNow())
+        assertTrue("foreground service is active", lc.serviceActiveNow())
+        lc.onWebViewAttached()
+        lc.onWebViewDetached()
+        assertTrue("WebView attach/detach cycles do not flap readiness", lc.ready())
+    }
+
+    @Test fun relayLifecycleSurvivesActivityStopAndDestroy() {
+        val lc = RelayLifecycle()
+        lc.onServiceCreated()
+        lc.onServerStarted()
+        lc.onWebViewAttached()
+        lc.onActivityStopped()
+        assertTrue("relay stays ready after activity onStop", lc.ready())
+        assertTrue("foreground service survives activity stop", lc.serviceActiveNow())
+        lc.onWebViewDetached()
+        lc.onActivityDestroyed()
+        assertTrue("relay stays ready after activity/WebView destruction", lc.ready())
+        assertEquals(2, lc.activityStopsCount())
+        lc.onServiceDestroyed()
+        assertFalse("only service destruction clears readiness", lc.ready())
+    }
+
+    @Test fun relayMetaPersistsKeyIdsCaptureTimesAndSessions() {
+        val kv = MemKV()
+        val m = RelayMetaStore(kv)
+        m.keys.addAll(listOf("newest ordinary", "older password"))
+        m.keyIds.addAll(listOf("kid-2", "kid-1"))
+        m.keyAts.addAll(listOf(2000L, 1000L))
+        m.keySessions.addAll(listOf("s2", "s1"))
+        m.save()
+        val r = RelayMetaStore(kv)
+        r.restore()
+        assertEquals(listOf("newest ordinary", "older password"), r.keys.toList())
+        assertEquals(listOf("kid-2", "kid-1"), r.keyIds.toList())
+        assertEquals(listOf(2000L, 1000L), r.keyAts.toList())
+        assertEquals(listOf("s2", "s1"), r.keySessions.toList())
+        val legacy = MemKV()
+        legacy.putStringNow("meta", JSONObject().put("keys", JSONArray().put("first").put("first")).toString())
+        val repaired = RelayMetaStore(legacy)
+        repaired.restore()
+        assertEquals(2, repaired.keys.size)
+        assertEquals(2, repaired.keyIds.size)
+        assertEquals(2, repaired.keyIds.toSet().size)
+        assertEquals(2, repaired.keyAts.size)
+        assertEquals(2, repaired.keySessions.size)
+    }
+
+    @Test fun updateBannerLogsInstalledOfferedAndComparison() {
+        val newer = updateBannerText(installed = 209, offered = 211)
+        assertTrue(newer.contains("installed 209"))
+        assertTrue(newer.contains("offered 211"))
+        assertTrue(newer.contains("comparison offered > installed"))
+        assertTrue(updateBannerText(211, 211).contains("comparison offered == installed"))
+        assertTrue(updateBannerText(211, 209).contains("comparison offered < installed"))
+    }
+
+    @Test fun callAudioCoreReconcilesDuplicateEventsAndRecordOffIsInert() {
+        val off = CallAudioCore()
+        val offStart = off.event("ck-off", "+15550100", "outgoing", "start", 100.0, false)
+        val offDup = off.event("tel-off", "+15550100", "outgoing", "start", 101.0, false)
+        val offEnd = off.event("ck-off", "+15550100", "outgoing", "end", 110.0, false)
+        assertEquals("", offStart.action)
+        assertTrue(offDup.duplicate)
+        assertEquals("", offEnd.action)
+        val on = CallAudioCore()
+        val s1 = on.event("ck-1", "+15550101", "outgoing", "start", 200.0, true)
+        val s2 = on.event("tel-1", "+15550101", "outgoing", "start", 201.0, true)
+        val e1 = on.event("ck-1", "+15550101", "outgoing", "end", 320.0, true)
+        val e2 = on.event("tel-1", "+15550101", "outgoing", "end", 321.0, true)
+        val e3 = on.event("tel-1", "+15550101", "outgoing", "end", 322.0, true)
+        assertEquals("start", s1.action)
+        assertEquals("call-1", s1.session)
+        assertTrue(s2.duplicate)
+        assertEquals("", e1.action)
+        assertEquals("stop", e2.action)
+        assertEquals(121.0, e2.seconds, 0.001)
+        assertEquals("", e3.action)
+        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234500.0, "bg").contains("ts=1234.500"))
+        assertTrue(AudioStateTrace.format("route-change", "outputs=Speaker", 1234500.0, "bg").contains("thread=bg"))
+    }
+
+    @Test fun clipPlaybackParserAcceptsPcm16WavAndRejectsInvalid() {
+        val parsed = ClipPlaybackCore.parsePcm16Wav(wav(ByteArray(320) { 0 }))
+        assertNotNull(parsed)
+        assertEquals(16000, parsed!!.sampleRate)
+        assertEquals(1, parsed.channels)
+        assertEquals(320, parsed.pcm.size)
+        assertNull(ClipPlaybackCore.parsePcm16Wav(ByteArray(10)))
+        assertNull(ClipPlaybackCore.parsePcm16Wav(headerOnlyWav(640)))
+    }
+
+    @Test fun counterCommitCoalescesFiftyFramesIntoOneCommit() {
+        val tasks = mutableListOf<Runnable>()
+        var commits = 0
+        val core = CounterCommitCore({ task -> tasks.add(task) }, { commits++ })
+        repeat(50) { core.mark() }
+        assertEquals(1, tasks.size)
+        assertEquals(0, commits)
+        tasks.removeAt(0).run()
+        assertEquals(1, commits)
+        core.mark()
+        core.mark()
+        assertEquals(1, tasks.size)
+        tasks.removeAt(0).run()
+        assertEquals(2, commits)
+    }
+
     @Test fun retryPolicyBacksOffAndCaps() {
         val p = RetryPolicy(5_000L, 60_000L)
         assertEquals(5_000L, p.delayMs(0))

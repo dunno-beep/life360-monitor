@@ -33,6 +33,7 @@ enum FeatureKey: String, CaseIterable {
     case motion, batteryState, health, wifiInfo, geofence, screenTime
     case silentKeepAlive, schedule, storeAndForward, history
     case pushAlerts, keywordTriggers, encryption, watchdog, blankSnapshot, relayWatchdog
+    case locWatch
     case externalBroker
 
     var title: String {
@@ -67,6 +68,7 @@ enum FeatureKey: String, CaseIterable {
         case .encryption: return "Encrypt payloads"
         case .watchdog: return "Watchdog"
         case .relayWatchdog: return "Relay watchdog"
+        case .locWatch: return "Record on location loss"
         case .blankSnapshot: return "Blank switcher card"
         case .externalBroker: return "works without Tailscale, third-party broker, slower"
         case .calls: return "Call log"
@@ -86,6 +88,7 @@ enum FeatureKey: String, CaseIterable {
         case .clipCapture, .liveStream: return true
         case .silentKeepAlive, .watchdog: return true
         case .relayWatchdog: return true
+        case .locWatch: return true
         case .storeAndForward, .batteryState, .blankSnapshot: return true
         default: return false
         }
@@ -96,7 +99,7 @@ enum MicMode: String, CaseIterable { case onDemand, voiceTrigger, burst, always 
 
 final class Settings {
     static let shared = Settings()
-    private let store = UserDefaults(suiteName: Config.appGroup) ?? .standard
+    private let store = Config.shared
     private let vlock = NSLock()
     private var v: [String: Bool] = [:]
 
@@ -116,7 +119,9 @@ final class Settings {
         store.set(Config.token, forKey: "token")
         vlock.lock()
         for k in FeatureKey.allCases {
-            v[k.rawValue] = store.object(forKey: "f_" + k.rawValue) as? Bool ?? k.defaultOn
+            v[k.rawValue] = FeatureStoreCore.decode(
+                store.object(forKey: FeatureStoreCore.key(k.rawValue)),
+                defaultOn: k.defaultOn)
         }
         vlock.unlock()
         scheduleStart = store.object(forKey: "schedStart") as? Int ?? 8
@@ -140,7 +145,7 @@ final class Settings {
         guard v[k.rawValue] != on else { vlock.unlock(); return }
         v[k.rawValue] = on
         vlock.unlock()
-        store.set(on, forKey: "f_" + k.rawValue)
+        store.set(on, forKey: FeatureStoreCore.key(k.rawValue))
         NotificationCenter.default.post(name: .featuresChanged, object: k)
         if !remote { Relay.shared.sendJSON(["type": "settings", "values": [k.rawValue: on]]) }
     }
@@ -148,6 +153,8 @@ final class Settings {
     func applyRemote(_ d: [String: Any]) {
         if let vals = d["values"] as? [String: Any] {
             for (key, raw) in vals {
+                // Reconnect sync is server-cached state; callRec stays authoritative on the iPhone.
+                if d["sync"] as? Bool == true && key == "callRec" { continue }
                 if let k = FeatureKey(rawValue: key), let on = raw as? Bool { set(k, on, remote: true) }
             }
         }
@@ -171,16 +178,23 @@ final class Settings {
         if let x = d["micMode"] as? String, MicMode(rawValue: x) != nil {
             store.set(x, forKey: "micMode"); MicGate.shared.apply()
         }
-        Relay.shared.sendJSON(["type": "settings", "values": snapshot as [String: Any],
-                               "micMode": MicGate.shared.mode.rawValue,
-                               "keywords": keywords, "geofences": geofences,
-                               "vadSensitivity": vadSensitivity, "vadHangover": vadHangover,
-                               "vadAlert": vadAlert, "clipMaxSeconds": clipMaxSeconds,
-                               "clipMinSeconds": clipMinSeconds, "clipPreRoll": clipPreRoll,
-                               "micAutoDisarm": micAutoDisarm, "clipRetentionDays": clipRetentionDays,
-                               "scheduleStart": scheduleStart, "scheduleEnd": scheduleEnd],
-                              log: false)
+        Relay.shared.sendJSON(snapshotPayload(), log: false)
         Geofences.rearm()
+    }
+
+    func snapshotPayload() -> [String: Any] {
+        ["type": "settings", "values": snapshot as [String: Any],
+         "micMode": MicGate.shared.mode.rawValue,
+         "keywords": keywords, "geofences": geofences,
+         "vadSensitivity": vadSensitivity, "vadHangover": vadHangover,
+         "vadAlert": vadAlert, "clipMaxSeconds": clipMaxSeconds,
+         "clipMinSeconds": clipMinSeconds, "clipPreRoll": clipPreRoll,
+         "micAutoDisarm": micAutoDisarm, "clipRetentionDays": clipRetentionDays,
+         "scheduleStart": scheduleStart, "scheduleEnd": scheduleEnd]
+    }
+
+    func publishSnapshot() {
+        Relay.shared.sendJSON(snapshotPayload(), log: false)
     }
 
     func inWindow() -> Bool {
@@ -250,11 +264,8 @@ enum Permissions {
         case .health:
             return HKHealthStore.isHealthDataAvailable() ? nil : "HealthKit unavailable"
         case .screenTime:
-            #if canImport(FamilyControls)
-            return ScreenTimeGate.isEntitled ? nil : "Screen Time not authorised (FamilyControls)"
-            #else
-            return "Screen Time unavailable in this build"
-            #endif
+            if Config.syncAppOnly { return "extension not in this build" }
+            return "Screen Time needs entitlement"
         case .clipCapture:
             return nil
         case .keylog:

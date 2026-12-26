@@ -18,7 +18,8 @@ targets:
         CFBundleDisplayName: sync
         CFBundleName: sync
         CFBundleShortVersionString: "24.30.0"
-        CFBundleVersion: "102"
+        CFBundleVersion: "103"
+        SyncAppOnly: false
         UILaunchScreen: {}
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
@@ -47,7 +48,7 @@ targets:
   Life360Keyboard:
     type: app-extension
     platform: iOS
-    sources: [iphone/Keyboard.swift, iphone/Config.swift]
+    sources: [iphone/Keyboard.swift, iphone/KeyboardCore.swift, iphone/Config.swift]
     info:
       path: Generated/Keyboard-Info.plist
       properties:

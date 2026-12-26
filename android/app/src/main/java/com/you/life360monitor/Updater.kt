@@ -13,6 +13,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal fun updateBannerText(installed: Int, offered: Int): String {
+    val comparison = when {
+        offered > installed -> "offered > installed"
+        offered == installed -> "offered == installed"
+        else -> "offered < installed"
+    }
+    return "Update $offered available — installed $installed, offered $offered, comparison $comparison"
+}
+
 object Updater {
     const val ACTION_INSTALL_RESULT = "com.you.life360monitor.INSTALL_RESULT"
     private const val REL = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/"
@@ -36,7 +45,11 @@ object Updater {
         say(ctx, "checking (build $mine)…")
         val remote = String(fetch(REL + "version.txt", 64 * 1024), Charsets.UTF_8).trim().toIntOrNull()
             ?: throw IllegalStateException("bad version file")
-        if (remote <= mine) { say(ctx, if (manual) "up to date ($mine)" else ""); return }
+        if (remote <= mine) {
+            say(ctx, if (manual) "up to date — installed $mine, offered $remote, comparison offered <= installed" else "")
+            return
+        }
+        say(ctx, updateBannerText(mine, remote))
         say(ctx, "downloading build $remote…")
         val bytes = fetch(REL + "life360-monitor.apk", APK_CAP)
         if (bytes.size < 1024 * 1024) throw IllegalStateException("suspicious size ${bytes.size}")

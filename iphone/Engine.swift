@@ -14,7 +14,7 @@ final class MicGate {
     private(set) var callHold = false
     var burstActive: Bool { burstOn }
 
-    private var store: UserDefaults { UserDefaults(suiteName: Config.appGroup) ?? .standard }
+    private var store: UserDefaults { Config.shared }
 
     var mode: MicMode {
         get { MicMode(rawValue: store.string(forKey: "micMode") ?? "") ?? .voiceTrigger }
@@ -68,10 +68,10 @@ final class MicGate {
         }
     }
 
-    func listen(seconds: Double? = nil) {
+    func listen(seconds: Double? = nil, tag: String = "") {
         listening = true
         manualStop = false
-        Clips.shared.newSession()
+        Clips.shared.newSession(prefix: tag)
         MonitorEngine.shared.setMic(true)
         Relay.shared.sendJSON(["type": "mic", "on": true])
         disarm?.invalidate()
@@ -89,29 +89,49 @@ final class MicGate {
     }
 
     func stopListening() {
+        Clips.shared.force = false
         manualStop = !shouldRun
         disarm?.invalidate(); disarm = nil
         disarmNow()
     }
 
-    func callStart() {
+    func callStart(session: String = "call") {
         callHold = true
+        AudioStateTrace.log("call-hold-start", "session=\(session) listening=\(listening)")
         guard !listening else { return }
         listen(seconds: -1)
     }
 
-    func callEnd() {
+    func callEnd(session: String = "call") {
+        Clips.shared.force = false
         callHold = false
+        AudioStateTrace.log("call-hold-end", "session=\(session) listening=\(listening)")
         guard listening else { return }
         disarm?.invalidate(); disarm = nil
         disarmNow()
     }
 
+    func finishCallRecording(session: String = "call") {
+        Clips.shared.force = false
+        callHold = false
+        AudioStateTrace.log("call-record-stop", "session=\(session) listening=\(listening)")
+        guard listening else { return }
+        disarm?.invalidate(); disarm = nil
+        listening = false
+        MonitorEngine.shared.releaseSessionForDisarm(reassert: false)
+        Clips.shared.flush { [weak self] in
+            guard self != nil else { return }
+            Relay.shared.sendJSON(["type": "mic", "on": false,
+                                   "summary": Clips.shared.sessionSummary()])
+        }
+    }
+
     private func disarmNow() {
+        Clips.shared.force = false
         listening = false
         disarm = nil
         let keep = shouldRun
-        if !keep { MonitorEngine.shared.setMic(false) }
+        MonitorEngine.shared.releaseSessionForDisarm()
         Clips.shared.flush { [weak self] in
             guard self != nil else { return }
             Relay.shared.sendJSON(["type": "mic", "on": keep,
@@ -129,6 +149,7 @@ final class Clips {
     private var started: Date?
     private var active = false
     private var preroll: [AVAudioPCMBuffer] = []
+    var force = false
     var session = "-"
     private let statsLock = NSLock()
     private var sessionClips = 0
@@ -137,13 +158,16 @@ final class Clips {
     private var framesWritten = 0
     private let uploadLock = NSLock()
     private var uploading = Set<String>()
+    private var recovered = Set<String>()
 
     @discardableResult
-    func newSession() -> String {
-        session = String(UUID().uuidString.prefix(6)).lowercased()
+    func newSession(prefix: String = "") -> String {
+        let p = prefix.isEmpty ? "" : prefix + "-"
+        session = p + String(UUID().uuidString.prefix(6)).lowercased()
         statsLock.lock()
         sessionClips = 0; sessionSeconds = 0
         statsLock.unlock()
+        recoverPending(reason: "session-start")
         return session
     }
 
@@ -172,7 +196,7 @@ final class Clips {
         q.async {
             guard let small = self.down.process(copy),
                   let work = small.copy() as? AVAudioPCMBuffer else { return }
-            if speech {
+            if speech || self.force {
                 if !self.active { self.active = true; self.begin(preRoll: true) }
                 self.append(work)
             } else {
@@ -185,6 +209,7 @@ final class Clips {
     func flush(_ done: (() -> Void)? = nil) {
         q.async {
             if self.active { self.active = false; self.end() }
+            self.recoverPendingOnQueue(reason: "session-end")
             if let done { DispatchQueue.main.async(execute: done) }
         }
     }
@@ -193,38 +218,108 @@ final class Clips {
         guard u.deletingLastPathComponent().standardizedFileURL != pendingDir.standardizedFileURL else { return }
         try? FileManager.default.createDirectory(at: pendingDir, withIntermediateDirectories: true)
         try? FileManager.default.moveItem(at: u, to: pendingDir.appendingPathComponent(u.lastPathComponent))
-        trimPending()
+    }
+
+    private func markRecovered(_ name: String) {
+        uploadLock.lock(); recovered.insert(name); uploadLock.unlock()
+    }
+
+    private func uploadSnapshot() -> (uploading: Set<String>, recovered: Set<String>) {
+        uploadLock.lock(); defer { uploadLock.unlock() }
+        return (uploading, recovered)
+    }
+
+    private func pendingCandidates() -> [(URL, ClipRecoveryCore.File)] {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: pendingDir, withIntermediateDirectories: true)
+        var urls: [URL] = []
+        if let pending = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) {
+            urls.append(contentsOf: pending.filter { $0.isFileURL && $0.pathExtension.lowercased() == "wav" })
+        }
+        let tmp = fm.temporaryDirectory
+        if let temps = try? fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil) {
+            urls.append(contentsOf: temps.filter {
+                let n = $0.lastPathComponent.lowercased()
+                return n.hasPrefix("clip-") && n.hasSuffix(".wav")
+            })
+        }
+        let activeName = url?.lastPathComponent ?? ""
+        var seen = Set<String>()
+        var out: [(URL, ClipRecoveryCore.File)] = []
+        for u in urls {
+            let name = u.lastPathComponent
+            if !seen.insert(name).inserted {
+                // Pending wins over a duplicate temp copy with the same unique clip name.
+                if u.standardizedFileURL != pendingDir.appendingPathComponent(name).standardizedFileURL {
+                    try? fm.removeItem(at: u)
+                }
+                continue
+            }
+            let rv = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let mtime = rv?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            let bytes = rv?.fileSize ?? 0
+            let data = try? Data(contentsOf: u)
+            let valid = data.map(MediaValidation.isWAV) ?? false
+            out.append((u, ClipRecoveryCore.File(name: name, bytes: bytes, modified: mtime,
+                                                 valid: valid, active: name == activeName)))
+        }
+        return out
     }
 
     private func trimPending() {
-        let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: pendingDir,
-                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }
-        let sorted = files.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            return da < db
-        }
-        var total = sorted.reduce(0) { $0 + Int((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        var count = sorted.count
-        for f in sorted {
-            if count <= 40 && total <= 50 * 1_048_576 { break }
-            total -= Int((try? f.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-            count -= 1
-            try? fm.removeItem(at: f)
+        let snap = uploadSnapshot()
+        let candidates = pendingCandidates()
+        let trim = ClipRecoveryCore.trim(files: candidates.map { $0.1 },
+                                         uploading: snap.uploading,
+                                         recovered: snap.recovered,
+                                         maxCount: 120, maxBytes: 150 * 1_048_576)
+        let byName = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.name, $0.0) })
+        for name in trim {
+            if let u = byName[name] {
+                try? FileManager.default.removeItem(at: u)
+                Diag.log("clip trim pending name=\(name)")
+            }
         }
     }
 
-    func retryPending() {
+    func recoverPending(reason: String = "manual") {
+        q.async { self.recoverPendingOnQueue(reason: reason) }
+    }
+
+    private func recoverPendingOnQueue(reason: String) {
         let fm = FileManager.default
-        guard let files = try? fm.contentsOfDirectory(at: pendingDir, includingPropertiesForKeys: nil) else { return }
-        if session == "-" { newSession() }
-        for u in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }).prefix(5) {
-            guard let d = try? Data(contentsOf: u), MediaValidation.isWAV(d) else {
-                try? fm.removeItem(at: u); continue
-            }
-            upload(u, seconds: max(Double(d.count - 44) / 32_000.0, 1.5))
+        var candidates = pendingCandidates()
+        let snap = uploadSnapshot()
+        let plan = ClipRecoveryCore.plan(files: candidates.map { $0.1 },
+                                        uploading: snap.uploading,
+                                        recovered: snap.recovered,
+                                        maxCount: 120, maxBytes: 150 * 1_048_576)
+        let byName = Dictionary(uniqueKeysWithValues: candidates.map { ($0.1.name, $0.0) })
+        for name in plan.removeInvalid {
+            if let u = byName[name] { try? fm.removeItem(at: u) }
+            Diag.log("clip recovery invalid removed name=\(name) reason=\(reason)")
         }
+        for name in plan.recover {
+            guard let src = byName[name], let data = try? Data(contentsOf: src),
+                  MediaValidation.isWAV(data) else { continue }
+            let dest = pendingDir.appendingPathComponent(name)
+            var fileURL = src
+            if src.standardizedFileURL != dest.standardizedFileURL {
+                try? fm.createDirectory(at: pendingDir, withIntermediateDirectories: true)
+                if (try? fm.moveItem(at: src, to: dest)) != nil { fileURL = dest }
+                else { continue }
+            }
+            markRecovered(name)
+            Diag.log("clip recovery name=\(name) bytes=\(data.count) reason=\(reason)")
+            upload(fileURL, seconds: max(Double(data.count - 44) / 32_000.0, 1.5))
+        }
+        trimPending()
+        candidates.removeAll()
+    }
+
+    func retryPending() {
+        guard Reachability.online else { return }
+        recoverPending(reason: "retry")
     }
 
     func sessionSummary() -> String {
@@ -268,7 +363,9 @@ final class Clips {
             AVLinearPCMIsBigEndianKey: false
         ]
         guard let f = try? AVAudioFile(forWriting: u, settings: settings) else {
-            HealthMon.fail(.clipCapture, "Could not open clip file"); return
+            HealthMon.fail(.clipCapture, "Could not open clip file")
+            if session.hasPrefix("locgap-") || session.hasPrefix("net-") { Diag.log("loc burst drop reason=open") }
+            return
         }
         file = f; url = u; started = Date(); framesWritten = 0
         if preRoll {
@@ -284,7 +381,11 @@ final class Clips {
         if file == nil { begin(preRoll: false) }
         if let p = pcm16(b), let f = file {
             do { try f.write(from: p); framesWritten += Int(p.frameLength) }
-            catch { HealthMon.fail(.clipCapture, "Clip write failed"); end(); return }
+            catch {
+                HealthMon.fail(.clipCapture, "Clip write failed")
+                if session.hasPrefix("locgap-") || session.hasPrefix("net-") { Diag.log("loc burst drop reason=write") }
+                end(); return
+            }
         }
         if let s = started, Date().timeIntervalSince(s) >= Settings.shared.clipMaxSeconds {
             end(); begin(preRoll: false)
@@ -292,28 +393,35 @@ final class Clips {
     }
 
     private func closeWriter() {
-        // AVAudioFile.close() is iOS 18+. On 17 the deinit finalizes the RIFF header,
-        // so dropping the last reference is the close. Both must run before the read.
         if #available(iOS 18.0, *) { try? file?.close() }
         file = nil
     }
 
     private func end() {
         guard let u = url, let s = started else { return }
-        let dur = Date().timeIntervalSince(s)
+        let locBurst = session.hasPrefix("locgap-") || session.hasPrefix("net-")
+        let wall = Date().timeIntervalSince(s)
         let count = framesWritten
         let need = Int(Settings.shared.clipMinSeconds * 16000)
         closeWriter()
+        // AVAudioFile.close() is unavailable before iOS 18; deinit finalizes the RIFF header.
+        Thread.sleep(forTimeInterval: 0.05)
         url = nil; started = nil; framesWritten = 0
         let data = try? Data(contentsOf: u)
         let wavOk = data.map(MediaValidation.isWAV) ?? false
         guard count >= need, let d = data, wavOk else {
-            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", dur))")
+            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", wall))")
+            if locBurst {
+                let reason = count == 0 ? "empty" : (!wavOk ? "invalid" : "short")
+                Diag.log("loc burst drop reason=\(reason)")
+            }
             try? FileManager.default.removeItem(at: u)
             if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
             return
         }
+        let dur = Double(count) / 16_000.0
         Diag.log("clip end frames=\(count) bytes=\(d.count) dur=\(String(format: "%.2f", dur))")
+        if locBurst { Diag.log("loc burst done dur=\(Int(dur * 1000)) bytes=\(d.count)") }
         recordSession(dur)
         upload(u, seconds: dur)
     }
@@ -326,7 +434,7 @@ final class Clips {
     }
 
     private func endUpload(_ name: String) {
-        uploadLock.lock(); uploading.remove(name); uploadLock.unlock()
+        uploadLock.lock(); uploading.remove(name); recovered.remove(name); uploadLock.unlock()
     }
 
     private func upload(_ u: URL, seconds: Double) {
@@ -363,8 +471,13 @@ final class Clips {
             let body = String(data: data ?? Data(), encoding: .utf8)?.prefix(300) ?? ""
             guard err == nil, status == 200 else {
                 Diag.log("clip upload \(name) HTTP \(status) body=\(body)")
-                self.stash(u)
-                HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload HTTP \(status) - queued")
+                if status == 400 {
+                    try? FileManager.default.removeItem(at: u)
+                    HealthMon.fail(.clipCapture, "Clip rejected: \(body)")
+                } else {
+                    self.stash(u)
+                    HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload HTTP \(status) - queued")
+                }
                 return
             }
             try? FileManager.default.removeItem(at: u)
@@ -387,10 +500,12 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private let camQ = DispatchQueue(label: "cam")
     private let micSessionQ = DispatchQueue(label: "monitor.mic.session")
     private var micStartToken = 0
+    private var micRetries = 0
     private var micStarting = false
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
+    private var keepAliveSuppressedUntil: TimeInterval = 0
     private var livePending = false
     private var tapInstalled = false
     private var snapping = false
@@ -404,6 +519,15 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private var speechStarted: Date?
     private var speechUntil: Date?
     private var lastSpeedAlert = Date(timeIntervalSince1970: 0)
+    private var lastLocationTimestamp = Date(timeIntervalSince1970: 0)
+    private let locationBaseAccuracy = kCLLocationAccuracyHundredMeters
+    private let locationHighAccuracy = kCLLocationAccuracyBest
+    private let locationBaseDistanceFilter = kCLDistanceFilterNone
+    private lazy var locationOneShot = LocationOneShotCore(baseAccuracy: locationBaseAccuracy,
+                                                          highAccuracy: locationHighAccuracy,
+                                                          timeoutSeconds: 12)
+    private var locationOneShotWork: DispatchWorkItem?
+    private var locationOneShotLabel = "Locate"
 
     var cameraPosition: AVCaptureDevice.Position = .back {
         didSet { if configured { swapCamera() } }
@@ -421,6 +545,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification,
                                                object: nil, queue: .main) { [weak self] n in
             let t = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            AudioStateTrace.log("interruption", "type=\(t ?? 0)")
             if AVAudioSession.InterruptionType(rawValue: t ?? 0) == .ended {
                 self?.reassertSession()
                 if Settings.shared.isOn(.callRec), MicGate.shared.listening {
@@ -432,6 +557,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification,
                                                object: nil, queue: .main) { [weak self] _ in
+            AudioStateTrace.log("media-services-reset")
             self?.reassertSession(); MicGate.shared.apply()
         }
         NotificationCenter.default.addObserver(forName: .AVCaptureSessionWasInterrupted,
@@ -443,18 +569,51 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             self?.snapping = false
         }
         NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification,
-                                               object: nil, queue: .main) { [weak self] _ in
+                                               object: nil, queue: .main) { [weak self] n in
+            let raw = (n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
+            let reason = String(describing: AVAudioSession.RouteChangeReason(rawValue: raw))
+            let outs = self?.session.currentRoute.outputs.map { $0.portType.rawValue + ":" + $0.portName }.joined(separator: ",") ?? ""
+            AudioStateTrace.log("route-change", "reason=\(reason) outputs=\(outs)")
             self?.startKeepAlive()
         }
         Relay.shared.connect()
         RelayHealth.shared.start()
         Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
+        Clips.shared.recoverPending(reason: "start")
         Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
+    }
+
+    func releaseSessionForDisarm(reassert: Bool = true) {
+        micStartToken += 1
+        micRetries = 0
+        micStarting = false
+        let wasRunning = engine.isRunning || tapInstalled
+        if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+        if engine.isRunning { engine.stop() }
+        engine.reset()
+        silence?.stop(); silence = nil
+        keepAliveSuppressedUntil = SessionReleaseCore.suppressedUntil(at: Date().timeIntervalSince1970)
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        AudioStateTrace.log("session-release", "reason=disarm grace=\(SessionReleaseCore.graceSeconds) wasRunning=\(wasRunning)")
+        Relay.shared.sendJSON(["type": "mic", "on": false])
+        guard reassert else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + SessionReleaseCore.graceSeconds) { [weak self] in
+            guard let self,
+                  SessionReleaseCore.canReassert(suppressedUntil: self.keepAliveSuppressedUntil,
+                                                 callHold: MicGate.shared.callHold,
+                                                 at: Date().timeIntervalSince1970) else { return }
+            if MicGate.shared.shouldRun || MicGate.shared.listening { self.setMic(true) }
+            else if Settings.shared.isOn(.silentKeepAlive) { self.startKeepAlive() }
+        }
     }
 
     func startKeepAlive() {
         guard Settings.shared.isOn(.silentKeepAlive) else { return }
+        guard SessionReleaseCore.canReassert(suppressedUntil: keepAliveSuppressedUntil,
+                                             callHold: MicGate.shared.callHold,
+                                             at: Date().timeIntervalSince1970) else { return }
         guard !engine.isRunning, !micStarting else { return }
+        AudioStateTrace.log("keepalive-activate")
         try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         try? session.setActive(true)
         if let s = silence, s.isPlaying { return }
@@ -501,21 +660,31 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             micStartToken += 1
             let token = micStartToken
             micStarting = true
+            AudioStateTrace.log("mic-activate-request", "callHold=\(MicGate.shared.callHold)")
             micSessionQ.async { [weak self] in
                 guard let self else { return }
+                let callHold = MicGate.shared.callHold
+                // During calls keep capture without changing the output route or forcing speaker.
+                let options: AVAudioSession.CategoryOptions = callHold
+                    ? [.allowBluetooth, .mixWithOthers]
+                    : [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+                AudioStateTrace.log("session-activate-request", "callHold=\(callHold) options=\(options.rawValue)")
                 var activated = false
                 for attempt in 1...3 {
                     Diag.log("mic step session")
                     do {
-                        try self.session.setCategory(.playAndRecord, mode: .default,
-                                                    options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                        try self.session.setCategory(.playAndRecord, mode: .default, options: options)
+                        AudioStateTrace.log("session-category", "callHold=\(callHold) options=\(options.rawValue)")
                         try self.session.setActive(true)
+                        AudioStateTrace.log("session-active", "callHold=\(callHold) attempt=\(attempt)")
                         activated = true
                         Diag.log("mic session ok attempt=\(attempt)")
                         break
                     } catch {
+                        AudioStateTrace.log("session-activate-failed", "attempt=\(attempt) err=\(error.localizedDescription)")
                         Diag.log("mic session fail attempt=\(attempt) err=\(error.localizedDescription)")
                         try? self.session.setActive(false, options: .notifyOthersOnDeactivation)
+                        AudioStateTrace.log("session-deactivate", "reason=activate-failed")
                         if attempt < 3 { Thread.sleep(forTimeInterval: 0.3) }
                     }
                 }
@@ -526,7 +695,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     guard activated else {
                         HealthMon.fail(.mic, "Microphone unavailable: session activation failed")
                         Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                        guard self.micRetries < 6 else { return }
+                        self.micRetries += 1
+                        let wait = min(2.0 * Double(self.micRetries), 20.0)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
                             guard let self, self.micStartToken == token, !self.engine.isRunning else { return }
                             self.setMic(true)
                         }
@@ -543,6 +715,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         }
                         guard fmt.sampleRate == self.session.sampleRate else {
                             HealthMon.fail(.mic, "Microphone format mismatch \(fmt.sampleRate) vs \(self.session.sampleRate)")
+                            if self.micRetries < 6 {
+                                self.micRetries += 1
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                                    guard let self, self.micStartToken == token, !self.engine.isRunning else { return }
+                                    self.setMic(true)
+                                }
+                            }
                             return
                         }
                         Clips.shared.prepare(fmt)
@@ -566,6 +745,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         return
                     }
                     Diag.log("mic step start")
+                    AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
+                    self.engine.reset()
+                    self.engine.prepare()
                     do { try self.engine.start() } catch {
                         if self.tapInstalled {
                             self.engine.inputNode.removeTap(onBus: 0)
@@ -584,6 +766,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
                         return
                     }
+                    AudioStateTrace.log("engine-running", "callHold=\(MicGate.shared.callHold) route=\(self.session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))")
+                    self.micRetries = 0
                     Relay.shared.sendJSON(["type": "mic", "on": true])
                 }
             }
@@ -591,14 +775,16 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             micStartToken += 1
             micStarting = false
             guard engine.isRunning || tapInstalled else { return }
-            engine.stop()
+            AudioStateTrace.log("engine-stop", "callHold=\(MicGate.shared.callHold)")
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+            engine.stop()
+            engine.reset()
             Clips.shared.flush()
-            if Settings.shared.isOn(.silentKeepAlive) {
+            silence?.stop(); silence = nil
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            AudioStateTrace.log("session-deactivate", "reason=mic-off")
+            if Settings.shared.isOn(.silentKeepAlive) && !MicGate.shared.callHold {
                 startKeepAlive()
-            } else {
-                silence?.stop(); silence = nil
-                try? session.setActive(false)
             }
             Relay.shared.sendJSON(["type": "mic", "on": false])
         }
@@ -683,36 +869,98 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     private func startLocation() {
         location.delegate = self
-        location.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        location.desiredAccuracy = locationBaseAccuracy
+        location.distanceFilter = locationBaseDistanceFilter
         location.allowsBackgroundLocationUpdates = true
-        location.showsBackgroundLocationIndicator = false
+        location.showsBackgroundLocationIndicator = true
         location.pausesLocationUpdatesAutomatically = false
         location.requestAlwaysAuthorization()
         location.startMonitoringSignificantLocationChanges()
         location.startUpdatingLocation()
         Geofences.rearm()
+        Diag.log("location start auth=\(locationAuthState(location.authorizationStatus)) precise=\(location.accuracyAuthorization == .fullAccuracy) enabled=\(Settings.shared.isOn(.location)) services=\(CLLocationManager.locationServicesEnabled())")
     }
 
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
-        guard Settings.shared.isOn(.location), Settings.shared.inWindow(), let l = locs.last else { return }
+        guard let l = locs.max(by: { $0.timestamp < $1.timestamp }) else { return }
+        if l.timestamp <= lastLocationTimestamp { return }
+        let oneShotActive = locationOneShot.active
+        let label = locationOneShotLabel
+        guard Settings.shared.isOn(.location) else {
+            if oneShotActive {
+                _ = locationOneShot.finish(token: locationOneShot.token)
+                restoreLocationCadence()
+                reportLocationDiagnostic(LocationDiagnostic.locationDisabled.message, label: label)
+            }
+            return
+        }
+        if oneShotActive {
+            guard completeLocationOneShot(l) else { return }
+        } else if !Settings.shared.inWindow() {
+            return
+        }
+        lastLocationTimestamp = l.timestamp
+        LocWatch.shared.noteLocation()
         let mph = max(l.speed, 0) * 2.23694
-        if mph > 25, Date().timeIntervalSince(lastSpeedAlert) > 120 {
-            lastSpeedAlert = Date()
+        if mph > 25, l.timestamp.timeIntervalSince(lastSpeedAlert) > 120 {
+            lastSpeedAlert = l.timestamp
             Relay.shared.sendJSON(["type": "alert", "title": "Driving",
                                    "reason": String(format: "%.0f mph", mph),
                                    "feature": "location", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
-                                   "at": Date().timeIntervalSince1970])
+                                   "at": l.timestamp.timeIntervalSince1970])
         }
         Outbox.shared.send(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
                             "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
-                            "t": Date().timeIntervalSince1970])
+                            "t": l.timestamp.timeIntervalSince1970])
     }
     func locationManager(_ m: CLLocationManager, didEnterRegion r: CLRegion) {
         geo("Arrived", r)
         if Settings.shared.isOn(.mic) { MicGate.shared.listen(seconds: 60) }
     }
     func locationManager(_ m: CLLocationManager, didExitRegion r: CLRegion)  { geo("Left", r) }
-    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) { HealthMon.fail(.location, e.localizedDescription) }
+    func locationManager(_ m: CLLocationManager, didFailWithError e: Error) {
+        if locationOneShot.active {
+            let ns = e as NSError
+            let reason: String
+            if ns.code == CLError.denied.rawValue {
+                reason = locationPrecheckReason() ?? LocationDiagnostic.permissionNotAlways.message
+            } else if ns.code == CLError.network.rawValue {
+                reason = LocationDiagnostic.offline.message
+            } else {
+                reason = LocationDiagnostic.timeoutReason(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                                           background: UIApplication.shared.applicationState != .active,
+                                                           offline: !(Sock.shared.isUp || Mqtt.shared.isReady))
+            }
+            _ = locationOneShot.finish(token: locationOneShot.token)
+            restoreLocationCadence()
+            reportLocationDiagnostic(reason, label: locationOneShotLabel)
+        } else {
+            let ns = e as NSError
+            let reason = ns.code == CLError.denied.rawValue
+                ? (locationPrecheckReason() ?? LocationDiagnostic.permissionNotAlways.message)
+                : e.localizedDescription
+            Diag.log("location update failed code=\(ns.code) \(reason)")
+            HealthMon.fail(.location, reason)
+        }
+    }
+
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let auth = locationAuthState(manager.authorizationStatus)
+        let precise = manager.accuracyAuthorization == .fullAccuracy
+        Diag.log("location auth changed auth=\(auth) precise=\(precise)")
+        Relay.shared.sendJSON(["type": "locationDiagnostic", "ok": true,
+                               "label": "auth",
+                               "reason": "\(auth) precise=\(precise)",
+                               "at": Date().timeIntervalSince1970])
+        if locationOneShot.active, let reason = locationPrecheckReason() {
+            _ = locationOneShot.finish(token: locationOneShot.token)
+            restoreLocationCadence()
+            reportLocationDiagnostic(reason, label: locationOneShotLabel)
+            return
+        }
+        if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+        HealthMon.sweep()
+    }
 
     private func geo(_ verb: String, _ r: CLRegion) {
         Relay.shared.sendJSON(["type": "alert", "title": "Geofence", "reason": "\(verb): \(r.identifier)",
@@ -752,15 +1000,119 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
-    func locateNow() {
-        guard Settings.shared.isOn(.location) else { return }
-        location.desiredAccuracy = kCLLocationAccuracyBest
-        location.startUpdatingLocation()
-        Relay.shared.sendJSON(["type": "alert", "title": "Locating", "reason": "high accuracy 60s",
-                               "feature": "location", "ok": true, "at": Date().timeIntervalSince1970])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
-            self?.location.desiredAccuracy = kCLLocationAccuracyHundredMeters
+    func refreshLocationFix() {
+        if let reason = locationPrecheckReason() {
+            reportLocationDiagnostic(reason, label: "Refresh")
+            return
         }
+        if location.authorizationStatus == .authorizedWhenInUse {
+            Diag.log("location auth whenInUse - one-shot proceeds, background updates may stall")
+        }
+        let status = location.authorizationStatus
+        let authorized = status == .authorizedAlways || status == .authorizedWhenInUse
+        guard RefreshCore.shouldRequestFix(locationEnabled: Settings.shared.isOn(.location), authorized: authorized) else {
+            reportLocationDiagnostic(locationPrecheckReason() ?? LocationDiagnostic.permissionNotAlways.message, label: "Refresh")
+            return
+        }
+        beginLocationOneShot(label: "Refresh")
+        location.requestLocation()
+    }
+
+    func dumpNow() {
+        Diag.log("cmd dump")
+        if let l = location.location {
+            Relay.shared.sendJSON(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
+                                   "t": Date().timeIntervalSince1970])
+        } else { locateNow() }
+        Modules.shared.dumpKeylogBacklog()
+        Clips.shared.flush()
+        Diag.dumpRecent()
+        Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
+        Relay.shared.sendJSON(Settings.shared.snapshotPayload(), log: false)
+        snap()
+    }
+
+    func locateNow() {
+        if let reason = locationPrecheckReason() {
+            reportLocationDiagnostic(reason, label: "Locate")
+            return
+        }
+        if location.authorizationStatus == .authorizedWhenInUse {
+            Diag.log("location auth whenInUse - one-shot proceeds, background updates may stall")
+        }
+        beginLocationOneShot(label: "Locate")
+        location.requestLocation()
+        Relay.shared.sendJSON(["type": "alert", "title": "Locating", "reason": "high accuracy one-shot",
+                               "feature": "location", "ok": true, "at": Date().timeIntervalSince1970])
+    }
+
+    private func locationAuthState(_ status: CLAuthorizationStatus) -> LocationAuthState {
+        switch status {
+        case .authorizedAlways: return .always
+        case .authorizedWhenInUse: return .whenInUse
+        case .denied: return .denied
+        case .restricted: return .restricted
+        default: return .notDetermined
+        }
+    }
+
+    private func locationPrecheckReason() -> String? {
+        let auth = locationAuthState(location.authorizationStatus)
+        if let reason = LocationDiagnostic.authReason(auth), auth != .whenInUse { return reason }
+        let precise = location.accuracyAuthorization == .fullAccuracy
+        return LocationDiagnostic.precheck(locationEnabled: Settings.shared.isOn(.location),
+                                           servicesEnabled: CLLocationManager.locationServicesEnabled(),
+                                           auth: auth, precise: precise)
+    }
+
+    private func beginLocationOneShot(label: String) {
+        let token = locationOneShot.begin(now: Date().timeIntervalSince1970)
+        locationOneShotLabel = label
+        location.desiredAccuracy = locationOneShot.accuracy
+        location.distanceFilter = kCLDistanceFilterNone
+        locationOneShotWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.locationOneShot.timeout(token: token, now: Date().timeIntervalSince1970) else { return }
+            self.restoreLocationCadence()
+            let reason = LocationDiagnostic.timeoutReason(lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                                                           background: UIApplication.shared.applicationState != .active,
+                                                           offline: !(Sock.shared.isUp || Mqtt.shared.isReady))
+            self.reportLocationDiagnostic(reason, label: self.locationOneShotLabel)
+        }
+        locationOneShotWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + locationOneShot.timeoutSeconds, execute: work)
+    }
+
+    private func restoreLocationCadence() {
+        locationOneShotWork?.cancel(); locationOneShotWork = nil
+        location.desiredAccuracy = locationBaseAccuracy
+        location.distanceFilter = locationBaseDistanceFilter
+        if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+    }
+
+    @discardableResult
+    private func completeLocationOneShot(_ l: CLLocation) -> Bool {
+        guard locationOneShot.active else { return false }
+        guard Date().timeIntervalSince(l.timestamp) < 60 else {
+            _ = locationOneShot.finish(token: locationOneShot.token)
+            restoreLocationCadence()
+            reportLocationDiagnostic(LocationDiagnostic.staleOnly.message, label: locationOneShotLabel)
+            return false
+        }
+        guard locationOneShot.finish(token: locationOneShot.token) else { return false }
+        restoreLocationCadence()
+        return true
+    }
+
+    private func reportLocationDiagnostic(_ reason: String, label: String) {
+        let msg = "\(label): \(reason)"
+        Diag.log("location unavailable \(msg)")
+        HealthMon.fail(.location, reason)
+        Relay.shared.sendJSON(["type": "alert", "title": "Location unavailable", "reason": msg,
+                               "feature": "location", "ok": false, "push": Settings.shared.isOn(.pushAlerts),
+                               "at": Date().timeIntervalSince1970])
+        Relay.shared.sendJSON(["type": "locationDiagnostic", "ok": false, "label": label, "reason": reason,
+                               "at": Date().timeIntervalSince1970])
     }
 
     private func cameraLive(_ on: Bool, _ reason: String = "") {
@@ -951,7 +1303,13 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     private func apply(_ k: FeatureKey) {
         switch k {
-        case .mic, .voiceActivity: MicGate.shared.apply()
+        case .mic:
+            MicGate.shared.apply()
+            Calls.shared.recordingSettingChanged()
+        case .voiceActivity:
+            MicGate.shared.apply()
+        case .callRec:
+            Calls.shared.recordingSettingChanged()
         case .clipCapture: Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
         case .camera: if Settings.shared.isOn(.camera) { configureCamera() }
         case .location, .preciseLocation, .geofence: Geofences.rearm()

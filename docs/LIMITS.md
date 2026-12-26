@@ -1,12 +1,16 @@
 # Limits and caveats
 
-- **Transport metadata:** using the external `broker.emqx.io` fallback exposes topic names (hashed token namespace), timing, and message sizes to a third-party broker. The app token is committed in this repository; anyone with repo access can derive the topic namespace and observe metadata. Token rotation is on the v1.1 list.
+- **Transport metadata:** `/mqtt` accepts tokenless connections from the tailnet for backward compatibility while deployed agents predate the gate (`mqttUnauthed` in `/health` counts them); a present token must be valid, and viewer and control tokens must differ; the relay refuses to start when `CONTROL_TOKEN` equals `VIEWER_TOKEN` unless `ALLOW_VIEWER_CONTROL=1`. Using the external `broker.emqx.io` fallback still exposes topic names (hashed token namespace), timing, and message sizes to a third-party broker; the app token is committed in this repository, and token rotation is on the v1.1 list.
+- **Tokenless `/mqtt` compatibility:** `/mqtt` accepts tokenless clients from the tailnet for backward compatibility while deployed agents predate the gate; `mqttUnauthed` in `/health` counts them; flip to strict once every agent is updated.
+- **iOS staging is inert until reinstall:** pending iOS plumbing changes are staged but do not affect the deployed build until the next install; the strict `/mqtt` flip follows that batch install (one bump per deployment, one install per batch; see `docs/RUNBOOK.md`).
 - **Call history:** there is no public iOS call-log API. Call numbers are not available from `CXCallObserver`; `tools/call-import/` is an optional host-side backup parser and numbers are lagged, backup-sourced, and labelled accordingly in the UI.
 - **Live Caller ID Lookup:** Apple's Live Caller ID Lookup cannot be used to log numbers because it uses PIR; it is not a call-history source.
 - **Contact guesses:** contact correlation is rendered as “maybe — Name”, never as a confirmed number.
 - **Private APIs:** private APIs are permitted for this personal project, but none are currently used. Call history via a private framework is a candidate, not a commitment.
 - **Screen Time:** Apple Family Controls entitlement approval is required and still gates Screen Time. If the signing account cannot enable Family Controls, Screen Time is unavailable in v1.
 - **Signing:** hosted runners currently top out at Xcode 26.6 (iOS 26 SDK); simulator smoke uses the newest iOS 27 runtime where obtainable. Revisit on the first `macos-27` image.
+- **iOS signed workflow:** `.github/workflows/ios-signed.yml` builds unsigned, manually codesigns the app and both extensions with the single wildcard Lemoncert certificate/profile, and packages/publishes the IPA + manifest + `version-ios.txt`. It fails closed if signing secrets are missing or invalid; it must never silently skip. Re-run it after changing bundle IDs, profiles, or entitlements.
+- **App Groups:** deliberately not used in current builds; planned for a future phase. The current wildcard signing setup does not rely on cross-process shared storage; extensions keep their own defaults and post over HTTP. Enabling App Groups later requires explicit app + extension provisioning profiles and entitlements, plus a review of every `UserDefaults(suiteName:)` / `Config.shared` call site.
 
 ## Stored mojibake repair
 

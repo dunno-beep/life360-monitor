@@ -204,4 +204,190 @@ let idle = SocketCore()
 for _ in 0..<500 { _ = idle.enqueue(epoch: idle.epoch, text: "x", completion: nil) }
 check(!idle.enqueue(epoch: idle.epoch, text: "overflow", completion: nil), "socket queue bounded")
 
+// KeyboardLogCore: per-edit durable capture, stable ids, byte budget, retries/restart.
+var kbSeq = 0
+let kbId: () -> String = { kbSeq += 1; return "kb-\(kbSeq)" }
+let kb = KeyboardLogCore(idFactory: kbId, now: { 1000 })
+check(kb.ingest(context: "o", edit: .insert("o"))?.text == "o", "keyboard captures first insert")
+check(kb.ingest(context: "o", edit: nil) == nil, "keyboard ignores duplicate callback")
+check(kb.ingest(context: "or", edit: .insert("r"))?.text == "r", "keyboard captures insert delta")
+check(kb.ingest(context: "o", edit: .delete)?.text == "⌫", "keyboard captures backspace")
+check(kb.ingest(context: "or", edit: nil) == nil, "keyboard ignores stale historical callback")
+check(kb.pending.count == 3, "keyboard keeps every edit event")
+check(Set(kb.pending.map { $0.id }).count == 3, "keyboard edit ids are distinct")
+check(kb.pending[0].at < kb.pending[1].at && kb.pending[1].at < kb.pending[2].at, "keyboard capture timestamps monotonic")
+let kbSame1 = KeyboardLogCore(idFactory: kbId, now: { 2000 })
+_ = kbSame1.ingest(context: nil, edit: .insert("same message"))
+_ = kbSame1.ingest(context: nil, edit: .insert("same message"))
+check(kbSame1.pending.map { $0.text } == ["same message", "same message"], "identical messages both retained")
+check(Set(kbSame1.pending.map { $0.id }).count == 2, "identical messages keep distinct ids")
+let kbUni = KeyboardLogCore(idFactory: kbId, now: { 3000 })
+let kbMixed = "hi 👨‍👩‍👧‍👦🇺🇸👍🏽dé\nsecond line\t123"
+check(kbUni.ingest(context: nil, edit: .insert(kbMixed))?.text == kbMixed, "keyboard preserves unicode newline and tabs")
+
+var offSeq = 0
+let offId: () -> String = { offSeq += 1; return "off-\(offSeq)" }
+let off = KeyboardLogCore(maxBatch: 20, flushThreshold: 4, idFactory: offId, now: { 4000 })
+var expected: [String] = []
+for i in 0..<270 {
+    let t = "edit-\(i)" + (i % 13 == 0 ? "😀" : "") + (i % 17 == 0 ? "\n" : "")
+    _ = off.ingest(context: "field-\(i)", edit: .insert(t))
+    expected.append(t)
+}
+check(off.pending.count == 270, "more than 250 rapid edits retained")
+check(off.pendingLines == expected, "all rapid edit deltas preserved in order")
+check(!off.storageGap, "270 entries fit byte budget")
+let json = off.encodedState()
+let restarted = KeyboardLogCore(idFactory: offId, now: { 5000 }, persistedJSON: json)
+check(restarted.pendingLines == expected && restarted.pendingIds == off.pendingIds, "restart preserves entries and ids")
+var delivered: [String] = []
+var deliveredIds = Set<String>()
+var cursor = restarted
+var first = true
+while let b = cursor.beginBatch() {
+    for (i, id) in b.lineIds.enumerated() { if deliveredIds.insert(id).inserted { delivered.append(b.lines[i]) } }
+    if first {
+        check(cursor.fail(token: b.token), "lost ack retries batch")
+        let retry = cursor.beginBatch()!
+        for (i, id) in retry.lineIds.enumerated() { if deliveredIds.insert(id).inserted { delivered.append(retry.lines[i]) } }
+        check(cursor.ack(token: retry.token), "retry acknowledges once")
+        first = false
+    } else {
+        check(cursor.ack(token: b.token), "batch acknowledged")
+    }
+}
+check(delivered == expected, "all entries arrive exactly once in order")
+
+let budget = KeyboardLogCore(maxBytes: 4096, maxBatch: 20, idFactory: kbId, now: { 6000 })
+let bigParts = (0..<80).map { i in String(repeating: "x", count: 180) + "\(i)" }
+for (i, t) in bigParts.enumerated() { _ = budget.ingest(context: "ctx-\(i)", edit: .insert(t)) }
+check(budget.totalBytes > 4096, "storage holds over-budget data rather than evicting")
+check(budget.storageGap && budget.gapNotice.contains("none discarded"), "storage ceiling is explicit")
+let kept = budget.pendingLines.joined()
+check(bigParts.allSatisfy { kept.contains("\($0.suffix(3))") }, "over-budget entries remain present")
+let batch = budget.beginBatch()!
+check(batch.ats.count == batch.lines.count && batch.sessions.count == batch.lines.count, "batch carries capture times and sessions")
+check(UpdateBanner.comparison(installed: 209, offered: 211) == "offered > installed", "update comparison newer")
+check(UpdateBanner.comparison(installed: 211, offered: 211) == "offered == installed", "update comparison equal")
+check(UpdateBanner.comparison(installed: 211, offered: 209) == "offered < installed", "update comparison older")
+check(UpdateBanner.text(installed: 209, offered: 211).contains("installed 209") && UpdateBanner.text(installed: 209, offered: 211).contains("offered 211") && UpdateBanner.text(installed: 209, offered: 211).contains("offered > installed"), "update banner logs installed offered comparison")
+
+// CallAudioCore: recording OFF never starts/stops a session; duplicate call events reconcile once.
+let offCalls = CallAudioCore()
+let offStart = offCalls.event(id: "ck-off", peer: "+15550100", direction: "outgoing", phase: "start", at: 100, recordCalls: false)
+let offDup = offCalls.event(id: "tel-off", peer: "+15550100", direction: "outgoing", phase: "start", at: 101, recordCalls: false)
+let offEnd = offCalls.event(id: "ck-off", peer: "+15550100", direction: "outgoing", phase: "end", at: 110, recordCalls: false)
+let offEndDup = offCalls.event(id: "tel-off", peer: "+15550100", direction: "outgoing", phase: "end", at: 111, recordCalls: false)
+check(offStart.action == "" && offDup.duplicate && offEnd.action == "" && offEndDup.action == "", "record calls OFF never touches audio session")
+let onCalls = CallAudioCore()
+let s1 = onCalls.event(id: "ck-1", peer: "+15550101", direction: "outgoing", phase: "start", at: 200, recordCalls: true)
+let s2 = onCalls.event(id: "tel-1", peer: "+15550101", direction: "outgoing", phase: "start", at: 201, recordCalls: true)
+let sDup = onCalls.event(id: "ck-1", peer: "+15550101", direction: "outgoing", phase: "start", at: 202, recordCalls: true)
+check(s1.action == "start" && s1.session == "call-1" && s1.direction == "outgoing", "first call event starts one session")
+check(s2.action == "" && s2.duplicate && sDup.action == "" && sDup.duplicate, "duplicate CallKit/Telephony starts do not churn session")
+let ce1 = onCalls.event(id: "ck-1", peer: "+15550101", direction: "outgoing", phase: "end", at: 320, recordCalls: true)
+let ce2 = onCalls.event(id: "tel-1", peer: "+15550101", direction: "outgoing", phase: "end", at: 321, recordCalls: true)
+let ce3 = onCalls.event(id: "tel-1", peer: "+15550101", direction: "outgoing", phase: "end", at: 322, recordCalls: true)
+check(ce1.action == "" && ce1.duplicate, "first alias end does not stop the shared session")
+check(ce2.action == "stop" && ce2.session == "call-1" && ce2.seconds == 121, "last alias end stops once with duration")
+check(ce3.action == "" && ce3.duplicate, "duplicate end does not stop twice")
+let late = onCalls.event(id: "ck-1", peer: "+15550101", direction: "outgoing", phase: "start", at: 322, recordCalls: true)
+check(late.action == "" && late.duplicate, "late duplicate start after end is ignored")
+let next = onCalls.event(id: "ck-2", peer: "+15550102", direction: "incoming", phase: "start", at: 500, recordCalls: true)
+check(next.action == "start" && next.session == "call-2", "next distinct call gets a fresh session")
+let trace = AudioTraceCore.line(event: "route-change", detail: "outputs=Speaker", at: 1234.5, thread: "bg")
+check(trace.contains("ts=1234.500") && trace.contains("thread=bg") && trace.contains("route-change"), "audio trace carries timestamp and thread")
+
+// ClipRecoveryCore: valid pending/temp WAVs recover once before trim; unrecovered/active/uploading never trimmed.
+let clipFiles = [
+    ClipRecoveryCore.File(name: "old.wav", bytes: 4_000_000, modified: 10, valid: true, active: false),
+    ClipRecoveryCore.File(name: "new.wav", bytes: 4_000_000, modified: 20, valid: true, active: false),
+    ClipRecoveryCore.File(name: "active.wav", bytes: 4_000_000, modified: 30, valid: true, active: true),
+    ClipRecoveryCore.File(name: "uploading.wav", bytes: 4_000_000, modified: 40, valid: true, active: false),
+    ClipRecoveryCore.File(name: "already.wav", bytes: 4_000_000, modified: 5, valid: true, active: false),
+    ClipRecoveryCore.File(name: "bad.wav", bytes: 10, modified: 1, valid: false, active: false)
+]
+let clipPlan = ClipRecoveryCore.plan(files: clipFiles, uploading: ["uploading.wav"],
+                                     recovered: ["already.wav"], maxCount: 1, maxBytes: 8_000_000)
+check(clipPlan.recover == ["old.wav", "new.wav"], "every valid new pending WAV is recovered in one pass")
+check(clipPlan.removeInvalid == ["bad.wav"], "invalid pending WAV removed without touching active/valid")
+check(clipPlan.trim == ["already.wav"], "trim runs after recovery and never trims recovered-this-pass, uploading, active or unrecovered files")
+let again = ClipRecoveryCore.plan(files: clipFiles,
+                                  uploading: ["uploading.wav", "old.wav", "new.wav"],
+                                  recovered: ["already.wav"], maxCount: 1, maxBytes: 8_000_000)
+check(again.recover.isEmpty, "duplicate recovery pass does not re-recover uploading files")
+let protectedTrim = ClipRecoveryCore.trim(files: clipFiles, uploading: ["uploading.wav"],
+                                          recovered: Set(["already.wav"]), maxCount: 0, maxBytes: 1)
+check(protectedTrim == ["already.wav"], "never trim an unrecovered pending file")
+let blank = ClipRecoveryCore.plan(files: [
+    ClipRecoveryCore.File(name: "x.wav", bytes: 100, modified: 1, valid: true, active: false)
+], uploading: [], recovered: [], maxCount: 0, maxBytes: 0)
+check(blank.recover == ["x.wav"] && blank.trim.isEmpty, "newly recovered clip is protected from same-pass trim")
+
+// SessionReleaseCore: live-mic disarm gives a call-start grace window before keepalive reasserts.
+check(SessionReleaseCore.graceSeconds == 5, "disarm keepalive suppression window")
+check(SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 101), "reassert allowed after suppression window")
+check(!SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 100), "boundary still suppressed")
+check(SessionReleaseCore.canReassert(suppressedUntil: 100, callHold: false, at: 106), "reassert allowed after grace")
+check(!SessionReleaseCore.canReassert(suppressedUntil: 0, callHold: true, at: 999), "call hold blocks keepalive reassert")
+check(SessionReleaseCore.suppressedUntil(at: 200) == 205, "disarm suppression timestamp")
+
+// Recording toggle: persisted key/decoding, mid-call start/finalize, idle OFF inert.
+check(FeatureStoreCore.key("callRec") == "f_callRec", "callRec persisted key")
+check(FeatureStoreCore.decode(true, defaultOn: false), "stored true survives restart with false default")
+check(!FeatureStoreCore.decode(nil, defaultOn: false), "missing callRec decodes false default")
+check(!FeatureStoreCore.decode(false, defaultOn: true), "stored false overrides true default")
+let midCall = CallAudioCore()
+let midStartOff = midCall.event(id: "ck-mid", peer: "+15550199", direction: "incoming",
+                                phase: "start", at: 100, recordCalls: false)
+check(midStartOff.action == "", "record OFF at call start does not touch session")
+let midOn = midCall.setRecording(true, at: 130)
+check(midOn.count == 1 && midOn[0].action == "start" && midOn[0].session == "call-1", "ON mid-call starts capture for remainder")
+check(midCall.setRecording(true, at: 131).isEmpty, "repeated ON mid-call does not churn session")
+let midOff = midCall.setRecording(false, at: 160)
+check(midOff.count == 1 && midOff[0].action == "stop" && midOff[0].session == "call-1" && midOff[0].seconds == 30, "OFF mid-call finalizes current clip once")
+check(midCall.setRecording(false, at: 161).isEmpty, "repeated OFF mid-call is inert")
+let midEnd = midCall.event(id: "ck-mid", peer: "+15550199", direction: "incoming",
+                           phase: "end", at: 200, recordCalls: false)
+check(midEnd.action == "", "call end after mid-call OFF does not emit a second stop")
+let idleOff = CallAudioCore()
+check(idleOff.setRecording(false, at: 1).isEmpty, "toggling OFF with no active call emits no session action")
+let micOffMid = CallAudioCore()
+_ = micOffMid.event(id: "ck-mic", peer: "+15550200", direction: "outgoing",
+                    phase: "start", at: 10, recordCalls: false)
+check(micOffMid.setRecording(false, at: 20).isEmpty, "effective OFF during call cannot activate capture")
 print("swift transport tests passed: \(passed) checks")
+
+// LocWatchCore: bounded auto-record decision gates, streak, cooldown, hourly cap, silence, battery.
+func lw(enabled: Bool = true, inWindow: Bool = true, micOn: Bool = true, listening: Bool = false,
+        callHold: Bool = false, alwaysOn: Bool = false, online: Bool = false,
+        offlineStreak: Int = 3, silentFor: TimeInterval = 0, sinceLastBurst: TimeInterval = 120,
+        burstsThisHour: Int = 0, lowPower: Bool = false, charging: Bool = false,
+        batteryLevel: Int = 50) -> Bool {
+    LocWatchCore.shouldBurst(enabled: enabled, inWindow: inWindow, micOn: micOn, listening: listening,
+                             callHold: callHold, alwaysOn: alwaysOn, online: online,
+                             offlineStreak: offlineStreak, silentFor: silentFor,
+                             sinceLastBurst: sinceLastBurst, burstsThisHour: burstsThisHour,
+                             lowPower: lowPower, charging: charging, batteryLevel: batteryLevel)
+}
+check(lw(), "locwatch baseline offline burst allowed")
+check(!lw(enabled: false), "locwatch disabled gate")
+check(!lw(inWindow: false), "locwatch window gate")
+check(!lw(micOn: false), "locwatch mic gate")
+check(!lw(listening: true), "locwatch listening gate")
+check(!lw(callHold: true), "locwatch call gate")
+check(!lw(alwaysOn: true), "locwatch always gate")
+check(!lw(offlineStreak: 2), "locwatch offline streak 2 no")
+check(lw(offlineStreak: 3), "locwatch offline streak 3 yes")
+check(!lw(sinceLastBurst: 119), "locwatch cooldown 119 no")
+check(lw(sinceLastBurst: 120), "locwatch cooldown 120 yes")
+check(!lw(burstsThisHour: 6), "locwatch hourly cap no")
+check(lw(burstsThisHour: 5), "locwatch hourly cap yes")
+check(!lw(online: true, silentFor: 599), "locwatch silence 599 no")
+check(lw(online: true, silentFor: 600), "locwatch silence 600 yes")
+check(lw(online: false, silentFor: 0), "locwatch offline silent 0 yes")
+check(!lw(charging: false, batteryLevel: 15), "locwatch low battery not charging no")
+check(lw(charging: true, batteryLevel: 15), "locwatch low battery charging yes")
+check(lw(charging: false, batteryLevel: -1), "locwatch unknown battery yes")
+check(LocWatchCore.burstSeconds(lowPower: true) == 20, "locwatch low power burst 20")
+check(LocWatchCore.burstSeconds(lowPower: false) == 45, "locwatch normal burst 45")

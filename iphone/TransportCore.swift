@@ -287,6 +287,15 @@ final class SocketCore {
     }
 }
 
+enum MqttURL {
+    static func query(token: String) -> String { "t=" + token }
+
+    static func authURL(_ base: String, token: String) -> String {
+        if base.contains("?") { return base + "&t=" + token }
+        return base + "?t=" + token
+    }
+}
+
 final class MqttCore {
     private(set) var epoch = 0
     private(set) var isReady = false
@@ -343,3 +352,366 @@ final class MqttCore {
         return true
     }
 }
+
+enum LocationAuthState {
+    case always, whenInUse, denied, restricted, notDetermined
+}
+
+enum LocationDiagnostic: String, CaseIterable {
+    case authDenied
+    case restricted
+    case notDetermined
+    case timeout
+    case staleOnly
+    case geocodeFailed
+    case noFix
+    case locationDisabled
+    case permissionNotAlways
+    case preciseLocationOff
+    case lowPowerBackground
+    case offline
+
+    var message: String {
+        switch self {
+        case .authDenied: return "permission denied"
+        case .restricted: return "permission restricted"
+        case .notDetermined: return "permission not determined"
+        case .timeout: return "timeout"
+        case .staleOnly: return "stale fix only"
+        case .geocodeFailed: return "reverse geocode failed"
+        case .noFix: return "no fix"
+        case .locationDisabled: return "location disabled"
+        case .permissionNotAlways: return "permission not Always"
+        case .preciseLocationOff: return "precise location off"
+        case .lowPowerBackground: return "low power/background suspension"
+        case .offline: return "offline"
+        }
+    }
+
+    static func precheck(locationEnabled: Bool, servicesEnabled: Bool,
+                         auth: LocationAuthState, precise: Bool) -> String? {
+        if !locationEnabled || !servicesEnabled { return LocationDiagnostic.locationDisabled.message }
+        switch auth {
+        case .denied, .restricted, .notDetermined:
+            return LocationDiagnostic.authReason(auth) ?? LocationDiagnostic.permissionNotAlways.message
+        case .always, .whenInUse:
+            break
+        }
+        if !precise { return LocationDiagnostic.preciseLocationOff.message }
+        return nil
+    }
+
+    static func timeoutReason(lowPower: Bool, background: Bool, offline: Bool) -> String {
+        if lowPower && background { return LocationDiagnostic.lowPowerBackground.message }
+        if offline { return LocationDiagnostic.offline.message }
+        return LocationDiagnostic.timeout.message
+    }
+
+    static func authReason(_ auth: LocationAuthState) -> String? {
+        switch auth {
+        case .denied: return LocationDiagnostic.authDenied.message
+        case .restricted: return LocationDiagnostic.restricted.message
+        case .notDetermined: return LocationDiagnostic.notDetermined.message
+        case .whenInUse: return LocationDiagnostic.permissionNotAlways.message
+        case .always: return nil
+        }
+    }
+}
+
+/// Pure one-shot high-accuracy cadence state: Locate/Refresh temporarily raise
+/// accuracy, and completion/timeout always restores the previous cadence.
+final class LocationOneShotCore {
+    let baseAccuracy: Double
+    let highAccuracy: Double
+    let timeoutSeconds: Double
+    private(set) var accuracy: Double
+    private(set) var active = false
+    private(set) var token = 0
+    private(set) var startedAt = 0.0
+
+    init(baseAccuracy: Double, highAccuracy: Double, timeoutSeconds: Double = 12) {
+        self.baseAccuracy = baseAccuracy
+        self.highAccuracy = highAccuracy
+        self.timeoutSeconds = timeoutSeconds
+        self.accuracy = baseAccuracy
+    }
+
+    var cadenceRestored: Bool { !active && accuracy == baseAccuracy }
+
+    func begin(now: Double) -> Int {
+        token += 1
+        active = true
+        startedAt = now
+        accuracy = highAccuracy
+        return token
+    }
+
+    @discardableResult
+    func finish(token incoming: Int) -> Bool {
+        guard active, incoming == token else { return false }
+        active = false
+        accuracy = baseAccuracy
+        return true
+    }
+
+    @discardableResult
+    func timeout(token incoming: Int, now: Double) -> Bool {
+        guard active, incoming == token, now - startedAt >= timeoutSeconds else { return false }
+        return finish(token: incoming)
+    }
+}
+
+enum UpdateBanner {
+    static func comparison(installed: Int, offered: Int) -> String {
+        if offered > installed { return "offered > installed" }
+        if offered == installed { return "offered == installed" }
+        return "offered < installed"
+    }
+
+    static func text(installed: Int, offered: Int) -> String {
+        "Update \(offered) available — installed \(installed), offered \(offered), comparison \(comparison(installed: installed, offered: offered))"
+    }
+}
+
+enum RefreshCore {
+    static func requestId(_ raw: String?) -> String {
+        guard let raw else { return "" }
+        return String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(100))
+    }
+
+    static func syncResponseId(for requestId: String) -> String {
+        let rid = self.requestId(requestId)
+        return rid.isEmpty ? "sync" : rid + ":sync"
+    }
+
+    static func response(requestId raw: String?, ok: Bool, cameraLive: Bool, micOn: Bool,
+                         session: String, queued: Int) -> [String: Any]? {
+        let rid = requestId(raw)
+        guard !rid.isEmpty else { return nil }
+        return ["type": "sync", "id": syncResponseId(for: rid), "requestId": rid, "ok": ok,
+                "cameraLive": cameraLive, "micOn": micOn, "session": session, "queued": queued]
+    }
+
+    static func shouldRequestFix(locationEnabled: Bool, authorized: Bool) -> Bool {
+        locationEnabled && authorized
+    }
+}
+
+
+/// Timestamp/thread trace line shared by iOS diagnostics and logcat-facing tags.
+enum AudioTraceCore {
+    static func line(event: String, detail: String, at: Double, thread: String) -> String {
+        let ts = String(format: "%.3f", at)
+        let d = detail.isEmpty ? "" : " " + detail
+        return "audio \(event)\(d) ts=\(ts) thread=\(thread)"
+    }
+}
+
+/// Shared persistence key/decoder for feature toggles (e.g. callRec -> f_callRec).
+enum FeatureStoreCore {
+    static func key(_ rawValue: String) -> String { "f_" + rawValue }
+
+    static func decode(_ stored: Any?, defaultOn: Bool) -> Bool {
+        (stored as? Bool) ?? defaultOn
+    }
+}
+
+/// Pure call-session reconciliation. Recording OFF must never emit start/stop actions.
+final class CallAudioCore {
+    struct Transition: Equatable {
+        let action: String
+        let session: String
+        let direction: String
+        let duplicate: Bool
+        let seconds: Double
+    }
+
+    private struct ActiveCall {
+        let session: String
+        let direction: String
+        let startedAt: Double
+        var recordStart: Double
+        var aliases: Set<String>
+        var recorded: Bool
+    }
+
+    private var active: [String: ActiveCall] = [:]
+    private var aliasGroup: [String: String] = [:]
+    private var closedAt: [String: Double] = [:]
+    private var sequence = 0
+
+    private func groupKey(peer: String, direction: String, id: String) -> String {
+        let p = peer.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return p.isEmpty ? direction + "|id:" + id : direction + "|" + p
+    }
+
+    func event(id rawId: String, peer: String = "", direction: String,
+               phase: String, at: Double, recordCalls: Bool) -> Transition {
+        let id = rawId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let alias = id.isEmpty ? groupKey(peer: peer, direction: direction, id: rawId) : id
+        let group = groupKey(peer: peer, direction: direction, id: id)
+        if phase == "start" {
+            if active[group] != nil {
+                active[group]?.aliases.insert(alias)
+                aliasGroup[alias] = group
+                return Transition(action: "", session: active[group]?.session ?? "",
+                                  direction: direction, duplicate: true, seconds: 0)
+            }
+            if let closed = closedAt[alias], at <= closed + 5 {
+                return Transition(action: "", session: "", direction: direction,
+                                  duplicate: true, seconds: 0)
+            }
+            sequence += 1
+            let session = "call-\(sequence)"
+            let rec = recordCalls
+            active[group] = ActiveCall(session: session, direction: direction,
+                                       startedAt: at, recordStart: at, aliases: [alias], recorded: rec)
+            aliasGroup[alias] = group
+            return Transition(action: rec ? "start" : "", session: rec ? session : "",
+                              direction: direction, duplicate: false, seconds: 0)
+        }
+        guard phase == "end", let g = aliasGroup[alias], var call = active[g] else {
+            return Transition(action: "", session: "", direction: direction,
+                              duplicate: true, seconds: 0)
+        }
+        call.aliases.remove(alias)
+        closedAt[alias] = at
+        aliasGroup.removeValue(forKey: alias)
+        if !call.aliases.isEmpty {
+            active[g] = call
+            return Transition(action: "", session: call.session, direction: call.direction,
+                              duplicate: true, seconds: 0)
+        }
+        active.removeValue(forKey: g)
+        aliasGroup = aliasGroup.filter { $0.value != g }
+        let elapsed = max(0, at - call.startedAt)
+        let recordElapsed = max(0, at - call.recordStart)
+        return Transition(action: call.recorded ? "stop" : "", session: call.session,
+                          direction: call.direction, duplicate: false, seconds: call.recorded ? recordElapsed : elapsed)
+    }
+
+    /// Applies a mid-call recording toggle to active calls only. OFF with no active
+    /// call returns no transitions, so the caller cannot activate a session.
+    func setRecording(_ on: Bool, at: Double) -> [Transition] {
+        var out: [Transition] = []
+        for group in active.keys.sorted() {
+            guard var call = active[group], call.recorded != on else { continue }
+            call.recorded = on
+            if on { call.recordStart = at }
+            active[group] = call
+            out.append(Transition(action: on ? "start" : "stop", session: call.session,
+                                  direction: call.direction, duplicate: false,
+                                  seconds: max(0, at - call.recordStart)))
+        }
+        return out
+    }
+}
+
+
+/// Pure recovery/trim ordering for pending and crashed-temp WAV files.
+enum ClipRecoveryCore {
+    struct File: Equatable {
+        let name: String
+        let bytes: Int
+        let modified: Double
+        let valid: Bool
+        let active: Bool
+    }
+
+    struct Plan: Equatable {
+        let recover: [String]
+        let removeInvalid: [String]
+        let trim: [String]
+    }
+
+    private static func unique(_ files: [File]) -> [File] {
+        var seen = Set<String>()
+        var out: [File] = []
+        for f in files where !f.name.isEmpty {
+            if seen.insert(f.name).inserted { out.append(f) }
+        }
+        return out
+    }
+
+    static func trim(files input: [File], uploading: Set<String>, recovered: Set<String>,
+                     maxCount: Int = 40, maxBytes: Int = 50 * 1_048_576) -> [String] {
+        let files = unique(input)
+        var total = files.reduce(0) { $0 + $1.bytes }
+        var count = files.count
+        var trim: [String] = []
+        let candidates = files.filter { f in
+            f.valid && !f.active && !uploading.contains(f.name) && recovered.contains(f.name)
+        }.sorted { a, b in
+            if a.modified != b.modified { return a.modified < b.modified }
+            return a.name < b.name
+        }
+        for f in candidates {
+            if count <= maxCount && total <= maxBytes { break }
+            total -= f.bytes
+            count -= 1
+            trim.append(f.name)
+        }
+        return trim
+    }
+
+    static func plan(files input: [File], uploading: Set<String>, recovered: Set<String>,
+                     maxCount: Int = 40, maxBytes: Int = 50 * 1_048_576) -> Plan {
+        let files = unique(input)
+        let removeInvalid = files.filter { !$0.valid && !$0.active && !$0.name.isEmpty }.map { $0.name }
+        let recover = files.filter { f in
+            f.valid && !f.active && !uploading.contains(f.name) && !recovered.contains(f.name)
+        }.sorted { a, b in
+            if a.modified != b.modified { return a.modified < b.modified }
+            return a.name < b.name
+        }.map { $0.name }
+        // Newly recovered files are protected from this trim pass; upload owns them now.
+        let trimNames = trim(files: files, uploading: uploading.union(Set(recover)),
+                             recovered: recovered, maxCount: maxCount, maxBytes: maxBytes)
+        return Plan(recover: recover, removeInvalid: removeInvalid, trim: trimNames)
+    }
+}
+
+
+/// Live-mic disarm releases the audio session immediately and keeps keepalive off
+/// for a short grace window so an incoming/outgoing call can take the session.
+enum SessionReleaseCore {
+    static let graceSeconds: TimeInterval = 5
+
+    static func suppressedUntil(at: TimeInterval) -> TimeInterval {
+        at + graceSeconds
+    }
+
+    static func canReassert(suppressedUntil: TimeInterval, callHold: Bool, at: TimeInterval) -> Bool {
+        guard !callHold else { return false }
+        return at > suppressedUntil
+    }
+}
+#if !canImport(UIKit)
+enum LocWatchCore {
+    static let tickSeconds: TimeInterval = 20
+    static let offlineNeeded = 3
+    static let cooldown: TimeInterval = 120
+    static let silenceLimit: TimeInterval = 600
+    static let maxPerHour = 6
+    static let burstSeconds: TimeInterval = 45
+    static let burstSecondsLowPower: TimeInterval = 20
+    static let batteryFloor = 15
+
+    static func shouldBurst(enabled: Bool, inWindow: Bool, micOn: Bool, listening: Bool,
+                            callHold: Bool, alwaysOn: Bool, online: Bool,
+                            offlineStreak: Int, silentFor: TimeInterval,
+                            sinceLastBurst: TimeInterval, burstsThisHour: Int,
+                            lowPower: Bool, charging: Bool, batteryLevel: Int) -> Bool {
+        guard enabled, inWindow, micOn, !listening, !callHold, !alwaysOn else { return false }
+        guard burstsThisHour < maxPerHour, sinceLastBurst >= cooldown else { return false }
+        if !charging, batteryLevel >= 0, batteryLevel <= batteryFloor { return false }
+        let offlineTrigger = !online && offlineStreak >= offlineNeeded
+        let silenceTrigger = online && silentFor >= silenceLimit
+        return offlineTrigger || silenceTrigger
+    }
+
+    static func burstSeconds(lowPower: Bool) -> TimeInterval {
+        lowPower ? burstSecondsLowPower : burstSeconds
+    }
+}
+#endif

@@ -26,6 +26,7 @@ import java.util.UUID
 class RelayService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
+    internal val lifecycle = RelayLifecycle()
     @Volatile private var client: MqttAsyncClient? = null
     @Volatile private var srv: RelayServer? = null
     private var portTries = 0
@@ -43,6 +44,7 @@ class RelayService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        lifecycle.onServiceCreated()
         val prefs = getSharedPreferences("l360relay", 0)
         val tag = java.security.MessageDigest.getInstance("SHA-256")
             .digest(BuildConfig.TOKEN.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
@@ -67,11 +69,14 @@ class RelayService : Service() {
             .setSmallIcon(android.R.drawable.presence_online)
             .setOngoing(true)
             .build()
+        val fgMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            startForeground(1, notif, fgMask)
         } else {
             startForeground(1, notif)
         }
+        RelayService.foregroundServiceType = fgMask
+        android.util.Log.i("RelayService", "foregroundServiceType mask=0x" + Integer.toHexString(fgMask))
 
         startServer()
         Discovery.start(this)
@@ -230,14 +235,37 @@ class RelayService : Service() {
         w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping the task must not take the relay with it: re-post the
+        // foreground notification and let START_STICKY re-enter onStartCommand.
+        try {
+            val i = Intent(this, RelayService::class.java)
+            val pi = android.app.PendingIntent.getService(
+                this, 0, i, android.app.PendingIntent.FLAG_IMMUTABLE)
+            val notif = Notification.Builder(this, "monitor")
+                .setContentTitle("synci")
+                .setContentText("Background sync")
+                .setSmallIcon(android.R.drawable.presence_online)
+                .setOngoing(true)
+                .setContentIntent(pi)
+                .build()
+            val nm = getSystemService(NotificationManager::class.java)
+            nm.notify(1, notif)
+        } catch (e: Exception) { }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (wake?.isHeld != true) wake?.acquire()
+        if (!lifecycle.serviceActiveNow()) lifecycle.onServiceCreated()
         startServer()
         return START_STICKY
     }
 
+    fun isReady(): Boolean = lifecycle.ready() && srv?.isAlive == true
+
     private fun startServer() {
-        if (srv?.isAlive == true) return
+        if (srv?.isAlive == true) { lifecycle.onServerStarted(); return }
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
         try {
@@ -246,9 +274,11 @@ class RelayService : Service() {
                 it.onSettingsChanged = { applyBrokerMode() }
                 it.start(30000, false)
             }
+            lifecycle.onServerStarted()
             if (portTries > 0) { pushRelay("UP|recovered after $portTries"); portTries = 0 }
         } catch (e: Exception) {
             srv = null
+            lifecycle.onServerStopped()
             portTries++
             pushRelay("DOWN|bind failed $portTries: " + e.message)
             if (portTries <= 12) h.postDelayed({ startServer() }, RetryPolicy().delayMs(portTries - 1))
@@ -258,6 +288,8 @@ class RelayService : Service() {
 
     override fun onDestroy() {
         instance = null
+        lifecycle.onServerStopped()
+        lifecycle.onServiceDestroyed()
         h.removeCallbacksAndMessages(null)
         try { srv?.shutdown() } catch (e: Exception) { }
         srv = null
@@ -272,8 +304,29 @@ class RelayService : Service() {
     }
 
     companion object {
+        @Volatile var foregroundServiceType: Int = 0
         @Volatile var instance: RelayService? = null
         @Volatile var webView: WebView? = null
+
+        @JvmStatic fun ready(): Boolean = instance?.isReady() == true
+
+        @JvmStatic fun onWebViewReady() {
+            instance?.srv?.pushSnapshot()
+        }
+
+        @JvmStatic fun onWebViewAttached(w: WebView) {
+            webView = w
+            instance?.lifecycle?.onWebViewAttached()
+            instance?.srv?.noteWebViewAttached()
+        }
+
+        @JvmStatic fun onWebViewDetached(w: WebView?) {
+            if (w == null || webView === w) webView = null
+            instance?.lifecycle?.onWebViewDetached()
+        }
+
+        @JvmStatic fun onActivityStopped() { instance?.lifecycle?.onActivityStopped() }
+        @JvmStatic fun onActivityDestroyed() { instance?.lifecycle?.onActivityDestroyed() }
 
         fun pushRelay(status: String) {
             val p = status.substringBefore('|')

@@ -39,7 +39,8 @@ You cannot compile Swift here — no `swiftc` on the device, CI does it. Keep Sw
 ## Hard limits
 
 - iOS extension principal classes need `@objc(Name)` or they launch blank. Keyboard needs user-granted Full Access for network.
-- No app group (wildcard profile). Do not use `UserDefaults(suiteName:)` for cross-process sharing; extensions keep their own defaults and post over HTTP.
+- **App Groups are intentionally NOT used yet.** Current signing is a single wildcard certificate/profile; do not rely on cross-process App Group storage or add new `UserDefaults(suiteName:)` dependencies. Extensions keep their own defaults and post over HTTP. A future App Group phase will require explicit app + extension provisioning profiles and entitlements; until then `Config.shared` must remain best-effort with a `.standard` fallback.
+- **Signed iOS workflow must not skip.** `.github/workflows/ios-signed.yml` builds unsigned and manually codesigns the app and both appex targets with the single wildcard profile/identity, then packages and publishes the IPA, manifest, and `version-ios.txt`. Missing or invalid signing secrets fail the run.
 - `verify.sh`'s swift parse block only runs where swiftc exists. Do not assume it ran.
 
 ## Style

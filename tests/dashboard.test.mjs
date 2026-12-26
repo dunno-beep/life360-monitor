@@ -358,8 +358,8 @@ test('coordinate keys survive string and null input', () => {
 
 test('a boot frame yields exactly one log line', () => {
   const s = load();
-  assert.equal(s.bootLine({ uptime: 12, rebooted: true }), 'boot uptime=12s  REBOOTED');
-  assert.equal(s.bootLine({ uptime: 3 }), 'boot uptime=3s');
+  assert.equal(s.bootLine({ uptime: 12, rebooted: true }), 'boot · uptime=12s · REBOOTED');
+  assert.equal(s.bootLine({ uptime: 3 }), 'boot · uptime=3s');
   assert.equal(s.bootLines([{ type: 'boot', uptime: 9 }]).length, 1);
 });
 
@@ -440,4 +440,274 @@ test('saveResult renders Downloads success and error string', () => {
   assert.equal(s.saveResult(true, 'ignored'), 'saved to Downloads');
   assert.equal(s.saveResult(false, 'EACCES: permission denied'), 'EACCES: permission denied');
   assert.equal(s.saveResult(false, ''), 'save failed');
+});
+
+
+test('ordinary keylog rows sort newest first by capture time and retries dedupe by id', () => {
+  const s = load();
+  assert.equal(s.addLog(['ordinary one'], 'd1', { type: 'keys', at: 1000, lineIds: ['k1'] }), 1);
+  assert.equal(s.addLog(['ordinary two 😀'], 'd1', { type: 'keys', at: 2000, lineIds: ['k2'] }), 1);
+  assert.equal(s.addLog(['ordinary one'], 'd1', { type: 'keys', at: 1000, lineIds: ['k1'] }), 0);
+  const rows = Array.from(s.keylogSort(s.state.log)).filter(r => r.kind === 'key');
+  assert.deepEqual(rows.map(r => r.text), ['ordinary two 😀', 'ordinary one']);
+  assert.equal(rows.length, 2);
+  assert.equal(s.addLog(['keyword password'], 'd1', { type: 'keys', at: 3000, lineIds: ['k3'] }), 1);
+  assert.equal(Array.from(s.keylogSort(s.state.log))[0].text, 'keyword password');
+});
+
+test('two distinct edits with similar text and equal timestamps are not collapsed', () => {
+  const s = load();
+  s.addLog(['hello'], 'd1', { type: 'keys', at: 1000, lineIds: ['same-1'] });
+  s.addLog(['hello!'], 'd1', { type: 'keys', at: 1000, lineIds: ['same-2'] });
+  s.addLog(['hello!'], 'd1', { type: 'keys', at: 1000, lineIds: ['same-2'] });
+  const rows = Array.from(s.keylogSort(s.state.log));
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map(r => r.text), ['hello!', 'hello']);
+});
+
+
+test('snapshot keyAts and keyIds restore chronology without duplicate rows', () => {
+  const s = load();
+  const snap = {
+    type: 'snapshot', dev: 'd1',
+    keys: ['newest', 'middle', 'oldest'],
+    keyIds: ['snap-3', 'snap-2', 'snap-1'],
+    keyAts: [1700000003000, 1700000002000, 1700000001000],
+    keySessions: ['s3', 's2', 's1']
+  };
+  assert.equal(s.appendKeys(snap, 999999999999), 3);
+  const rows = Array.from(s.keylogSort(s.state.log));
+  assert.deepEqual(rows.map(r => r.text), ['newest', 'middle', 'oldest']);
+  assert.deepEqual(rows.map(r => r.t), [1700000003000, 1700000002000, 1700000001000]);
+  assert.deepEqual(rows.map(r => r.session), ['s3', 's2', 's1']);
+  assert.equal(s.appendKeys(snap, 1), 0, 'snapshot retry does not duplicate');
+});
+
+
+test('dashboard keylog boot shows local HH:MM with uptime secondary', () => {
+  const s = load();
+  const ms = new Date(2026, 11, 21, 10, 42, 0).getTime();
+  assert.equal(s.wallClockHHMM(ms), '10:42');
+  assert.equal(s.wallClockHHMM(ms).length, 5);
+  assert.equal(s.keylogNewestLine({ t: ms, text: 'boot uptime=130650s' }), '10:42 boot · uptime=130650s');
+  assert.equal(s.displayKeylogText('boot uptime=130650s'), 'boot · uptime=130650s');
+  assert.equal(s.keylogNewestLine({ t: ms, text: 'ordinary text' }), '10:42 ordinary text');
+});
+
+test('dashboard stale badge names subject and age and disappears when fresh', () => {
+  const s = load();
+  assert.equal(s.frameStatus(1000), 'camera no data');
+  s.noteReceivedFrame(1_000_000);
+  assert.equal(s.frameStatus(1_000_000 + 60_000), '', 'fresh frame has no stale badge');
+  assert.equal(s.frameStatus(1_000_000 + 36 * 60_000), 'camera stale — 36m');
+  assert.equal(s.frameStatus(1_000_000 + 15 * 60_000), 'camera stale — 15m');
+});
+
+test('dashboard audio button does not say OFF while live stream toggle is on', () => {
+  const s = load();
+  assert.equal(s.audioButtonLabel(false, false, false, true), 'Audio ON - waiting for device');
+  assert.equal(s.audioButtonLabel(false, true, false, true), 'Audio ON - waiting for audio');
+  assert.equal(s.audioButtonLabel(true, true, true, true), 'Audio ON - tap to stop');
+  assert.equal(s.audioButtonLabel(false, true, false, false), 'Audio ON - waiting for audio');
+  assert.equal(s.audioButtonLabel(false, false, false, false), 'Audio OFF - tap to start');
+});
+
+test('dashboard relay host shows real bound address or unset, never fake placeholder', () => {
+  const s = load();
+  assert.equal(s.relayHostDisplay('', '100.64.1.2', true), '100.64.1.2');
+  assert.equal(s.relayHostDisplay('100.10.20.30', '127.0.0.1', true), '100.10.20.30');
+  assert.equal(s.relayHostDisplay('', '', true), 'unset');
+  assert.equal(s.relayHostDisplay('', '127.0.0.1', false), 'unset');
+  assert.equal(s.relayHostDisplay('   ', '', false), 'unset');
+  assert.doesNotMatch(html, /100\.x\.y\.z/);
+  assert.match(html, /id="relayHost"[^>]*placeholder="unset"/);
+});
+
+test('dashboard toggle status spells out health and schedule, and update log carries comparison', () => {
+  const s = load();
+  assert.equal(s.settingSentStatus('health', 'Health data', false), 'sent Health data = off');
+  assert.equal(s.settingSentStatus('schedule', 'Scheduling', false), 'sent Scheduling = off');
+  assert.equal(s.updateLogText('Update 200 available — installed 198, offered 200, comparison offered > installed'),
+    'update: Update 200 available — installed 198, offered 200, comparison offered > installed');
+  assert.match(html, /setStatus\(settingSentStatus\(p\[0\], p\[1\]/);
+  assert.match(html, /addLog\(updateLogText\(s\)\)/);
+});
+
+
+test('update banner logging includes installed version, offered version, and comparison', () => {
+  const ios = fs.readFileSync(new URL('../iphone/Updater.swift', import.meta.url), 'utf8');
+  const transport = fs.readFileSync(new URL('../iphone/TransportCore.swift', import.meta.url), 'utf8');
+  const android = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/Updater.kt', import.meta.url), 'utf8');
+  assert.match(transport, /enum UpdateBanner/);
+  assert.match(ios, /UpdateBanner\.text\(installed: build, offered: remote\)/);
+  assert.match(android, /fun updateBannerText\(installed: Int, offered: Int\)/);
+  assert.match(android, /updateBannerText\(mine, remote\)/);
+  assert.match(html, /addLog\(updateLogText\(s\)\)/);
+});
+
+
+test('audio state changes emit one logcat-captured diagnostic line', () => {
+  const s = load();
+  assert.match(s.audioDiagText('button', { label: 'Audio ON - tap to stop', listening: true, micOn: true, liveStream: true }),
+    /^audio button /);
+  assert.match(s.audioDiagText('button', { label: 'Audio OFF - tap to start', listening: false, micOn: false, liveStream: false }),
+    /Audio OFF - tap to start/);
+  const main = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/MainActivity.kt', import.meta.url), 'utf8');
+  assert.match(main, /Log\.i\("AudioState", msg\)/);
+  assert.match(html, /audioDiag\('button'/);
+});
+
+
+test('clip rows expose one-tap Play and Save with speaker playback and route restore', () => {
+  const s = load();
+  assert.equal(s.reconnectDelay(0), 1000);
+  assert.equal(s.reconnectDelay(1), 2000);
+  assert.equal(s.reconnectDelay(2), 4000);
+  assert.equal(s.reconnectDelay(99), 15000);
+  assert.match(html, /play\.textContent = 'Play'/);
+  assert.match(html, /save\.textContent = 'Save'/);
+  assert.match(html, /function playClip\(/);
+  assert.match(html, /function saveClip\(/);
+  assert.match(html, /\.playClip\(/);
+  const main = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/MainActivity.kt', import.meta.url), 'utf8');
+  const player = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/ClipPlayer.kt', import.meta.url), 'utf8');
+  assert.match(main, /fun playClip\(/);
+  assert.match(player, /TYPE_BUILTIN_SPEAKER/);
+  assert.match(player, /setPreferredDevice/);
+  assert.match(player, /AudioStateTrace\.log\("playback-end"/);
+  assert.match(player, /route-restored/);
+});
+
+test('live stream reconnects in place and teardown closes the audio context', () => {
+  const s = load();
+  assert.equal(s.teardownReset().listening, false);
+  assert.equal(s.teardownReset().playhead, 0);
+  assert.match(html, /function attachWs\(/);
+  assert.match(html, /function scheduleWsReconnect\(/);
+  assert.match(html, /function teardownLive\(/);
+  assert.match(html, /ac\.close\(\)/);
+  assert.doesNotMatch(html, /location\.reload\(\)/);
+  const engine = fs.readFileSync(new URL('../iphone/Engine.swift', import.meta.url), 'utf8');
+  assert.match(engine, /SessionReleaseCore\.canReassert/);
+  assert.match(engine, /releaseSessionForDisarm/);
+});
+
+
+test('record calls control persists locally and sends a real settings command', () => {
+  const s = load();
+  const saved = { callRec: true, mic: false };
+  assert.equal(s.savedToggleValue(saved, 'callRec'), true);
+  assert.equal(s.savedToggleValue(null, 'callRec'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.toggleSettingMessage('callRec', true))), {
+    type: 'settings', values: { callRec: true }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(s.toggleSettingMessage('callRec', false))), {
+    type: 'settings', values: { callRec: false }
+  });
+  assert.deepEqual(JSON.parse(JSON.stringify(s.mergeRemoteToggles({ callRec: true, mic: true }, { callRec: false }))),
+    { callRec: false, mic: true });
+  assert.match(html, /\['callRec','Record calls'\]/);
+  assert.match(html, /lsSet\('l360\.toggles', cur\)/);
+  assert.match(html, /send\(toggleSettingMessage\(p\[0\], i\.checked\)\)/);
+  assert.match(html, /i\.checked = savedToggleValue\(savedVals, p\[0\]\)/);
+  const settings = fs.readFileSync(new URL('../iphone/Settings.swift', import.meta.url), 'utf8');
+  assert.match(settings, /FeatureStoreCore\.key\(k\.rawValue\)/);
+  assert.match(settings, /FeatureStoreCore\.decode\(\s*store\.object\(forKey: FeatureStoreCore\.key\(k\.rawValue\)\),\s*defaultOn: k\.defaultOn\)/);
+  assert.match(settings, /store\.set\(on, forKey: FeatureStoreCore\.key\(k\.rawValue\)\)/);
+});
+
+test('iPhone callRec is authoritative on dashboard load and server device sync', () => {
+  const s = load();
+  const storage = new Map([['l360.toggles', JSON.stringify({ callRec: false, mic: true })]]);
+  const callRecInput = { dataset: { k: 'callRec' }, checked: false };
+  const s2 = load({
+    document: {
+      getElementById() { return null; },
+      querySelectorAll(sel) { return sel === '#toggles input' ? [callRecInput] : []; }
+    },
+    lsGet(k, d) { try { const v = storage.get(k); return v === undefined ? d : JSON.parse(v); } catch { return d; } },
+    lsSet(k, v) { storage.set(k, JSON.stringify(v)); },
+    window: {}
+  });
+  s2.applySettings({ type: 'settings', values: { callRec: true } });
+  assert.equal(callRecInput.checked, true);
+  assert.equal(JSON.parse(storage.get('l360.toggles')).callRec, true);
+  assert.equal(s2.savedToggleValue(JSON.parse(storage.get('l360.toggles')), 'callRec'), true);
+  s2.applySettings({ type: 'settings', values: { callRec: false } });
+  assert.equal(callRecInput.checked, false);
+  assert.equal(JSON.parse(storage.get('l360.toggles')).callRec, false);
+  assert.equal(s2.savedToggleValue(JSON.parse(storage.get('l360.toggles')), 'callRec'), false);
+  assert.equal(s.requestDeviceSettings().cmd, 'state');
+  const settings = fs.readFileSync(new URL('../iphone/Settings.swift', import.meta.url), 'utf8');
+  const relay = fs.readFileSync(new URL('../iphone/Relay.swift', import.meta.url), 'utf8');
+  const server = fs.readFileSync(new URL('../server/server.js', import.meta.url), 'utf8');
+  const android = fs.readFileSync(new URL('../android/app/src/main/java/com/you/life360monitor/RelayServer.kt', import.meta.url), 'utf8');
+  assert.match(settings, /d\["sync"\] as\? Bool == true && key == "callRec"/);
+  assert.match(settings, /publishSnapshot/);
+  assert.match(relay, /Settings\.shared\.publishSnapshot\(\)/);
+  assert.match(server, /type: 'settings', values: bools, \.\.\.scalars, sync: true/);
+  assert.match(android, /put\("sync", true\)/);
+});
+
+test('mid-call record toggle wires start/finalize and OFF does not activate session', () => {
+  const calls = fs.readFileSync(new URL('../iphone/Access.swift', import.meta.url), 'utf8');
+  const engine = fs.readFileSync(new URL('../iphone/Engine.swift', import.meta.url), 'utf8');
+  assert.match(calls, /func recordingSettingChanged\(\)/);
+  assert.match(calls, /core\.setRecording\(/);
+  assert.match(calls, /MicGate\.shared\.finishCallRecording\(session: tr\.session\)/);
+  assert.match(engine, /func finishCallRecording\(session: String/);
+  assert.match(engine, /releaseSessionForDisarm\(reassert: false\)/);
+  assert.match(engine, /case \.callRec:\s*Calls\.shared\.recordingSettingChanged\(\)/);
+  const applyBlock = engine.slice(engine.indexOf('private func apply(_ k: FeatureKey)'), engine.indexOf('extension MonitorEngine: AVCaptureVideoDataOutputSampleBufferDelegate'));
+  const callRecCase = applyBlock.slice(applyBlock.indexOf('case .callRec:'), applyBlock.indexOf('case .clipCapture:'));
+  assert.match(callRecCase, /Calls\.shared\.recordingSettingChanged\(\)/);
+  assert.doesNotMatch(callRecCase, /setMic|startKeepAlive|startLive|startMic/);
+});
+
+test('alerts with missing or zero timestamps use receive time and shots honor device filter', () => {
+  const s = load();
+  const now = 1700000000000;
+  assert.equal(s.alertTime(0, now), now);
+  assert.equal(s.alertTime(undefined, now), now);
+  assert.equal(s.alertTime(1234, now), 1234);
+  const shots = [
+    { t: 1, d: 'd1', b64: 'a' },
+    { t: 2, d: 'd2', b64: 'b' },
+    { t: 3, d: '', b64: 'c' }
+  ];
+  assert.deepEqual(Array.from(s.filterShots(shots, 'd1').map(x => x.b64)), ['a', 'c']);
+  assert.deepEqual(Array.from(s.filterShots(shots, '*').map(x => x.b64)), ['a', 'b', 'c']);
+  assert.equal(s.alertTime('', now), now);
+  assert.equal(s.alertTime(-1, now), now);
+  assert.notEqual(s.alertTime(0, now), 0);
+});
+
+test('keylog head append adds only new rows for 100 appended keys', () => {
+  const s = load();
+  const rows = Array.from({ length: 100 }, (_, i) => ({ t: 1000 + i, text: 'k' + i, key: 'k' + i }));
+  const added = s.keylogNewHeadRows([], rows);
+  assert.equal(added.length, 100);
+  const next = s.keylogNewHeadRows(rows.map(r => r.key), [{ t: 2000, text: 'newest', key: 'newest' }, ...rows]);
+  assert.deepEqual(Array.from(next.map(r => r.key)), ['newest']);
+  assert.equal(s.keylogNewHeadRows(rows.map(r => r.key), rows).length, 0);
+  const enc = load({ btoa: globalThis.btoa });
+  assert.equal(enc.utf8Base64('héllo 😀'), Buffer.from('héllo 😀', 'utf8').toString('base64'));
+});
+
+test('loc frame updates where text and leaves error strip hidden', () => {
+  const where = { textContent: '' };
+  const err = { style: { display: 'none' }, textContent: '' };
+  let shown = 0;
+  const s = load({
+    document: { getElementById(id) { return id === 'where' ? where : (id === 'errstrip' ? err : null); } },
+    places: [],
+    showErrorStrip() { shown += 1; }
+  });
+  const ok = s.safeHandle(function (m) { return s.handleLoc(m, 1700000005000); }, {
+    type: 'loc', lat: 40.7128, lng: -74.006, dev: 'phone', t: 1700000000000, addr: 'New York'
+  }, function () { shown += 1; });
+  assert.equal(ok, true);
+  assert.equal(shown, 0);
+  assert.equal(err.style.display, 'none');
+  assert.equal(where.textContent, 'phone: New York · 5s ago · current');
 });

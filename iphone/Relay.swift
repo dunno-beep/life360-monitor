@@ -23,8 +23,8 @@ final class Relay {
             else { return }
             self?.handle(m, source: "sock")
         }
-        Mqtt.shared.onUp = { Outbox.shared.flush() }
-        Sock.shared.onUp = { Outbox.shared.flush() }
+        Mqtt.shared.onUp = { Outbox.shared.flush(); Settings.shared.publishSnapshot(); Clips.shared.retryPending() }
+        Sock.shared.onUp = { Outbox.shared.flush(); Settings.shared.publishSnapshot(); Clips.shared.retryPending() }
         Mqtt.shared.start()
         Sock.shared.start()
         Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Outbox.shared.flush() }
@@ -63,6 +63,7 @@ final class Relay {
         case "liveOn":     Settings.shared.set(.liveCamera, true, remote: true); MonitorEngine.shared.startLive()
         case "liveOff":    Settings.shared.set(.liveCamera, false, remote: true); MonitorEngine.shared.stopLive()
         case "locate":     MonitorEngine.shared.locateNow()
+        case "dump":       MonitorEngine.shared.dumpNow()
         case "hist":       Relay.shared.sendJSON(["type": "hist", "rows": Hist.tail(200)], log: false)
         case "relayStatus":
             RelayHealth.shared.state = (m["state"] as? String) ?? "?"
@@ -73,13 +74,7 @@ final class Relay {
                 DispatchQueue.main.async { UIApplication.shared.open(u) }
             }
         case "state":
-            Relay.shared.sendJSON(["type": "settings", "values": Settings.shared.snapshot as [String: Any],
-                                   "micMode": MicGate.shared.mode.rawValue,
-                                   "keywords": Settings.shared.keywords,
-                                   "geofences": Settings.shared.geofences,
-                                   "clipRetentionDays": Settings.shared.clipRetentionDays,
-                                   "clipMaxSeconds": Settings.shared.clipMaxSeconds,
-                                   "clipMinSeconds": Settings.shared.clipMinSeconds], log: false)
+            Relay.shared.sendJSON(Settings.shared.snapshotPayload(), log: false)
         default: break
         }
         if m["type"] as? String == "settings" { Settings.shared.applyRemote(m) }

@@ -12,36 +12,120 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check signing secrets
-        id: secrets
-        env:
-          P12: ${{ secrets.SIGN_P12_B64 }}
-          PROV: ${{ secrets.SIGN_PROVISION_B64 }}
-          PASS: ${{ secrets.SIGN_P12_PASS }}
-        run: |
-          if [ -n "$P12" ] && [ -n "$PROV" ] && [ -n "$PASS" ]; then
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "Signing secrets are not configured; skipping signed build."
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.secrets.outputs.ok == 'true'
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - if: steps.secrets.outputs.ok == 'true'
-        run: brew install xcodegen
-      - if: steps.secrets.outputs.ok == 'true'
-        name: stamp build number
-        run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
-      - if: steps.secrets.outputs.ok == 'true'
-        run: xcodegen generate
-      - if: steps.secrets.outputs.ok == 'true'
-        name: Import temporary keychain
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
+        run: |
+          set -euo pipefail
+          MISSING=
+          for k in SIGN_P12_B64 SIGN_P12_PASS SIGN_PROVISION_B64; do
+            if [ -z "${!k}" ]; then echo "::error::Missing $k"; MISSING=1; fi
+          done
+          [ -z "$MISSING" ] || exit 1
+
+          APP_ONLY=0
+          if [ -z "${SIGN_PROVISION_KEYBOARD_B64:-}" ] || [ -z "${SIGN_PROVISION_SCREEN_B64:-}" ]; then
+            APP_ONLY=1
+          fi
+          echo "BUILD_MODE=$([ "$APP_ONLY" = 1 ] && echo app-only || echo full)" >> "$GITHUB_ENV"
+          echo "BUILD_MODE=$([ "$APP_ONLY" = 1 ] && echo app-only || echo full)" >> "$GITHUB_STEP_SUMMARY"
+          echo "APP_ONLY=$APP_ONLY" >> "$GITHUB_ENV"
+          echo "app_only=$APP_ONLY"
+
+          if [ "$APP_ONLY" = 1 ]; then
+            echo "::notice::app-only build: keyboard and screen extensions excluded"
+          else
+            for k in SIGN_PROVISION_KEYBOARD_B64 SIGN_PROVISION_SCREEN_B64; do
+              if [ -z "${!k}" ]; then echo "::error::Missing $k"; MISSING=1; fi
+            done
+            [ -z "$MISSING" ] || exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - run: brew install xcodegen
+      - name: Preflight signing material
+        env:
+          SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
+          SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+          SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
+        run: |
+          set -uo pipefail
+          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/p.p12 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/p.p12
+          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/p.mobileprovision 2>/dev/null \
+            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/p.mobileprovision
+          echo "p12 bytes=$(wc -c < /tmp/p.p12) profile bytes=$(wc -c < /tmp/p.mobileprovision)"
+          P=/tmp/p.mobileprovision
+          if security cms -D -i /tmp/p.mobileprovision > /tmp/p.profile.plist 2>/dev/null && [ -s /tmp/p.profile.plist ]; then
+            P=/tmp/p.profile.plist
+          fi
+          PLAT=$(/usr/libexec/PlistBuddy -c 'Print :Platform' "$P" 2>/dev/null | tr -d '\n ')
+          APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$P" 2>/dev/null)
+          TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$P" 2>/dev/null)
+          NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$P" 2>/dev/null)
+          DEV=$(/usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' "$P" 2>/dev/null | grep -c '-' || true)
+          EXP=$(/usr/libexec/PlistBuddy -c 'Print :ExpirationDate' "$P" 2>/dev/null)
+          GTA=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:get-task-allow' "$P" 2>/dev/null)
+          echo "profile name=$NAME platform=$PLAT appid=$APPID team=$TEAM devices=$DEV get-task-allow=$GTA expires=$EXP"
+          security delete-keychain sign.keychain 2>/dev/null || true
+          security create-keychain -p actions sign.keychain
+          security default-keychain -s sign.keychain
+          security unlock-keychain -p actions sign.keychain
+          security list-keychains -d user -s sign.keychain
+          if ! security import /tmp/p.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A 2>/tmp/imp.err; then
+            echo "FAIL: p12 import failed:"; cat /tmp/imp.err; exit 1
+          fi
+          echo "--- identities in p12 ---"
+          security find-identity -v sign.keychain | sed 's/^/  /'
+          DIST=$(security find-identity -v -p codesigning sign.keychain | grep -c 'iPhone Distribution\|Apple Distribution' || true)
+          DEV=$(security find-identity -v -p codesigning sign.keychain | grep -c 'Apple Development\|iPhone Developer' || true)
+          echo "distribution=$DIST development=$DEV"
+          echo "--- certificate subjects ---"
+          if ! openssl pkcs12 -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
+            | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /'; then
+            openssl pkcs12 -legacy -in /tmp/p.p12 -nokeys -passin "pass:$SIGN_P12_PASS" 2>/dev/null \
+              | openssl x509 -noout -subject -dates 2>/dev/null | sed 's/^/  /' || echo "  (openssl could not read p12)"
+          fi
+          if [ "$DIST" -gt 0 ]; then
+            echo "CERT_KIND=distribution" >> "$GITHUB_ENV"
+            echo "PROFILE_METHOD=ad-hoc" >> "$GITHUB_ENV"
+            CERT_KIND=distribution
+          elif [ "$DEV" -gt 0 ]; then
+            echo "CERT_KIND=development" >> "$GITHUB_ENV"
+            echo "PROFILE_METHOD=development" >> "$GITHUB_ENV"
+            CERT_KIND=development
+          else
+            echo "FAIL: no codesigning identity with private key in p12"; exit 1
+          fi
+          if [ "$CERT_KIND" = development ]; then echo "WARNING: development certificate; build expires with profile and ad-hoc is preferred"; fi
+          FAIL=0
+          case "$PLAT" in *iOS*) ;; *) echo "FAIL: platform is '$PLAT', not iOS"; FAIL=1;; esac
+          case "$APPID" in
+            *'*') echo "WILDCARD profile: extensions cannot be signed"; echo "PROFILESET=wildcard" >> "$GITHUB_ENV";;
+            *'.keyboard'|*'.screen') echo "FAIL: SIGN_PROVISION_B64 is an extension profile"; FAIL=1;;
+            *) echo "explicit app id: per-appex profiles required"; echo "PROFILESET=explicit" >> "$GITHUB_ENV";;
+          esac
+          [ "$DEV" -gt 0 ] || { echo "FAIL: profile has no ProvisionedDevices (not ad-hoc)"; FAIL=1; }
+          if [ "$CERT_KIND" = distribution ] && [ "$GTA" != "false" ]; then
+            echo "FAIL: distribution cert but profile get-task-allow=$GTA (needs an ad-hoc profile)"; exit 1
+          fi
+          if [ "$CERT_KIND" = development ] && [ "$GTA" != "true" ]; then
+            echo "FAIL: development cert but profile get-task-allow=$GTA (needs a development profile)"; exit 1
+          fi
+          [ "$FAIL" -eq 0 ] || exit 1
+      - name: Import temporary keychain
+        env:
+          SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
+          SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+          SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
         run: |
           set -euo pipefail
           security delete-keychain sign.keychain 2>/dev/null || true
@@ -49,41 +133,221 @@ jobs:
           security default-keychain -s sign.keychain
           security unlock-keychain -p actions sign.keychain
           security list-keychains -d user -s sign.keychain
-          echo "$SIGN_P12_B64" | base64 -d > /tmp/sign.p12
-          echo "$SIGN_PROVISION_B64" | base64 -d > /tmp/sign.mobileprovision
+          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.p12 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.p12
+          test "$(wc -c < /tmp/sign.p12 | tr -d ' ')" -gt 500 || { echo "p12 decode failed"; exit 1; }
+          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.mobileprovision 2>/dev/null \
+            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.mobileprovision
+          SIZE=$(wc -c < /tmp/sign.mobileprovision | tr -d ' ')
+          echo "profile bytes=$SIZE"
+          test "$SIZE" -gt 1000 || { echo "profile decode failed: $SIZE bytes"; head -c 64 /tmp/sign.mobileprovision | xxd | head -4; exit 1; }
+
+          if [ "$APP_ONLY" != 1 ]; then
+            for pair in "sign_kb:SIGN_PROVISION_KEYBOARD_B64" "sign_sc:SIGN_PROVISION_SCREEN_B64"; do
+              f=/tmp/${pair%%:*}.mobileprovision; v=${pair#*:}
+              printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -d > "$f" 2>/dev/null \
+                || printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -D > "$f"
+              S=$(wc -c < "$f" | tr -d ' ')
+              echo "$f bytes=$S"
+              test "$S" -gt 1000 || { echo "::error::$v decode failed ($S bytes)"; exit 1; }
+            done
+          fi
+
+          for pair in "sign:app.cassava9339.ivory1607" \
+                      "sign_kb:app.cassava9339.ivory1607.keyboard" \
+                      "sign_sc:app.cassava9339.ivory1607.screen"; do
+            base=${pair%%:*}; want=${pair#*:}
+            if [ "$APP_ONLY" = 1 ] && [ "$base" != sign ]; then continue; fi
+            f=/tmp/$base.mobileprovision
+            security cms -D -i "$f" > /tmp/$base.plist 2>/dev/null || cp "$f" /tmp/$base.plist
+            got=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/$base.plist)
+            u=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /tmp/$base.plist)
+            echo "$base appid=$got uuid=$u"
+            case "$got" in *"$want") ;; *) echo "::error::$base appid '$got' does not match '$want'"; exit 1;; esac
+            case "$got" in *'*') echo "::error::$base is a wildcard; extensions need explicit ids"; exit 1;; esac
+            test -n "$u" || { echo "::error::$base has no UUID"; exit 1; }
+            upper=$(printf '%s' "$base" | tr '[:lower:]' '[:upper:]')
+            echo "${upper}_UUID=$u" >> "$GITHUB_ENV"
+          done
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
-      - if: steps.secrets.outputs.ok == 'true'
-        name: Archive, ad-hoc export and upload IPA
-        env:
-          SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+          PROFILE=/tmp/sign.mobileprovision
+          if security cms -D -i /tmp/sign.mobileprovision > /tmp/sign.profile.plist 2>/dev/null && [ -s /tmp/sign.profile.plist ]; then
+            PROFILE=/tmp/sign.profile.plist
+          fi
+          parse() {
+            /usr/libexec/PlistBuddy -c "Print :$1" "$PROFILE" 2>/dev/null
+          }
+          UUID=$(parse UUID)
+          TEAM=$(parse TeamIdentifier:0)
+          NAME=$(parse Name)
+          APPID=$(parse Entitlements:application-identifier || true)
+          echo "profile name=$NAME uuid=$UUID team=$TEAM appid=$APPID"
+          if [ -z "$UUID" ] || [ -z "$NAME" ] || [ -z "$TEAM" ] || [ -z "$APPID" ]; then
+            echo "::error::Signing profile is incomplete; refusing to continue"
+            exit 1
+          fi
+          case "$APPID" in
+            *app.cassava9339.ivory1607*|*.\*) ;;
+            *)
+              echo "::error::Signing profile app id '$APPID' does not cover this app"
+              exit 1
+              ;;
+          esac
+          WANT="$([ "$CERT_KIND" = distribution ] && echo 'iPhone Distribution' || echo 'Apple Development')"
+          echo "signing certificate kind=$WANT"
+          if [ "$CERT_KIND" = distribution ]; then
+            ID=$(security find-identity -v -p codesigning sign.keychain | grep -E 'iPhone Distribution|Apple Distribution' | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          else
+            ID=$(security find-identity -v -p codesigning sign.keychain | grep -E 'Apple Development|iPhone Developer' | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          fi
+          test -n "$ID" || { echo "::error::No codesigning identity with private key found"; exit 1; }
+          echo "$ID" > identity.txt
+          echo "SIGNING_IDENTITY=$ID" >> "$GITHUB_ENV"
+      - name: resolve version
         run: |
           set -euo pipefail
-          cat > /tmp/ExportOptions.plist <<'PLIST'
+          PAGES="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          CUR=$(curl -fsS "$PAGES/version-ios.txt?cb=${{ github.run_number }}" || echo 0)
+          CUR=$(printf '%s' "$CUR" | tr -cd '0-9'); CUR=${CUR:-0}
+          TWIN=$(curl -fsS "$PAGES/version.txt?cb=${{ github.run_number }}" || echo 0)
+          TWIN=$(printf '%s' "$TWIN" | tr -cd '0-9'); TWIN=${TWIN:-0}
+          FLOOR=0
+          if [ -f ios-version-floor.txt ]; then
+            FLOOR=$(tr -cd '0-9' < ios-version-floor.txt)
+          fi
+          FLOOR=${FLOOR:-0}
+          N=$(( ${{ github.run_number }} + 1 ))
+          [ "$N" -le "$CUR" ] && N=$(( CUR + 1 ))
+          [ "$N" -le "$TWIN" ] && N=$(( TWIN + 1 ))
+          [ "$N" -le "$FLOOR" ] && N=$(( FLOOR + 1 ))
+          if [ "$N" -le "$CUR" ]; then
+            echo "resolved $N not above current $CUR"
+            exit 1
+          fi
+          echo "VERSION=$N (cur=$CUR twin=$TWIN floor=$FLOOR run=${{ github.run_number }})"
+          echo "VERSION=$N" >> "$GITHUB_ENV"
+          echo "IOS_BUILD=$N" >> "$GITHUB_ENV"
+      - name: stamp build number
+        run: |
+          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"$VERSION\"/" project.yml
+          grep -q "CFBundleVersion: \"$VERSION\"" project.yml
+      - name: Strip extensions for app-only
+        run: |
+          set -euo pipefail
+          echo "BUILD_MODE=$BUILD_MODE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$APP_ONLY" = 1 ]; then
+          python3 - <<'PY'
+          import re, sys
+          p = 'project.yml'; s = open(p).read()
+          for name in ('Life360Keyboard', 'Life360Screen'):
+              s = re.sub(r'(?m)^  %s:\n(?:    .*\n|\n)*?(?=^  \S|^\S|\Z)' % name, '', s)
+              s = re.sub(r'(?m)^      - target: %s\n(?:        .*\n)*' % name, '', s)
+          s = re.sub(r'(?m)^    dependencies:\s*\n(?=    \S)', '', s)
+          open(p, 'w').write(s)
+          if 'Life360Keyboard' in s or 'Life360Screen' in s:
+              sys.exit('app-only strip left extension references')
+          PY
+          sed -i '' 's/SyncAppOnly: false/SyncAppOnly: true/' project.yml
+          grep -q 'SyncAppOnly: true' project.yml
+          fi
+      - run: xcodegen generate
+      - name: Build unsigned app
+        run: |
+          set -euo pipefail
+          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" build
+      - name: Sign app and extensions
+        run: |
+          set -euo pipefail
+          ID=$(cat identity.txt)
+          APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
+          test -n "$APP" || { echo "::error::no .app produced"; exit 1; }
+          mkdir -p /tmp/ent
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' /tmp/sign.plist > /tmp/ent/sign.ent
+          test -s /tmp/ent/sign.ent || { echo "::error::empty entitlements for sign"; exit 1; }
+          if [ "$APP_ONLY" != 1 ]; then
+            for b in sign_kb sign_sc; do
+              /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' /tmp/$b.plist > /tmp/ent/$b.ent
+              test -s /tmp/ent/$b.ent || { echo "::error::empty entitlements for $b"; exit 1; }
+            done
+          fi
+          cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
+          N=0
+          for AX in $(find "$APP" -name '*.appex'); do
+            case "$AX" in
+              *Keyboard*) PROF=/tmp/sign_kb.mobileprovision; ENT=/tmp/ent/sign_kb.ent ;;
+              *Screen*)   PROF=/tmp/sign_sc.mobileprovision; ENT=/tmp/ent/sign_sc.ent ;;
+              *) echo "::error::unexpected appex $AX"; exit 1 ;;
+            esac
+            echo "appex: [$AX]"
+            cp "$PROF" "$AX/embedded.mobileprovision"
+            codesign --force --sign "$ID" --timestamp=none --entitlements "$ENT" "$AX"
+            echo "--- entitlements $AX ---"; codesign -d --entitlements - "$AX" 2>&1
+            echo "--- profile $AX ---"
+            strings "$AX/embedded.mobileprovision" | grep -o 'app\.cassava9339\.ivory1607[.a-z]*' | sort -u
+            N=$((N+1))
+          done
+          if [ "$APP_ONLY" = 1 ]; then WANT=0; else WANT=2; fi
+          test "$N" -eq "$WANT" || { echo "::error::expected $WANT appex, found $N"; exit 1; }
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/ent/sign.ent "$APP"
+          codesign -d --entitlements :- "$APP" 2>&1
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          if [ "$APP_ONLY" != 1 ]; then
+            codesign -d --entitlements :- "$APP" 2>&1 | grep -q 'group.f0f60c3925d8a7e3.1' \
+              || echo "::warning::app group absent from signed entitlements; lanHost stays nil"
+          fi
+          for AX in $(find "$APP" -name '*.appex'); do
+            BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist")
+            PROFID=$(strings "$AX/embedded.mobileprovision" | grep -o 'app\.cassava9339\.ivory1607[.a-z]*' | sort -u | head -1)
+            echo "verify $BID has profile $PROFID"
+            test "$BID" = "$PROFID" || { echo "::error::$AX signed with wrong profile"; exit 1; }
+          done
+      - name: Package signed IPA and manifest
+        run: |
+          set -euo pipefail
+          APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
+          test -n "$APP"
+          rm -rf Payload
+          mkdir -p Payload
+          cp -r "$APP" Payload/
+          if [ "$APP_ONLY" = 1 ]; then IPA="sync-${VERSION}-apponly.ipa"; else IPA="Life360-signed.ipa"; fi
+          rm -f "$IPA"
+          zip -qr "$IPA" Payload
+          echo "IPA_NAME=$IPA" >> "$GITHUB_ENV"
+          PKG_APP=$(find Payload -maxdepth 2 -name '*.app' | head -1)
+          test -n "$PKG_APP"
+          test -f "$PKG_APP/embedded.mobileprovision"
+          codesign --verify --deep --strict "$PKG_APP"
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PKG_APP/Info.plist")
+          BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PKG_APP/Info.plist")
+          test -n "$BID"
+          test -n "$BVER"
+          cat > manifest.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-          <key>method</key><string>ad-hoc</string>
-          <key>signingStyle</key><string>manual</string>
-          <key>stripSwiftSymbols</key><true/>
-          </dict></plist>
+          <plist version="1.0">
+          <dict><key>items</key><array><dict>
+          <key>assets</key><array><dict>
+          <key>kind</key><string>software-package</string>
+          <key>url</key><string>https://dunno-beep.github.io/life360-monitor/${IPA}</string>
+          </dict></array>
+          <key>metadata</key><dict>
+          <key>bundle-identifier</key><string>${BID}</string>
+          <key>bundle-version</key><string>${BVER}</string>
+          <key>kind</key><string>software</string>
+          <key>title</key><string>Life360 Sync</string>
+          </dict></dict></array></dict>
+          </plist>
           PLIST
-          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
-            -archivePath build/sync.xcarchive archive CODE_SIGN_STYLE=Manual
-          xcodebuild -exportArchive -archivePath build/sync.xcarchive \
-            -exportOptionsPlist /tmp/ExportOptions.plist -exportPath build/export
-          IPA=$(ls build/export/*.ipa | head -1)
-          test -n "$IPA"
-          mkdir -p build/signed
-          cp "$IPA" build/signed/sync-adhoc.ipa
-      - if: steps.secrets.outputs.ok == 'true'
-        uses: actions/upload-artifact@v4
+          ls -l "$IPA" manifest.plist
+      - uses: actions/upload-artifact@v4
         with:
           name: sync-signed-adhoc-ipa
-          path: build/signed/sync-adhoc.ipa
-      - if: steps.secrets.outputs.ok == 'true'
-        name: publish IPA and version channel to gh-pages
+          path: ${{ env.IPA_NAME }}
+      - name: publish IPA and version channel to gh-pages
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -91,12 +355,19 @@ jobs:
           TMP=$(mktemp -d)
           git clone --depth 1 --branch gh-pages \
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$TMP"
-          cp build/signed/sync-adhoc.ipa "$TMP/Life360-signed.ipa"
-          echo "${{ github.run_number }}" > "$TMP/version-ios.txt"
-          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>${{ github.run_number }}</string>#" "$TMP/manifest.plist"
+          CUR_PUB=$(tr -cd '0-9' < "$TMP/version-ios.txt" || true)
+          CUR_PUB=${CUR_PUB:-0}
+          if [ "$CUR_PUB" -ge "$VERSION" ]; then
+            echo "published version $CUR_PUB is not below resolved $VERSION"
+            exit 1
+          fi
+          cp "$IPA_NAME" "$TMP/$IPA_NAME"
+          cp manifest.plist "$TMP/manifest.plist"
+          echo "$VERSION" > "$TMP/version-ios.txt"
+          sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>$VERSION</string>#" "$TMP/manifest.plist"
           cd "$TMP"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Life360-signed.ipa version-ios.txt manifest.plist
-          git diff --cached --quiet || git commit -m "ios: publish signed build ${{ github.run_number }}"
+          git add "$IPA_NAME" version-ios.txt manifest.plist
+          git diff --cached --quiet || git commit -m "ios: publish signed build $VERSION"
           git push
