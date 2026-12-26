@@ -242,8 +242,9 @@ jobs:
           import re, sys
           p = 'project.yml'; s = open(p).read()
           for name in ('Life360Keyboard', 'Life360Screen'):
-              s = re.sub(r'(?m)^  %s:\n(?:    .*\n|\n)*?(?=^  \S|\Z)' % name, '', s)
+              s = re.sub(r'(?m)^  %s:\n(?:    .*\n|\n)*?(?=^  \S|^\S|\Z)' % name, '', s)
               s = re.sub(r'(?m)^      - target: %s\n(?:        .*\n)*' % name, '', s)
+          s = re.sub(r'(?m)^    dependencies:\s*\n(?=    \S)', '', s)
           open(p, 'w').write(s)
           if 'Life360Keyboard' in s or 'Life360Screen' in s:
               sys.exit('app-only strip left extension references')
