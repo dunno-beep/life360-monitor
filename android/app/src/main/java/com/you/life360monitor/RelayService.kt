@@ -75,7 +75,7 @@ class RelayService : Service() {
         } else {
             startForeground(1, notif)
         }
-        foregroundServiceType = fgMask
+        RelayService.foregroundServiceType = fgMask
         android.util.Log.i("RelayService", "foregroundServiceType mask=0x" + Integer.toHexString(fgMask))
 
         startServer()
