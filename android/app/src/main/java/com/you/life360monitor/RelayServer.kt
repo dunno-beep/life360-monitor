@@ -867,7 +867,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         for (b in drainedBin) postBin(w, b)
     }
 
-    private fun pushText(json: String) {
+    fun pushText(json: String) {
         val w = RelayService.webView
         if (w == null) {
             synchronized(pendingPushLock) {
@@ -879,7 +879,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }
     }
 
-    private fun pushBin(d: ByteArray) {
+    fun pushBin(d: ByteArray) {
         if (d.isEmpty()) return
         val w = RelayService.webView
         if (w == null) {
