@@ -163,7 +163,15 @@ fi
 if adb shell dumpsys activity activities 2>/dev/null | grep -q 'com.you.life360monitor/.MainActivity'; then
   fail_assert "MainActivity/WebView was opened during the cold-start readiness assertion"
 fi
-if ! adb logcat -d -v threadtime 2>/dev/null | grep -Eq 'foregroundServiceType mask=0x[1-9a-fA-F]'; then
+mask_logged=0
+for _ in $(seq 1 30); do
+  if adb logcat -d -v threadtime 2>/dev/null | grep -Eq 'foregroundServiceType mask=0x[1-9a-fA-F]'; then
+    mask_logged=1
+    break
+  fi
+  sleep 0.2
+done
+if [ "$mask_logged" -ne 1 ]; then
   fail_assert "non-zero foreground service type mask was not logged"
 fi
 end_step
