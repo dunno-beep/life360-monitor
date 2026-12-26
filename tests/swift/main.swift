@@ -153,9 +153,9 @@ check(headOut.pendingLines.first?.contains("head") == true && headOut.inFlightID
 let locOutOff = OutboxCore(fileURL: tmp.appendingPathComponent("loc-off.jsonl"), maxBytes: 1_000_000)
 let offStale = LocationEmitCore.stale(locationEnabled: false, inWindow: true)
 let offRec = LocationEmitCore.payload(lat: 10, lon: 20, speed: 0, heading: 0, acc: 5, t: 1700000000, stale: offStale)
-let offId = locOutOff.enqueue(offRec, makeId: { "loc-off" })
+let locOffId = locOutOff.enqueue(offRec, makeId: { "loc-off" })
 let offQueued = outboxObj(locOutOff.pendingLines.first ?? "")
-check(offId == "loc-off" && offStale && (offQueued["stale"] as? Bool) == true && (offQueued["type"] as? String) == "loc",
+check(locOffId == "loc-off" && offStale && (offQueued["stale"] as? Bool) == true && (offQueued["type"] as? String) == "loc",
       "location off queues stale record")
 let locOutLive = OutboxCore(fileURL: tmp.appendingPathComponent("loc-live.jsonl"), maxBytes: 1_000_000)
 let onStale = LocationEmitCore.stale(locationEnabled: true, inWindow: true)
