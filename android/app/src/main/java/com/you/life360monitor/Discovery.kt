@@ -32,7 +32,7 @@ object Discovery {
             val l = object : NsdManager.RegistrationListener {
                 override fun onServiceRegistered(i: NsdServiceInfo?) {}
                 override fun onRegistrationFailed(i: NsdServiceInfo?, code: Int) {
-                    if (listener == null || listener === l) { listener = null; nsd = null }
+                    listener = null; nsd = null
                     if (!retried) {
                         retried = true
                         val r = Runnable { retryRunnable = null; startInternal(app) }

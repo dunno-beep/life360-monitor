@@ -52,7 +52,7 @@ object RelayCrypto {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"), GCMParameterSpec(128, iv))
         val ct = c.doFinal(o.toByteArray())
-        Base64.getEncoder().encodeToString(ByteBuffer.allocate(9).put(dir).putLong(n).array() + iv + ct, Base64.NO_WRAP)
+        Base64.getEncoder().encodeToString(ByteBuffer.allocate(9).put(dir).putLong(n).array() + iv + ct)
     } catch (e: Exception) { null }
 
     @Synchronized

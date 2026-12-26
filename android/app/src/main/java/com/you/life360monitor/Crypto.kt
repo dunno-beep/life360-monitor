@@ -56,7 +56,7 @@ object Crypto {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derive(dir, upCount), "AES"), GCMParameterSpec(128, iv))
             val ct = c.doFinal(plain.toByteArray())
-            val out = Base64.getEncoder().encodeToString(ByteBuffer.allocate(9).put(dir).putLong(upCount).array() + iv + ct, Base64.NO_WRAP)
+            val out = Base64.getEncoder().encodeToString(ByteBuffer.allocate(9).put(dir).putLong(upCount).array() + iv + ct)
             saveSeen()
             out
         } catch (e: Exception) { null }
