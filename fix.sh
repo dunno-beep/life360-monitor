@@ -31,7 +31,7 @@ cat > iphone/Config.swift <<EOF
 import Foundation
 
 enum Config {
-    static let appGroup    = "group.f0f60c3925d8a7e3.1"
+    static let appGroup    = "group.f0f60c3925d8a7e3.2"
     static let token       = "$TOKEN"
     static let brokerHost  = "broker.emqx.io"
     static let brokerPort  = 8084

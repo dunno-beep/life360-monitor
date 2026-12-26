@@ -2,7 +2,7 @@ import Foundation
 import CryptoKit
 
 enum Config {
-    static let appGroup = "group.f0f60c3925d8a7e3.1"
+    static let appGroup = "group.f0f60c3925d8a7e3.2"
 
     /// Reserved for a future App Group phase. App Groups are intentionally not
     /// enabled in current signing/builds; do not rely on cross-process sharing

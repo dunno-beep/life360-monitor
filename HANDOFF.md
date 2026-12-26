@@ -11,7 +11,7 @@
 
 ## Deferred
 
-- Signed IPA positive CI run and installation require the three per-bundle profiles plus App Group `group.f0f60c3925d8a7e3.1` on all three App IDs.
+- Signed IPA positive CI run and installation require the three per-bundle profiles plus App Group `group.f0f60c3925d8a7e3.2` on all three App IDs.
 - Strict `/mqtt` flip waits until the new IPA is installed and `mqttUnauthed` reads `0`.
 - Merge `audit/pass-3` into `main` and Pages refresh wait for device probes; refresh `docs/Life360-signed.ipa` only if app-only is kept.
 - APNs remains the only wake path when the Android process is gone; both-sides call audio remains limited.

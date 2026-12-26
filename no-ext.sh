@@ -3,7 +3,7 @@ set -euo pipefail
 cd ~/build/life360-monitor
 A=~/assets-raw/assets
 UDID="${UDID:-00008110-0004058C1410E01E}"
-GRP=group.f0f60c3925d8a7e3.1
+GRP=group.f0f60c3925d8a7e3.2
 mkdir -p ~/profiles && cp -f "$A/app.mobileprovision" ~/profiles/app.mobileprovision
 
 test -s ~/profiles/app.mobileprovision || { echo "app profile empty"; exit 1; }
@@ -108,7 +108,7 @@ jobs:
           test -s /tmp/sign.mobileprovision
           security cms -D -i /tmp/sign.mobileprovision | grep -q 'app.cassava9339.ivory1607<'
           security cms -D -i /tmp/sign.mobileprovision | grep -q "$DEVICE_UDID"
-          security cms -D -i /tmp/sign.mobileprovision | grep -q 'group.f0f60c3925d8a7e3.1'
+          security cms -D -i /tmp/sign.mobileprovision | grep -q 'group.f0f60c3925d8a7e3.2'
           echo "profile ok"
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A

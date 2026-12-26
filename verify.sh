@@ -445,5 +445,6 @@ ck "android connected foreground" "grep -q 'FOREGROUND_SERVICE_TYPE_CONNECTED_DE
 ck "android smoke foreground assertions" "grep -q 'connectedDevice|dataSync' tools/android-smoke.sh && grep -q 'foregroundServiceType mask=0x' tools/android-smoke.sh && grep -q 'foregroundServiceType' tools/android-smoke.mjs"
 ck "ios signing app-only mode" "grep -q 'APP_ONLY=0' .github/workflows/ios-signed.yml && grep -q 'BUILD_MODE=' .github/workflows/ios-signed.yml && grep -q 'Strip extensions for app-only' .github/workflows/ios-signed.yml && grep -q 'SyncAppOnly: false' project.yml && grep -q 'SyncAppOnly: true' .github/workflows/ios-signed.yml && grep -q 'sync-\${VERSION}-apponly.ipa' .github/workflows/ios-signed.yml && grep -q 'extension not in this build' iphone/Modules.swift && grep -q 'extension not in this build' iphone/Settings.swift"
 ck "ios signing appex mode-aware" "grep -Fq 'if [ \"\$APP_ONLY\" = 1 ]; then WANT=0; else WANT=2; fi' .github/workflows/ios-signed.yml && grep -Fq 'expected \$WANT appex' .github/workflows/ios-signed.yml"
+ck "app group matches profile" "grep -q 'group\.f0f60c3925d8a7e3\.2' iphone/Config.swift && ! grep -rq 'f0f60c3925d8a7e3\.1' iphone/ .github/ tests/ verify.sh"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

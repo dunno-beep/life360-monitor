@@ -296,7 +296,7 @@ jobs:
           codesign -d --entitlements :- "$APP" 2>&1
           codesign --verify --deep --strict --verbose=2 "$APP"
           if [ "$APP_ONLY" != 1 ]; then
-            codesign -d --entitlements :- "$APP" 2>&1 | grep -q 'group.f0f60c3925d8a7e3.1' \
+            codesign -d --entitlements :- "$APP" 2>&1 | grep -q 'group.f0f60c3925d8a7e3.2' \
               || echo "::warning::app group absent from signed entitlements; lanHost stays nil"
           fi
           for AX in $(find "$APP" -name '*.appex'); do
