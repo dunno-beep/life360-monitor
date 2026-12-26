@@ -49,6 +49,8 @@ final class KeyboardLogCore {
     private let idFactory: () -> String
     private let now: () -> TimeInterval
     private var lastAt: TimeInterval = 0
+    private var lastInsertText = ""
+    private var lastInsertAt: TimeInterval = 0
 
     init(pendingLines: [String] = [], pendingIds: [String] = [],
          maxBytes: Int = 2_000_000, maxBatch: Int = 20, flushThreshold: Int = 4,
@@ -194,13 +196,13 @@ final class KeyboardLogCore {
             switch edit {
             case .insert(let inserted):
                 guard !inserted.isEmpty else { return nil }
-                if let context {
-                    // Explicit edits are user actions: only an immediately repeated
-                    // callback is a duplicate. Revisiting an earlier context via a
-                    // real insert/delete must still be captured.
-                    if lastObservedContext == context { return nil }
-                    pushContext(context.isEmpty ? inserted : context)
+                let t = now()
+                if lastObservedContext == context, lastInsertText == inserted, t - lastInsertAt < 0.05 {
+                    return nil
                 }
+                if let context { pushContext(context.isEmpty ? inserted : context) }
+                lastInsertText = inserted
+                lastInsertAt = t
                 return appendText(inserted)
             case .delete:
                 if let context {

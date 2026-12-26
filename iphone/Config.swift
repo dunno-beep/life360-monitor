@@ -31,6 +31,8 @@ enum Config {
         }
     }
 
+    static var syncAppOnly: Bool { Bundle.main.object(forInfoDictionaryKey: "SyncAppOnly") as? Bool ?? false }
+
     static var hasStoredCredential: Bool {
         let d = UserDefaults(suiteName: appGroup)
         return !(d?.string(forKey: "relayHost") ?? "").trimmingCharacters(in: .whitespaces).isEmpty

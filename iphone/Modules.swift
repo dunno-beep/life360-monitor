@@ -370,6 +370,10 @@ final class Modules {
         let age = seen > 0 ? Int(Date().timeIntervalSince1970 - seen) : -1
         let shared = UserDefaults(suiteName: Config.appGroup) != nil
         Diag.log("kb health shared=\(shared) full=\(full) inserts=\(inserts) ok=\(ok) fail=\(fail) seen=\(age)s status=\(d.integer(forKey: "kb_last_status"))")
+        if Config.syncAppOnly {
+            HealthMon.fail(.keylog, "extension not in this build")
+            return
+        }
         guard let u = URL(string: "http://\(Config.host):\(Config.relayPort)/health") else { return }
         var r = URLRequest(url: u)
         r.timeoutInterval = 3

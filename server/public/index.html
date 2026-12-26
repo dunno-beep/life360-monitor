@@ -1490,7 +1490,7 @@ if (p[0] === 'clipCapture') {
 }
 if (p[0] === 'screenTime') {
   var stNote = document.createElement('span');
-  stNote.className = 'status'; stNote.textContent = 'Screen Time needs entitlement';
+  stNote.id = 'screenTimeNote'; stNote.className = 'status'; stNote.textContent = 'Screen Time needs entitlement';
   l.appendChild(stNote);
 }
 toggles.appendChild(l);
@@ -2376,7 +2376,12 @@ document.addEventListener('keydown', function (e) {
   function refreshKeyHealth() {
     fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/health' + (TOK ? '?t=' + encodeURIComponent(TOK) : ''))
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.keylog) keyHealth.textContent = keylogHealthText(j.keylog); })
+      .then(function (j) {
+        if (j && j.health && j.health.keylog === 'extension not in this build') keyHealth.textContent = 'extension not in this build';
+        else if (j && j.keylog) keyHealth.textContent = keylogHealthText(j.keylog);
+        var sn = document.getElementById('screenTimeNote');
+        if (sn && j && j.health && j.health.screenTime) sn.textContent = j.health.screenTime;
+      })
       .catch(function () {});
   }
   refreshKeyHealth();

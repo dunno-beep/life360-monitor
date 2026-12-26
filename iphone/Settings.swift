@@ -264,6 +264,7 @@ enum Permissions {
         case .health:
             return HKHealthStore.isHealthDataAvailable() ? nil : "HealthKit unavailable"
         case .screenTime:
+            if Config.syncAppOnly { return "extension not in this build" }
             return "Screen Time needs entitlement"
         case .clipCapture:
             return nil

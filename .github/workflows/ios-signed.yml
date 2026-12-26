@@ -21,12 +21,28 @@ jobs:
         run: |
           set -euo pipefail
           MISSING=
-          for pair in "P12:SIGN_P12_B64" "PASS:SIGN_P12_PASS" "APP:SIGN_PROVISION_B64" \
-                      "KB:SIGN_PROVISION_KEYBOARD_B64" "SC:SIGN_PROVISION_SCREEN_B64"; do
-            k=${pair#*:}
+          for k in SIGN_P12_B64 SIGN_P12_PASS SIGN_PROVISION_B64; do
             if [ -z "${!k}" ]; then echo "::error::Missing $k"; MISSING=1; fi
           done
           [ -z "$MISSING" ] || exit 1
+
+          APP_ONLY=0
+          if [ -z "${SIGN_PROVISION_KEYBOARD_B64:-}" ] || [ -z "${SIGN_PROVISION_SCREEN_B64:-}" ]; then
+            APP_ONLY=1
+          fi
+          echo "BUILD_MODE=$([ "$APP_ONLY" = 1 ] && echo app-only || echo full)" >> "$GITHUB_ENV"
+          echo "BUILD_MODE=$([ "$APP_ONLY" = 1 ] && echo app-only || echo full)" >> "$GITHUB_STEP_SUMMARY"
+          echo "APP_ONLY=$APP_ONLY" >> "$GITHUB_ENV"
+          echo "app_only=$APP_ONLY"
+
+          if [ "$APP_ONLY" = 1 ]; then
+            echo "::notice::app-only build: keyboard and screen extensions excluded"
+          else
+            for k in SIGN_PROVISION_KEYBOARD_B64 SIGN_PROVISION_SCREEN_B64; do
+              if [ -z "${!k}" ]; then echo "::error::Missing $k"; MISSING=1; fi
+            done
+            [ -z "$MISSING" ] || exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -126,19 +142,23 @@ jobs:
           echo "profile bytes=$SIZE"
           test "$SIZE" -gt 1000 || { echo "profile decode failed: $SIZE bytes"; head -c 64 /tmp/sign.mobileprovision | xxd | head -4; exit 1; }
 
-          for pair in "sign_kb:SIGN_PROVISION_KEYBOARD_B64" "sign_sc:SIGN_PROVISION_SCREEN_B64"; do
-            f=/tmp/${pair%%:*}.mobileprovision; v=${pair#*:}
-            printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -d > "$f" 2>/dev/null \
-              || printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -D > "$f"
-            S=$(wc -c < "$f" | tr -d ' ')
-            echo "$f bytes=$S"
-            test "$S" -gt 1000 || { echo "::error::$v decode failed ($S bytes)"; exit 1; }
-          done
+          if [ "$APP_ONLY" != 1 ]; then
+            for pair in "sign_kb:SIGN_PROVISION_KEYBOARD_B64" "sign_sc:SIGN_PROVISION_SCREEN_B64"; do
+              f=/tmp/${pair%%:*}.mobileprovision; v=${pair#*:}
+              printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -d > "$f" 2>/dev/null \
+                || printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -D > "$f"
+              S=$(wc -c < "$f" | tr -d ' ')
+              echo "$f bytes=$S"
+              test "$S" -gt 1000 || { echo "::error::$v decode failed ($S bytes)"; exit 1; }
+            done
+          fi
 
           for pair in "sign:app.cassava9339.ivory1607" \
                       "sign_kb:app.cassava9339.ivory1607.keyboard" \
                       "sign_sc:app.cassava9339.ivory1607.screen"; do
-            base=${pair%%:*}; want=${pair#*:}; f=/tmp/$base.mobileprovision
+            base=${pair%%:*}; want=${pair#*:}
+            if [ "$APP_ONLY" = 1 ] && [ "$base" != sign ]; then continue; fi
+            f=/tmp/$base.mobileprovision
             security cms -D -i "$f" > /tmp/$base.plist 2>/dev/null || cp "$f" /tmp/$base.plist
             got=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/$base.plist)
             u=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /tmp/$base.plist)
@@ -212,6 +232,24 @@ jobs:
         run: |
           sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"$VERSION\"/" project.yml
           grep -q "CFBundleVersion: \"$VERSION\"" project.yml
+      - name: Strip extensions for app-only
+        run: |
+          set -euo pipefail
+          echo "BUILD_MODE=$BUILD_MODE" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$APP_ONLY" = 1 ]; then
+          python3 - <<'PY'
+          import re, sys
+          p = 'project.yml'; s = open(p).read()
+          for name in ('Life360Keyboard', 'Life360Screen'):
+              s = re.sub(r'(?m)^  %s:\n(?:    .*\n|\n)*?(?=^  \S|\Z)' % name, '', s)
+              s = re.sub(r'(?m)^      - target: %s\n(?:        .*\n)*' % name, '', s)
+          open(p, 'w').write(s)
+          if 'Life360Keyboard' in s or 'Life360Screen' in s:
+              sys.exit('app-only strip left extension references')
+          PY
+          sed -i '' 's/SyncAppOnly: false/SyncAppOnly: true/' project.yml
+          grep -q 'SyncAppOnly: true' project.yml
+          fi
       - run: xcodegen generate
       - name: Build unsigned app
         run: |
@@ -226,10 +264,14 @@ jobs:
           APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
           test -n "$APP" || { echo "::error::no .app produced"; exit 1; }
           mkdir -p /tmp/ent
-          for b in sign sign_kb sign_sc; do
-            /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' /tmp/$b.plist > /tmp/ent/$b.ent
-            test -s /tmp/ent/$b.ent || { echo "::error::empty entitlements for $b"; exit 1; }
-          done
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' /tmp/sign.plist > /tmp/ent/sign.ent
+          test -s /tmp/ent/sign.ent || { echo "::error::empty entitlements for sign"; exit 1; }
+          if [ "$APP_ONLY" != 1 ]; then
+            for b in sign_kb sign_sc; do
+              /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' /tmp/$b.plist > /tmp/ent/$b.ent
+              test -s /tmp/ent/$b.ent || { echo "::error::empty entitlements for $b"; exit 1; }
+            done
+          fi
           cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
           N=0
           for AX in $(find "$APP" -name '*.appex'); do
@@ -246,12 +288,15 @@ jobs:
             strings "$AX/embedded.mobileprovision" | grep -o 'app\.cassava9339\.ivory1607[.a-z]*' | sort -u
             N=$((N+1))
           done
-          test "$N" -ge 2 || { echo "::error::expected 2 appex, found $N"; exit 1; }
+          if [ "$APP_ONLY" = 1 ]; then WANT=0; else WANT=2; fi
+          test "$N" -eq "$WANT" || { echo "::error::expected $WANT appex, found $N"; exit 1; }
           codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/ent/sign.ent "$APP"
           codesign -d --entitlements :- "$APP" 2>&1
           codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -d --entitlements :- "$APP" 2>&1 | grep -q 'group.f0f60c3925d8a7e3.1' \
-            || echo "::warning::app group absent from signed entitlements; lanHost stays nil"
+          if [ "$APP_ONLY" != 1 ]; then
+            codesign -d --entitlements :- "$APP" 2>&1 | grep -q 'group.f0f60c3925d8a7e3.1' \
+              || echo "::warning::app group absent from signed entitlements; lanHost stays nil"
+          fi
           for AX in $(find "$APP" -name '*.appex'); do
             BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist")
             PROFID=$(strings "$AX/embedded.mobileprovision" | grep -o 'app\.cassava9339\.ivory1607[.a-z]*' | sort -u | head -1)
@@ -266,8 +311,10 @@ jobs:
           rm -rf Payload
           mkdir -p Payload
           cp -r "$APP" Payload/
-          rm -f Life360-signed.ipa
-          zip -qr Life360-signed.ipa Payload
+          if [ "$APP_ONLY" = 1 ]; then IPA="sync-${VERSION}-apponly.ipa"; else IPA="Life360-signed.ipa"; fi
+          rm -f "$IPA"
+          zip -qr "$IPA" Payload
+          echo "IPA_NAME=$IPA" >> "$GITHUB_ENV"
           PKG_APP=$(find Payload -maxdepth 2 -name '*.app' | head -1)
           test -n "$PKG_APP"
           test -f "$PKG_APP/embedded.mobileprovision"
@@ -283,7 +330,7 @@ jobs:
           <dict><key>items</key><array><dict>
           <key>assets</key><array><dict>
           <key>kind</key><string>software-package</string>
-          <key>url</key><string>https://dunno-beep.github.io/life360-monitor/Life360-signed.ipa</string>
+          <key>url</key><string>https://dunno-beep.github.io/life360-monitor/${IPA}</string>
           </dict></array>
           <key>metadata</key><dict>
           <key>bundle-identifier</key><string>${BID}</string>
@@ -293,11 +340,11 @@ jobs:
           </dict></dict></array></dict>
           </plist>
           PLIST
-          ls -l Life360-signed.ipa manifest.plist
+          ls -l "$IPA" manifest.plist
       - uses: actions/upload-artifact@v4
         with:
           name: sync-signed-adhoc-ipa
-          path: Life360-signed.ipa
+          path: ${{ env.IPA_NAME }}
       - name: publish IPA and version channel to gh-pages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -312,13 +359,13 @@ jobs:
             echo "published version $CUR_PUB is not below resolved $VERSION"
             exit 1
           fi
-          cp Life360-signed.ipa "$TMP/Life360-signed.ipa"
+          cp "$IPA_NAME" "$TMP/$IPA_NAME"
           cp manifest.plist "$TMP/manifest.plist"
           echo "$VERSION" > "$TMP/version-ios.txt"
           sed -i '' "s#<key>bundle-version</key><string>[0-9]*</string>#<key>bundle-version</key><string>$VERSION</string>#" "$TMP/manifest.plist"
           cd "$TMP"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Life360-signed.ipa version-ios.txt manifest.plist
+          git add "$IPA_NAME" version-ios.txt manifest.plist
           git diff --cached --quiet || git commit -m "ios: publish signed build $VERSION"
           git push
