@@ -168,6 +168,16 @@ if ! adb logcat -d -v threadtime 2>/dev/null | grep -Eq 'foregroundServiceType m
 fi
 end_step
 
+# 1b. WebView-independent relay with fake MQTT device agent + viewer; drain and Activity destroy.
+# NOTE: Android `am force-stop <package>` kills the package's foreground service too. The P3
+# intent is to prove the relay survives Activity/WebView absence/destruction, so the harness
+# verifies no Activity/WebView before the first frame and destroys the Activity with BACK after
+# it has attached (never force-stopping the package/service).
+begin_step "1b" "Fake MQTT device agent + viewer: frames arrive with no WebView and after Activity destruction; buffered drain ordered" "agent-viewer-webview-independent"
+out="$(EMULATOR_RELAY=1 LOCAL_PORT="$LOCAL_PORT" node --test "$ROOT/tests/emulator.test.mjs" 2>&1)" || fail_assert "emulator harness failed: $out"
+echo "$out"
+end_step
+
 # 2. Background the app — relay still running at 30 s.
 begin_step 2 "Background the app: relay still running at 30 s" "background-relay-30s"
 adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1 || true
@@ -188,6 +198,7 @@ if service_present; then
   fail_assert "relay service still present immediately after force-stop"
 fi
 capture_step "03-force-stopped" "force-stopped"
+adb shell pm clear "$PKG" >/dev/null 2>&1 || true
 # Avoid updater and battery-optimization dialogs covering the dashboard in smoke.
 cat > "$EVIDENCE_DIR/l360-prefs.xml" <<'XML'
 <?xml version='1.0' encoding='utf-8' standalone='yes' ?>

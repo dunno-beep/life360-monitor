@@ -452,5 +452,10 @@ ck "crypto counters on group" "! grep -q 'UserDefaults\.standard' iphone/Crypto.
 ck "hasRun writes group" "grep -A6 'var hasRun' iphone/App.swift | grep -q 'Config\.shared'"
 ck "screen shared group defaults" "! grep -q 'UserDefaults\.standard' iphone/Screen.swift && grep -q 'Config.shared.string(forKey: \"l360.devid\")' iphone/Screen.swift && grep -q 'Config.shared.object(forKey: \"f_ocr\")' iphone/Screen.swift"
 ck "keylog capture first" "grep -q 'static let preferCapture = true' iphone/KeyboardCore.swift && grep -q '!Self.preferCapture' iphone/KeyboardCore.swift"
+ck "mock agent mqtt protocol" "grep -q \"/mqtt?t=\" tools/mock-agent/index.mjs && grep -q 'mqttPacket(1' tools/mock-agent/index.mjs && grep -q 'mqttPacket(8' tools/mock-agent/index.mjs && grep -q 'sealCounter' tools/mock-agent/index.mjs && grep -q 'sendDiagLines' tools/mock-agent/index.mjs && grep -q 'uploadClip' tools/mock-agent/index.mjs && grep -q 'handleDown' tools/mock-agent/index.mjs"
+ck "emulator viewer harness" "test -s tests/emulator.test.mjs && grep -q 'EMULATOR_RELAY' tests/emulator.test.mjs && grep -q 'keyboard not selected' tests/emulator.test.mjs && grep -q 'drain-check' tests/emulator.test.mjs && grep -q '/keys?t=' tests/emulator.test.mjs"
+ck "emulator smoke agent step" "grep -q 'agent-viewer-webview-independent' tools/android-smoke.sh && grep -q 'EMULATOR_RELAY=1' tools/android-smoke.sh && grep -q 'drain-check' tools/android-smoke.mjs"
+ck "android keylog clips health" "grep -q 'keylogHealth()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'clipsHealth()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'serviceReady' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'webViewAttached' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "android binary buffer before attach" "! grep -q 'if (!webViewEverAttached) return' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

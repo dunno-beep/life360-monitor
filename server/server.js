@@ -408,10 +408,12 @@ app.post('/diag', express.json({ limit: '8kb' }), (req, res) => {
   const line = String(req.body?.line || '').slice(0, 400);
   if (!line) return res.status(204).end();
   const now = Math.floor(Date.now() / 1000);
+  const tsM = line.match(/^(\d{10})\s/);
+  const eventAt = tsM ? Number(tsM[1]) : now;
   const hostM = line.match(/\bhost=([^\s]+)/);
   if (hostM) kbHost = hostM[1];
   if (/\bkb up\b/.test(line)) {
-    kbSeenAt = now;
+    kbSeenAt = eventAt;
     const fullM = line.match(/\bfull=(true|false|1|0)\b/i);
     if (fullM) kbFull = /^(true|1)$/i.test(fullM[1]);
   }

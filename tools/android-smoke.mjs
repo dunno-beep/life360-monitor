@@ -270,6 +270,29 @@ async function reloadOnce() {
   await waitReady(10000);
 }
 
+async function cmdDrainCheck() {
+  await waitReady(8000);
+  const expected = [
+    'Location drain-1: test',
+    'Location drain-2: test',
+    'Location drain-3: test'
+  ];
+  const result = await waitEval(
+    `(function(){
+      var log = (window.state && Array.isArray(window.state.log)) ? window.state.log : [];
+      return log.map(function(l){ return String(l && l.text || ''); })
+        .filter(function(t){ return t.indexOf('Location drain-') === 0; });
+    })()`,
+    (v) => Array.isArray(v) && v.length >= 3,
+    'buffered drain rows',
+    8000
+  );
+  if (JSON.stringify(result) !== JSON.stringify(expected)) {
+    throw new Error('buffered drain order/duplicates wrong: ' + JSON.stringify(result));
+  }
+  console.log('drain rows: ' + result.join(' > '));
+}
+
 async function cmdRefreshTwice() {
   await reloadOnce();
   await reloadOnce();
@@ -302,12 +325,13 @@ const commands = {
   'dashboard-ready': cmdDashboardReady,
   'seed-keylog': cmdSeedKeylog,
   'seed-clips-play': cmdSeedClipsPlay,
+  'drain-check': cmdDrainCheck,
   'refresh-twice': cmdRefreshTwice
 };
 
 const cmd = process.argv[2];
 if (!cmd || !commands[cmd]) {
-  console.error('usage: node tools/android-smoke.mjs <health|dashboard-ready|seed-keylog|seed-clips-play|refresh-twice>');
+  console.error('usage: node tools/android-smoke.mjs <health|dashboard-ready|seed-keylog|seed-clips-play|drain-check|refresh-twice>');
   process.exit(2);
 }
 commands[cmd]().then(() => process.exit(0)).catch((e) => {
