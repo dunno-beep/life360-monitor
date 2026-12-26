@@ -83,6 +83,7 @@ final class LocWatch {
         offlineStreak = 0
         let seconds = LocWatchCore.burstSeconds(lowPower: lowPower)
         let tag = online ? "locgap" : "net"
+        Diag.log("loc burst start")
         Diag.log("locwatch burst tag=\(tag) s=\(Int(seconds)) online=\(online)")
         Clips.shared.force = true
         MicGate.shared.listen(seconds: seconds, tag: tag)

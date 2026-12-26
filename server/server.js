@@ -376,10 +376,28 @@ app.get('/pair/qr.png', (req, res) => {
   return res.status(501).json({ error: 'qr png not available on node relay; use /pair JSON' });
 });
 
+let kbSeenAt = 0, kbFull = null, kbInserts = 0, kbLastStatus = 0, kbHost = '';
+let clipBursts = 0, clipLastBytes = 0, clipLastDurMs = 0, clipDropped = 0, clipLastAt = 0;
+function clipsHealth() {
+  return { bursts: clipBursts, lastBytes: clipLastBytes, lastDurMs: clipLastDurMs, dropped: clipDropped, lastAt: clipLastAt };
+}
+function keylogHealth() {
+  const now = Math.floor(Date.now() / 1000);
+  const seenAge = kbSeenAt ? Math.max(0, now - kbSeenAt) : null;
+  let st;
+  if (!kbSeenAt) st = 'never seen';
+  else if (seenAge > 86400) st = 'keyboard not selected';
+  else if (kbFull === false) st = 'full access off';
+  else if (kbInserts === 0) st = 'no inserts';
+  else if (kbLastStatus === 403) st = 'token rejected';
+  else if (kbLastStatus !== 200) st = 'flush ' + kbLastStatus;
+  else st = 'ok';
+  return { state: st, seenAge, full: kbFull, inserts: kbInserts, lastStatus: kbLastStatus, host: kbHost };
+}
 app.get('/health', (req, res) => {
   const t = bearer(req) || String(req.query.t || '');
   if (!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)) return res.status(403).end();
-  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, mqttUnauthed, down: downCount.toString(), up: last[0].toString(), health: state.health, settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
+  res.json({ ok: true, device: !!device, deviceReady: device?.readyState === 1, viewers: viewers.size, mqttUnauthed, down: downCount.toString(), up: last[0].toString(), health: state.health, keylog: keylogHealth(), clips: clipsHealth(), settings: state.settings, alerts: state.alerts.length, clipsBytes: state.clips.reduce((n, c) => n + (c.bytes || 0), 0) });
 });
 
 const diag = [];
@@ -389,7 +407,29 @@ app.post('/diag', express.json({ limit: '8kb' }), (req, res) => {
   if (!constEq(httpToken(req), DEVICE)) return res.status(403).end();
   const line = String(req.body?.line || '').slice(0, 400);
   if (!line) return res.status(204).end();
-  diag.unshift({ at: Math.floor(Date.now() / 1000), line });
+  const now = Math.floor(Date.now() / 1000);
+  const hostM = line.match(/\bhost=([^\s]+)/);
+  if (hostM) kbHost = hostM[1];
+  if (/\bkb up\b/.test(line)) {
+    kbSeenAt = now;
+    const fullM = line.match(/\bfull=(true|false|1|0)\b/i);
+    if (fullM) kbFull = /^(true|1)$/i.test(fullM[1]);
+  }
+  if (/\bkb nofull\b/.test(line)) kbFull = false;
+  const insM = line.match(/\bkb insert\b[^\n]*?\bn=(\d+)\b/);
+  if (insM) kbInserts = Math.max(kbInserts, Number(insM[1]) || 0);
+  const flushM = line.match(/\bkb flush\s+(\d+)\b/);
+  if (flushM) kbLastStatus = Number(flushM[1]) || 0;
+  if (/\bloc burst start\b/.test(line)) clipBursts++;
+  if (/\bloc burst drop\b/.test(line)) clipDropped++;
+  if (/\bloc burst done\b/.test(line)) {
+    const dm = line.match(/\bdur=(\d+)/);
+    const bm = line.match(/\bbytes=(\d+)/);
+    if (dm) clipLastDurMs = Number(dm[1]) || 0;
+    if (bm) clipLastBytes = Number(bm[1]) || 0;
+    clipLastAt = now;
+  }
+  diag.unshift({ at: now, line });
   if (diag.length > 200) diag.pop();
   res.status(200).end();
 });

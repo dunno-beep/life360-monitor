@@ -31,6 +31,7 @@ async function health() {
   if (!r.ok) throw new Error('health HTTP ' + r.status);
   const j = await r.json();
   if (!j || j.ok !== true) throw new Error('health not ok: ' + JSON.stringify(j).slice(0, 160));
+  if (!(Number(j.foregroundServiceType) > 0)) throw new Error('foregroundServiceType missing or zero: ' + JSON.stringify(j).slice(0, 160));
   return j;
 }
 

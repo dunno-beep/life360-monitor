@@ -150,6 +150,9 @@ capture_step 00 setup
 
 # 1. Cold start with WebView never opened — relay ready within 5 s.
 begin_step 1 "Cold start with WebView never opened: relay service running and ready within 5 s" "cold-start-relay-ready-5s"
+grep -q 'android:foregroundServiceType="connectedDevice|dataSync"' "$ROOT/android/app/src/main/AndroidManifest.xml" || fail_assert "foreground services connectedDevice|dataSync not declared"
+grep -q 'FOREGROUND_SERVICE_CONNECTED_DEVICE' "$ROOT/android/app/src/main/AndroidManifest.xml" || fail_assert "FOREGROUND_SERVICE_CONNECTED_DEVICE permission missing"
+grep -q 'FOREGROUND_SERVICE_DATA_SYNC' "$ROOT/android/app/src/main/AndroidManifest.xml" || fail_assert "FOREGROUND_SERVICE_DATA_SYNC permission missing"
 adb shell am force-stop "$PKG" >/dev/null 2>&1 || true
 adb shell pm clear "$PKG" >/dev/null 2>&1 || true
 sleep 0.5
@@ -159,6 +162,9 @@ if ! wait_relay_ready 5; then
 fi
 if adb shell dumpsys activity activities 2>/dev/null | grep -q 'com.you.life360monitor/.MainActivity'; then
   fail_assert "MainActivity/WebView was opened during the cold-start readiness assertion"
+fi
+if ! adb logcat -d -v threadtime 2>/dev/null | grep -Eq 'foregroundServiceType mask=0x[1-9a-fA-F]'; then
+  fail_assert "non-zero foreground service type mask was not logged"
 fi
 end_step
 

@@ -264,11 +264,7 @@ enum Permissions {
         case .health:
             return HKHealthStore.isHealthDataAvailable() ? nil : "HealthKit unavailable"
         case .screenTime:
-            #if canImport(FamilyControls)
-            return ScreenTimeGate.isEntitled ? nil : "Screen Time not authorised (FamilyControls)"
-            #else
-            return "Screen Time unavailable in this build"
-            #endif
+            return "Screen Time needs entitlement"
         case .clipCapture:
             return nil
         case .keylog:

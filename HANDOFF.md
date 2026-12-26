@@ -1,38 +1,41 @@
 ## State
 
-- Phase 0 location auth reporting: DONE — precheck allows whenInUse one-shots, auth changes/failures/boot state are logged, background location indicator is enabled.
-- Phase 1 CI version offset: DONE — `VERSION_OFFSET=100` stamps `versionCode` and asset `version.txt`, and publish uses the stamped value with the monotonic guard.
-- Phase 2 relay outlives the Activity: DONE — foreground service type mask includes dataSync, `stopWithTask=false`, BootReceiver covers boot/package-replaced, WebView-independent ready state, downlink ring buffers, and task-removal re-arm.
-- Phase 3 keylog capture and honest health: DONE — no-app-group path reports honestly, backlog dump guard, 4-deep context history, keyboard retry backoff, server-side line-id dedupe stores.
-- Phase 4 clips and relay dedupe: DONE — force capture, sample-derived duration, bounded pending retention, 400 vs transient upload handling, online retry guard, Android key-seen dedupe.
-- Phase 5 duplicate declarations: NO-OP — `grep -c 'var histRows' server/public/index.html` is already 1; the duplicate fix required no change.
-- Phase 6 auto-record on location loss: DONE — LocWatch core/wiring, cached session tags, force-mode capture, offline/silence/battery/cooldown/hour-cap gates.
-- Phase 7 closeout: DONE — verification gates, handoff documentation, CI publication path.
+- Phase 0 location/auth reporting: DONE — whenInUse one-shots, auth/boot/failure diagnostics, background location indicator.
+- Phase 1 CI version offset: DONE — `VERSION_OFFSET=100`, monotonic stamped Android `versionCode`/`version.txt`; latest published Android `version.txt` confirmed `485` (>328).
+- Phase 2 relay lifetime/readiness: DONE — `stopWithTask=false`, boot/package-replaced restore, WebView-independent ready, buffered pushes, foreground type `connectedDevice|dataSync` with mask logged and exposed on `/health`.
+- Phase 3 keylog capture and health: DONE — server retains `kbSeenAt/kbFull/kbInserts/kbLastStatus/kbHost`; `/health.keylog` state ordering; iOS fetches state and reports `HealthMon.fail(.keylog, state)`; dashboard row/guidance; keyboard beacon includes host/full; flush uses `guard full`; dashboard render errors isolated via `safe`/`__renderErrs`.
+- Phase 4 clips/LocWatch: DONE — loc burst start/done/drop beacons; `/health.clips { bursts,lastBytes,lastDurMs,dropped,lastAt }`; iOS clip monitor fails on 0-byte done or two drops without done; dashboard shows last duration/size beside clip toggle.
+- Phase 5 screenTime/keyboard/foreground: DONE (code/gates) — Screen Time returns `Screen Time needs entitlement` in Permissions and dashboard row; keyboard clears shift after one inserted character and persists shift/numeric via `UserDefaults.standard`; Android permissions/manifest use `connectedDevice|dataSync`, mask logged/exposed on `/health`, smoke asserts both types and nonzero mask.
+- Phase 6 signed IPA per-appex profiles: BLOCKED on portal/CI material — workflow expects explicit app/keyboard/screen profiles and App Groups entitlements; no validated new signed IPA published; app-only strip path not made default.
+- Phase 7 device probes/closeout: ABSENT — no physical iPhone/ADB available; merge/flip deferred.
 
 ## Deferred
 
-- Strict `/mqtt` flip waits until the new IPA is installed and `mqttUnauthed` reads 0.
-- APNs is the only way to wake the iPhone when the Android process is gone.
-- App Groups are intentionally not used yet under the current wildcard signing setup and are planned for a future phase; extensions keep their own defaults and post over HTTP for now. Enabling later needs explicit app + extension profiles and App Group entitlements.
-- Both-sides call audio remains limited; there is no digital far-end on handset.
+- Signed IPA positive CI run and installation require the three per-bundle profiles plus App Group `group.f0f60c3925d8a7e3.1` on all three App IDs.
+- Strict `/mqtt` flip waits until the new IPA is installed and `mqttUnauthed` reads `0`.
+- Merge `audit/pass-3` into `main` and Pages refresh wait for device probes; refresh `docs/Life360-signed.ipa` only if app-only is kept.
+- APNs remains the only wake path when the Android process is gone; both-sides call audio remains limited.
 
 ## Caveats that will bite
 
 - The keyboard extension is pinned to the hardcoded `Config.relayHost`; a dashboard host change will not reach it until the keyboard profile is explicit.
-- `Modules.dumpKeylogBacklog()` is inert without an app group; the keyboard's own retry backoff is the only drain path.
-- `dataSync` foreground type gets a six-hour daily cap the day targetSdk reaches 34.
-- The Android process must be alive for the iPhone to have a route at all.
+- `dataSync` foreground type gets a six-hour daily cap once targetSdk reaches 34.
+- IPA expiry is 2027-10-03.
+- `Modules.dumpKeylogBacklog()` is inert without an app group; keyboard retry backoff is the only drain path.
+- `SyncAppOnly` means extensions are absent in an app-only build.
+- The Android process must stay alive for the iPhone to have a route.
 
-## Device verification, in order, each mapping to one phase
+## Device verification, in order
 
-1. Backgrounded `/health` stays 200 for 60 s — Phase 2.
-2. `/diag` shows no `what` across two disarm cycles; clip seconds > 0 — Phases 0 and 4.
-3. A real keyboard insert reaches the server — Phase 3.
-4. Airplane mode for 90 s produces a `net-` clip that flushes on reconnect — Phase 6.
+1. Background 60 s, hit `/health`: HTTP 200 throughout, no `what` in `/diag` — ABSENT (no device).
+2. Two disarm/arm cycles: no `2003329396` — ABSENT (no device).
+3. Select `sync Keys`, allow Full Access, type into a real field: `kb insert n=` increments, `kb_last_status` 200, keylog state `ok`, keys arrive with no duplicates — ABSENT (no device).
+4. Airplane mode 90 s: `loc burst done` with `bytes > 0`, `net-` clip uploads after reconnect with duration matching sample count — ABSENT (no device).
 
 ## Probe commands
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $VIEWER" http://127.0.0.1:8080/health
+curl -s -H "Authorization: Bearer $VIEWER" http://127.0.0.1:8080/health
 curl -s -H "Authorization: Bearer $VIEWER" http://127.0.0.1:8080/diag | tail -20
 ```

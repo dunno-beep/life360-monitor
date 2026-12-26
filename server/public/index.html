@@ -272,6 +272,18 @@ function displayKeylogText(text) {
   if (m) return 'boot · uptime=' + m[1] + 's' + m[2];
   return s;
 }
+function clipHealthText(c) {
+  if (!c || !c.lastAt) return 'last - s · - KB';
+  return 'last ' + (Number(c.lastDurMs || 0) / 1000).toFixed(1) + ' s · ' + (Number(c.lastBytes || 0) / 1024).toFixed(1) + ' KB';
+}
+function keylogHealthText(k) {
+  k = k || {};
+  var s = 'state: ' + (k.state || 'unknown') + ' · inserts: ' + (k.inserts == null ? '-' : k.inserts) + ' · lastStatus: ' + (k.lastStatus == null ? '-' : k.lastStatus) + ' · host: ' + (k.host || '-');
+  if (k.state === 'keyboard not selected' || k.state === 'full access off') {
+    s += ' — Settings > General > Keyboard > Keyboards > sync Keys, then allow Full Access';
+  }
+  return s;
+}
 function keylogNewestLine(row) {
   if (!row) return '';
   return wallClockHHMM(row.t) + ' ' + displayKeylogText(row.text);
@@ -1454,6 +1466,7 @@ var KEYS = [
 ];
 var savedVals = lsGet('l360.toggles', {});
 var toggles = document.getElementById('toggles');
+var clipStatsEl = null;
 KEYS.forEach(function (p) {
 var l = document.createElement('label');
 l.className = 'tgl';
@@ -1470,8 +1483,26 @@ setStatus(settingSentStatus(p[0], p[1], i.checked)); paintListen();
 };
 l.appendChild(i);
 l.appendChild(document.createTextNode(' ' + p[1]));
+if (p[0] === 'clipCapture') {
+  clipStatsEl = document.createElement('span');
+  clipStatsEl.id = 'clipStats'; clipStatsEl.className = 'status'; clipStatsEl.textContent = clipHealthText(null);
+  l.appendChild(clipStatsEl);
+}
+if (p[0] === 'screenTime') {
+  var stNote = document.createElement('span');
+  stNote.className = 'status'; stNote.textContent = 'Screen Time needs entitlement';
+  l.appendChild(stNote);
+}
 toggles.appendChild(l);
 });
+function refreshClipStats() {
+  fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/health' + (TOK ? '?t=' + encodeURIComponent(TOK) : ''))
+    .then(function (r) { return r.json(); })
+    .then(function (j) { if (j && j.clips) { var el = document.getElementById('clipStats'); if (el) el.textContent = clipHealthText(j.clips); } })
+    .catch(function () {});
+}
+refreshClipStats();
+setInterval(refreshClipStats, 5000);
 function act(label, o) { send(o); setStatus('sent ' + label); }
 document.getElementById('addPlace').onclick = function () {
 var pf = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
@@ -2339,7 +2370,17 @@ document.addEventListener('keydown', function (e) {
   controls.append(search, appSel, kindSel);
   var list = document.createElement('div'); list.id = 'keyList';
   var countEl = document.createElement('div'); countEl.className = 'status'; countEl.style.textAlign = 'left';
-  pane.append(controls, countEl, list);
+  var keyHealth = document.createElement('div'); keyHealth.id = 'keylogHealth'; keyHealth.className = 'status'; keyHealth.style.textAlign = 'left';
+  keyHealth.textContent = keylogHealthText(null);
+  pane.append(controls, keyHealth, countEl, list);
+  function refreshKeyHealth() {
+    fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/health' + (TOK ? '?t=' + encodeURIComponent(TOK) : ''))
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.keylog) keyHealth.textContent = keylogHealthText(j.keylog); })
+      .catch(function () {});
+  }
+  refreshKeyHealth();
+  setInterval(refreshKeyHealth, 5000);
   var shown = 200;
   var summary = document.createElement('div'); summary.id = 'keySummary'; summary.className = 'alert'; summary.style.fontSize = '12px'; summary.setAttribute('role','button'); summary.tabIndex = 0;
   var hdr = document.getElementById('hdr') || document.body;

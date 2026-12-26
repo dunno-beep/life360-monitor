@@ -69,11 +69,14 @@ class RelayService : Service() {
             .setSmallIcon(android.R.drawable.presence_online)
             .setOngoing(true)
             .build()
+        val fgMask = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            startForeground(1, notif, fgMask)
         } else {
             startForeground(1, notif)
         }
+        foregroundServiceType = fgMask
+        android.util.Log.i("RelayService", "foregroundServiceType mask=0x" + Integer.toHexString(fgMask))
 
         startServer()
         Discovery.start(this)
@@ -301,6 +304,7 @@ class RelayService : Service() {
     }
 
     companion object {
+        @Volatile var foregroundServiceType: Int = 0
         @Volatile var instance: RelayService? = null
         @Volatile var webView: WebView? = null
 

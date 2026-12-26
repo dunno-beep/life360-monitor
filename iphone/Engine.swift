@@ -363,7 +363,9 @@ final class Clips {
             AVLinearPCMIsBigEndianKey: false
         ]
         guard let f = try? AVAudioFile(forWriting: u, settings: settings) else {
-            HealthMon.fail(.clipCapture, "Could not open clip file"); return
+            HealthMon.fail(.clipCapture, "Could not open clip file")
+            if session.hasPrefix("locgap-") || session.hasPrefix("net-") { Diag.log("loc burst drop reason=open") }
+            return
         }
         file = f; url = u; started = Date(); framesWritten = 0
         if preRoll {
@@ -379,7 +381,11 @@ final class Clips {
         if file == nil { begin(preRoll: false) }
         if let p = pcm16(b), let f = file {
             do { try f.write(from: p); framesWritten += Int(p.frameLength) }
-            catch { HealthMon.fail(.clipCapture, "Clip write failed"); end(); return }
+            catch {
+                HealthMon.fail(.clipCapture, "Clip write failed")
+                if session.hasPrefix("locgap-") || session.hasPrefix("net-") { Diag.log("loc burst drop reason=write") }
+                end(); return
+            }
         }
         if let s = started, Date().timeIntervalSince(s) >= Settings.shared.clipMaxSeconds {
             end(); begin(preRoll: false)
@@ -393,6 +399,7 @@ final class Clips {
 
     private func end() {
         guard let u = url, let s = started else { return }
+        let locBurst = session.hasPrefix("locgap-") || session.hasPrefix("net-")
         let wall = Date().timeIntervalSince(s)
         let count = framesWritten
         let need = Int(Settings.shared.clipMinSeconds * 16000)
@@ -404,12 +411,17 @@ final class Clips {
         let wavOk = data.map(MediaValidation.isWAV) ?? false
         guard count >= need, let d = data, wavOk else {
             Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", wall))")
+            if locBurst {
+                let reason = count == 0 ? "empty" : (!wavOk ? "invalid" : "short")
+                Diag.log("loc burst drop reason=\(reason)")
+            }
             try? FileManager.default.removeItem(at: u)
             if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
             return
         }
         let dur = Double(count) / 16_000.0
         Diag.log("clip end frames=\(count) bytes=\(d.count) dur=\(String(format: "%.2f", dur))")
+        if locBurst { Diag.log("loc burst done dur=\(Int(dur * 1000)) bytes=\(d.count)") }
         recordSession(dur)
         upload(u, seconds: dur)
     }

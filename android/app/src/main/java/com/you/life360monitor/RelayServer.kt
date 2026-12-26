@@ -380,6 +380,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             .put("broker", if (externalBrokerEnabled()) "external" else "embedded")
             .put("mqttClients", mqttClients.size)
             .put("mqttUnauthed", mqttUnauthed.get())
+            .put("foregroundServiceType", RelayService.foregroundServiceType)
             .put("tls", "off")
             .put("certAge", -1)
             .toString()

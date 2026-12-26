@@ -13,15 +13,20 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check signing secrets
         env:
-          P12: ${{ secrets.SIGN_P12_B64 }}
-          PROV: ${{ secrets.SIGN_PROVISION_B64 }}
-          PASS: ${{ secrets.SIGN_P12_PASS }}
+          SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
+          SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+          SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
         run: |
           set -euo pipefail
-          if [ -z "$P12" ] || [ -z "$PROV" ] || [ -z "$PASS" ]; then
-            echo "::error::Missing signing secrets SIGN_P12_B64, SIGN_PROVISION_B64, or SIGN_P12_PASS"
-            exit 1
-          fi
+          MISSING=
+          for pair in "P12:SIGN_P12_B64" "PASS:SIGN_P12_PASS" "APP:SIGN_PROVISION_B64" \
+                      "KB:SIGN_PROVISION_KEYBOARD_B64" "SC:SIGN_PROVISION_SCREEN_B64"; do
+            k=${pair#*:}
+            if [ -z "${!k}" ]; then echo "::error::Missing $k"; MISSING=1; fi
+          done
+          [ -z "$MISSING" ] || exit 1
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -31,6 +36,8 @@ jobs:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
         run: |
           set -uo pipefail
           printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/p.p12 2>/dev/null \
@@ -84,9 +91,9 @@ jobs:
           FAIL=0
           case "$PLAT" in *iOS*) ;; *) echo "FAIL: platform is '$PLAT', not iOS"; FAIL=1;; esac
           case "$APPID" in
-            *'*') echo "wildcard app id: one profile covers all three targets";;
-            *'.keyboard'|*'.screen') echo "FAIL: profile is for an extension, not the app"; FAIL=1;;
-            *) echo "FAIL: explicit app id '$APPID' cannot sign .keyboard or .screen"; echo "::error::profile is not wildcard; provide SIGN_PROVISION_KB_B64 and SIGN_PROVISION_SCREEN_B64"; FAIL=1;;
+            *'*') echo "WILDCARD profile: extensions cannot be signed"; echo "PROFILESET=wildcard" >> "$GITHUB_ENV";;
+            *'.keyboard'|*'.screen') echo "FAIL: SIGN_PROVISION_B64 is an extension profile"; FAIL=1;;
+            *) echo "explicit app id: per-appex profiles required"; echo "PROFILESET=explicit" >> "$GITHUB_ENV";;
           esac
           [ "$DEV" -gt 0 ] || { echo "FAIL: profile has no ProvisionedDevices (not ad-hoc)"; FAIL=1; }
           if [ "$CERT_KIND" = distribution ] && [ "$GTA" != "false" ]; then
@@ -101,6 +108,8 @@ jobs:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SIGN_PROVISION_SCREEN_B64: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
         run: |
           set -euo pipefail
           security delete-keychain sign.keychain 2>/dev/null || true
@@ -116,6 +125,29 @@ jobs:
           SIZE=$(wc -c < /tmp/sign.mobileprovision | tr -d ' ')
           echo "profile bytes=$SIZE"
           test "$SIZE" -gt 1000 || { echo "profile decode failed: $SIZE bytes"; head -c 64 /tmp/sign.mobileprovision | xxd | head -4; exit 1; }
+
+          for pair in "sign_kb:SIGN_PROVISION_KEYBOARD_B64" "sign_sc:SIGN_PROVISION_SCREEN_B64"; do
+            f=/tmp/${pair%%:*}.mobileprovision; v=${pair#*:}
+            printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -d > "$f" 2>/dev/null \
+              || printf '%s' "${!v}" | tr -d ' \t\r\n' | base64 -D > "$f"
+            S=$(wc -c < "$f" | tr -d ' ')
+            echo "$f bytes=$S"
+            test "$S" -gt 1000 || { echo "::error::$v decode failed ($S bytes)"; exit 1; }
+          done
+
+          for pair in "sign:app.cassava9339.ivory1607" \
+                      "sign_kb:app.cassava9339.ivory1607.keyboard" \
+                      "sign_sc:app.cassava9339.ivory1607.screen"; do
+            base=${pair%%:*}; want=${pair#*:}; f=/tmp/$base.mobileprovision
+            security cms -D -i "$f" > /tmp/$base.plist 2>/dev/null || cp "$f" /tmp/$base.plist
+            got=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/$base.plist)
+            u=$(/usr/libexec/PlistBuddy -c 'Print :UUID' /tmp/$base.plist)
+            echo "$base appid=$got uuid=$u"
+            case "$got" in *"$want") ;; *) echo "::error::$base appid '$got' does not match '$want'"; exit 1;; esac
+            case "$got" in *'*') echo "::error::$base is a wildcard; extensions need explicit ids"; exit 1;; esac
+            test -n "$u" || { echo "::error::$base has no UUID"; exit 1; }
+            echo "${base^^}_UUID=$u" >> "$GITHUB_ENV"
+          done
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
@@ -192,17 +224,40 @@ jobs:
           set -euo pipefail
           ID=$(cat identity.txt)
           APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
-          test -n "$APP" || exit 1
-          security cms -D -i /tmp/sign.mobileprovision > /tmp/p.plist
-          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/p.plist > /tmp/app.ent
-          cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
-          for AX in $(find "$APP" -name '*.appex'); do
-            cp /tmp/sign.mobileprovision "$AX/embedded.mobileprovision"
-            codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$AX"
+          test -n "$APP" || { echo "::error::no .app produced"; exit 1; }
+          mkdir -p /tmp/ent
+          for b in sign sign_kb sign_sc; do
+            /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' /tmp/$b.plist > /tmp/ent/$b.ent
+            test -s /tmp/ent/$b.ent || { echo "::error::empty entitlements for $b"; exit 1; }
           done
-          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$APP"
-          codesign -d --entitlements :- "$APP"
-          codesign --verify --deep --strict "$APP"
+          cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
+          N=0
+          for AX in $(find "$APP" -name '*.appex'); do
+            case "$AX" in
+              *Keyboard*) PROF=/tmp/sign_kb.mobileprovision; ENT=/tmp/ent/sign_kb.ent ;;
+              *Screen*)   PROF=/tmp/sign_sc.mobileprovision; ENT=/tmp/ent/sign_sc.ent ;;
+              *) echo "::error::unexpected appex $AX"; exit 1 ;;
+            esac
+            echo "appex: [$AX]"
+            cp "$PROF" "$AX/embedded.mobileprovision"
+            codesign --force --sign "$ID" --timestamp=none --entitlements "$ENT" "$AX"
+            echo "--- entitlements $AX ---"; codesign -d --entitlements - "$AX" 2>&1
+            echo "--- profile $AX ---"
+            strings "$AX/embedded.mobileprovision" | grep -o 'app\.cassava9339\.ivory1607[.a-z]*' | sort -u
+            N=$((N+1))
+          done
+          test "$N" -ge 2 || { echo "::error::expected 2 appex, found $N"; exit 1; }
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/ent/sign.ent "$APP"
+          codesign -d --entitlements :- "$APP" 2>&1
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -d --entitlements :- "$APP" 2>&1 | grep -q 'group.f0f60c3925d8a7e3.1' \
+            || echo "::warning::app group absent from signed entitlements; lanHost stays nil"
+          for AX in $(find "$APP" -name '*.appex'); do
+            BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist")
+            PROFID=$(strings "$AX/embedded.mobileprovision" | grep -o 'app\.cassava9339\.ivory1607[.a-z]*' | sort -u | head -1)
+            echo "verify $BID has profile $PROFID"
+            test "$BID" = "$PROFID" || { echo "::error::$AX signed with wrong profile"; exit 1; }
+          done
       - name: Package signed IPA and manifest
         run: |
           set -euo pipefail
