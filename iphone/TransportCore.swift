@@ -244,6 +244,24 @@ final class OutboxCore {
     }
 }
 
+struct UploadRetryCore {
+    static let backoff: [TimeInterval] = [3, 9, 27, 60]
+    private(set) var failures = 0
+    private(set) var delay: TimeInterval?
+
+    mutating func record(status: Int) -> TimeInterval? {
+        if status == 200 {
+            failures = 0
+            delay = nil
+            return nil
+        }
+        failures += 1
+        let d = Self.backoff[min(failures - 1, Self.backoff.count - 1)]
+        delay = d
+        return d
+    }
+}
+
 enum LocationEmitCore {
     static func stale(locationEnabled: Bool, inWindow: Bool) -> Bool {
         !locationEnabled || !inWindow

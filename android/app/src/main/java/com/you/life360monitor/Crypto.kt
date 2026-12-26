@@ -1,6 +1,6 @@
 package com.you.life360monitor
 
-import android.util.Base64
+import java.util.Base64
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -56,7 +56,7 @@ object Crypto {
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derive(dir, upCount), "AES"), GCMParameterSpec(128, iv))
             val ct = c.doFinal(plain.toByteArray())
-            val out = Base64.encodeToString(ByteBuffer.allocate(9).put(dir).putLong(upCount).array() + iv + ct, Base64.NO_WRAP)
+            val out = Base64.getEncoder().encodeToString(ByteBuffer.allocate(9).put(dir).putLong(upCount).array() + iv + ct, Base64.NO_WRAP)
             saveSeen()
             out
         } catch (e: Exception) { null }
@@ -65,7 +65,7 @@ object Crypto {
     @Synchronized
     fun open(b64: String): String? {
         return try {
-            val raw = Base64.decode(b64, Base64.NO_WRAP)
+            val raw = Base64.getDecoder().decode(b64)
             if (raw.size < 37) return null
             val dir = raw[0]
             if (dir > 3) return null

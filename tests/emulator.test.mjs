@@ -223,7 +223,7 @@ test('emulator fake device over MQTT + viewer assertions', { skip: EXTERNAL ? fa
 
     await t.test('P2/P3: buffered frames drain on attach in order without duplicates', async () => {
       assert.equal(activityPresent(), false, 'still no WebView before buffered drain test');
-      const agent = launchAgent(['--drain', '3'], 1.2);
+      const agent = launchAgent(['--drain', '3', '--bin-pcm'], 1.2);
       const summary = await agent.done;
       assert.equal(summary.drain, 3, 'agent emitted 3 drain diagnostics');
       await waitFor(() => viewer.messages.filter((m) => m.type === 'locationDiagnostic' && /^drain-/.test(m.label || '')).length >= 3, 'viewer drain frames');
@@ -233,6 +233,11 @@ test('emulator fake device over MQTT + viewer assertions', { skip: EXTERNAL ? fa
       }).trim();
       assert.match(out, /drain rows: Location drain-1: test > Location drain-2: test > Location drain-3: test/);
       console.log(out);
+      const pcmOut = execFileSync(process.execPath, [SMOKE, 'pcm-check'], {
+        cwd: ROOT, encoding: 'utf8', timeout: 20000, env: { ...process.env, LOCAL_PORT: String(PORT) }
+      }).trim();
+      assert.match(pcmOut, /pcm frames after attach: [1-9]/);
+      console.log(pcmOut);
     });
 
     await t.test('P2/P3: frames arrive after Activity is destroyed', async () => {

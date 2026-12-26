@@ -192,6 +192,21 @@ class RelayMetaStore(private val kv: RelayKV? = null, private val key: String = 
     }
 }
 
+object PendingBinCore {
+    fun isVideo(d: ByteArray): Boolean = d.isNotEmpty() && (d[0].toInt() and 0xff) == 0x01
+
+    fun evict(items: ArrayDeque<ByteArray>, cap: Int = 200) {
+        while (items.size > cap) {
+            var removed = false
+            val it = items.iterator()
+            while (it.hasNext()) {
+                if (isVideo(it.next())) { it.remove(); removed = true; break }
+            }
+            if (!removed) break
+        }
+    }
+}
+
 class RetryPolicy(private val baseMs: Long = 5_000L, private val maxMs: Long = 60_000L) {
     fun delayMs(attempt: Int): Long {
         val n = attempt.coerceIn(0, 12)

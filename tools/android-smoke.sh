@@ -187,6 +187,8 @@ grep -q 'drained = pendingPush.toList()' "$ROOT/android/app/src/main/java/com/yo
 if grep -q 'private fun pushText\|private fun pushBin' "$ROOT/android/app/src/main/java/com/you/life360monitor/RelayService.kt"; then
   fail_assert "RelayService still has a duplicate local push path"
 fi
+grep -q 'PendingBinCore.evict(pendingBin, 200)' "$ROOT/android/app/src/main/java/com/you/life360monitor/RelayServer.kt" || fail_assert "pendingBin cap 200 / video-first eviction missing"
+grep -q 'drainHandler.postDelayed(drainRunnable, 2000)' "$ROOT/android/app/src/main/java/com/you/life360monitor/RelayServer.kt" || fail_assert "pendingBin 2s drain timer missing"
 out="$(EMULATOR_RELAY=1 LOCAL_PORT="$LOCAL_PORT" node --test "$ROOT/tests/emulator.test.mjs" 2>&1)" || fail_assert "emulator harness failed: $out"
 echo "$out"
 end_step

@@ -129,6 +129,7 @@ test('PCM playback uses the 16 kHz capture rate, resumes audio, and reports erro
   assert.equal(s.audioSeen, true);
   assert.equal(s.ac.sources.length, 1);
   assert.equal(s.audioBlocked, false);
+  assert.equal(s.pcmFrames, 1);
 
   const statuses = [];
   s.sandboxStatus = statuses;
@@ -143,6 +144,7 @@ test('PCM playback uses the 16 kHz capture rate, resumes audio, and reports erro
   assert.ok(st2.at(-1).startsWith('Audio blocked - tap Audio ON:'), st2.at(-1));
   assert.equal(s2.ac.sources.length, 0);
   assert.equal(s2.audioBlocked, true);
+  assert.equal(s2.pcmFrames, 1);
 
   const s3 = load();
   s3.window.AudioContext = class extends FakeAC {
@@ -154,6 +156,19 @@ test('PCM playback uses the 16 kHz capture rate, resumes audio, and reports erro
   await new Promise(r => setImmediate(r));
   assert.equal(st3.at(-1), 'Audio playback error: bad rate');
   assert.equal(s3.audioBlocked, true);
+});
+
+test('audio pcmFrames increments on inbound pcm even when muted and media errors hit errstrip', () => {
+  assert.match(html, /document\.addEventListener\('pointerdown'/);
+  assert.match(html, /document\.removeEventListener\('pointerdown', unlock, true\)/);
+  assert.match(html, /<button id="hi"/);
+  assert.match(html, /#hi[^}]*audioToggle|hiBtn\.onclick/);
+  assert.match(html, /if \(typeof showErrorStrip === 'function'\) showErrorStrip\(emsg\)/);
+  assert.match(html, /healthBannerMessages/);
+  assert.match(html, /cmd: 'openSettings'/);
+  assert.match(html, /if \(m\.type === 'pcm'\) \{ pcmFrames \+= 1;/);
+  const s = load();
+  assert.equal(s.healthBannerMessages({ mic: 'Microphone denied - Settings > Privacy > Microphone', camera: 'Camera denied - Settings > Privacy > Camera' }).length, 2);
 });
 
 test('clip sources use WAV data and resolve relay-relative URLs', () => {

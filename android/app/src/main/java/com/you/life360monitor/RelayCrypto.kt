@@ -1,6 +1,6 @@
 package com.you.life360monitor
 
-import android.util.Base64
+import java.util.Base64
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -52,13 +52,13 @@ object RelayCrypto {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE, SecretKeySpec(derive(dir, n), "AES"), GCMParameterSpec(128, iv))
         val ct = c.doFinal(o.toByteArray())
-        Base64.encodeToString(ByteBuffer.allocate(9).put(dir).putLong(n).array() + iv + ct, Base64.NO_WRAP)
+        Base64.getEncoder().encodeToString(ByteBuffer.allocate(9).put(dir).putLong(n).array() + iv + ct, Base64.NO_WRAP)
     } catch (e: Exception) { null }
 
     @Synchronized
     fun open(b64: String): String? {
         return try {
-        val raw = Base64.decode(b64, Base64.NO_WRAP)
+        val raw = Base64.getDecoder().decode(b64)
         if (raw.size < 37) return null
         val dir = raw[0]
         if (dir > 3) return null

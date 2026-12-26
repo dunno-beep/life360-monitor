@@ -44,6 +44,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 </head>
 <body>
 <div id="errstrip" role="alert" style="display:none;flex-shrink:0;background:#7f1d1d;color:#fff;padding:8px 10px;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word"></div>
+<div id="healthBanner" role="status" style="display:none;flex-shrink:0;background:#7f1d1d;color:#fff;padding:8px 10px;font:12px/1.4 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word"></div>
 <button id="unlock" style="width:100%;padding:15px;border-radius:12px;background:#2563eb;color:#fff;font-size:15px;font-weight:600">Tap to Listen/Unlock</button>
 <div class="top">
 <select id="devSel"><option value="*">All devices</option></select>
@@ -63,7 +64,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <span id="hb" style="width:10px;height:10px;border-radius:50%;background:#ef4444"></span>
 <div style="flex:1;font-size:13px">Live <span id="timer">0:00</span></div>
 <button id="mute" style="width:auto;padding:4px 10px;font-size:12px">Mute</button>
-<div id="hi" style="font-size:11px;opacity:.6">headphone</div>
+<button id="hi" type="button" style="width:auto;padding:4px 10px;font-size:11px;background:transparent;border:1px solid #334155;color:inherit">headphone</button>
 </div>
 <img id="photo" role="button" tabindex="0" aria-label="Open camera snapshot" alt="camera snapshot">
 <div id="photocap" class="status"></div>
@@ -194,6 +195,7 @@ var addrcache = lsGet('l360.addr', {});
 /* l360-testable-begin */
 var logKeys = Object.create(null);
 var frameCount = 0, lastFrameAt = 0;
+var pcmFrames = 0;
 var lastRelayStatus = '', lastRelayNote = '';
 function relayStateFrom(readyState, lastStatus) {
   if (readyState !== 1) return 'down';
@@ -278,6 +280,31 @@ function displayKeylogText(text) {
 function clipHealthText(c) {
   if (!c || !c.lastAt) return 'last - s · - KB';
   return 'last ' + (Number(c.lastDurMs || 0) / 1000).toFixed(1) + ' s · ' + (Number(c.lastBytes || 0) / 1024).toFixed(1) + ' KB';
+}
+function healthBannerMessages(health) {
+  var out = [];
+  if (health && typeof health.mic === 'string' && health.mic) out.push(health.mic);
+  if (health && typeof health.camera === 'string' && health.camera) out.push(health.camera);
+  return out;
+}
+function renderHealthBanner(health) {
+  var el = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('healthBanner') : null;
+  if (!el) return;
+  var msgs = healthBannerMessages(health);
+  el.textContent = '';
+  if (!msgs.length) { el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  if (!document.createElement) { el.textContent = msgs.join('\n'); return; }
+  msgs.forEach(function (msg) {
+    var d = document.createElement('div');
+    d.className = 'healthMsg';
+    d.textContent = msg;
+    el.appendChild(d);
+  });
+  var b = document.createElement('button');
+  b.id = 'healthOpenSettings'; b.type = 'button'; b.textContent = 'Open Settings';
+  b.onclick = function () { if (typeof send === 'function') send({ type: 'cmd', cmd: 'openSettings' }); };
+  el.appendChild(b);
 }
 function keylogHealthText(k) {
   k = k || {};
@@ -570,7 +597,8 @@ function makeAudioContext() {
   }
   return ac;
 }
-function playPcm(int16) {
+function playPcm(int16, alreadyCounted) {
+  if (!alreadyCounted) pcmFrames += 1;
   if (!int16 || int16.length === 0) return;
   function start() {
     try {
@@ -1290,7 +1318,7 @@ if (m.type === 'ack') {
   return;
 }
 if (m.type === 'status') { var deviceNote = statusNote(m); if (deviceNote) setStatus(deviceNote); return; }
-if (m.type === 'pcm') { if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true))); return; }
+if (m.type === 'pcm') { pcmFrames += 1; if (m.b64 && !muted) playPcm(new Int16Array(b64(m.b64, true)), true); return; }
 if (m.type === 'photo') {
   setPhoto(m.b64, m.dev);
   if (B && B.saveB64) {
@@ -1314,7 +1342,9 @@ if (m.type === 'camera') {
 }
 if (m.type === 'media-error') {
 var emsg = mediaErrorMessage(m);
-setStatus(emsg); addAlert(emsg, m.dev, 'err'); return;
+setStatus(emsg); addAlert(emsg, m.dev, 'err');
+if (typeof showErrorStrip === 'function') showErrorStrip(emsg);
+return;
 }
 if (m.type === 'micMode') {
 var mmsel = document.getElementById('micMode');
@@ -1391,9 +1421,9 @@ safe(function(){ if (typeof renderArrival === 'function') renderArrival(); });
 if (typeof e.data !== 'string') {
 var dec = decodeBinary(new Uint8Array(e.data));
 if (dec.jpeg) { __frame(enc64(dec.jpeg)); return; }
-if (muted) return;
 var pcm = pcmBytes(dec.pcm);
-if (pcm) playPcm(pcm); return;
+if (pcm) { pcmFrames += 1; if (!muted) playPcm(pcm, true); }
+return;
 }
 var m;
 try { m = JSON.parse(e.data); } catch (err) { return; }
@@ -1474,9 +1504,8 @@ if (!m || typeof m !== 'object') return;
 if (m.__bin) {
   var dec = decodeBinary(new Uint8Array(b64(m.__bin)));
   if (dec.jpeg) { __frame(enc64(dec.jpeg)); return; }
-  if (muted) return;
   var pcm = pcmBytes(dec.pcm);
-  if (pcm) playPcm(pcm);
+  if (pcm) { pcmFrames += 1; if (!muted) playPcm(pcm, true); }
   return;
 }
 if (m.__hello) { if (m.dev) addDev(m.dev); if (m.devs) m.devs.forEach(addDev); return; }
@@ -1543,6 +1572,14 @@ function refreshClipStats() {
 }
 refreshClipStats();
 setInterval(refreshClipStats, 5000);
+function refreshHealthBanner() {
+  fetch((location.protocol === 'file:' ? 'http://127.0.0.1:8080' : '') + '/health' + (TOK ? '?t=' + encodeURIComponent(TOK) : ''))
+    .then(function (r) { return r.json(); })
+    .then(function (j) { if (j && j.health) renderHealthBanner(j.health); })
+    .catch(function () {});
+}
+refreshHealthBanner();
+setInterval(refreshHealthBanner, 5000);
 function act(label, o) { send(o); setStatus('sent ' + label); }
 document.getElementById('addPlace').onclick = function () {
 var pf = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
@@ -1611,6 +1648,18 @@ function audioToggle(seconds) {
   });
 }
 document.getElementById('unlock').onclick = function () { audioToggle(300); };
+var hiBtn = document.getElementById('hi');
+if (hiBtn) hiBtn.onclick = function () { audioToggle(300); };
+(function audioGestureUnlock(){
+  if (typeof document === 'undefined' || !document.addEventListener) return;
+  function remove() {
+    document.removeEventListener('pointerdown', unlock, true);
+    document.removeEventListener('keydown', unlock, true);
+  }
+  function unlock() { resumeAudio().then(remove, function() {}); }
+  document.addEventListener('pointerdown', unlock, true);
+  document.addEventListener('keydown', unlock, true);
+})();
 document.getElementById('mute').onclick = function () {
 muted = !muted;
 this.textContent = muted ? 'Unmute' : 'Mute';
@@ -2086,7 +2135,8 @@ var arrival=document.createElement('div');arrival.id='arrival';
 var arrivalState=document.createElement('span');arrivalState.id='arrivalState';
 var frameCountEl=document.createElement('span');frameCountEl.id='frameCount';
 var frameAgeEl=document.createElement('span');frameAgeEl.id='frameAge';
-arrival.append(arrivalState,frameCountEl,frameAgeEl);
+var pcmFramesEl=document.createElement('span');pcmFramesEl.id='pcmFrames';
+arrival.append(arrivalState,frameCountEl,frameAgeEl,pcmFramesEl);
 var PANELS=[
 ['live','Live',function(){return [arrival,byId('map'),byId('where'),byId('livebar'),byId('photo'),byId('photocap'),byId('shots'),byId('actionBar')];}],
 ['alerts','Alerts',function(){return [byId('alerts')];}],
@@ -2126,6 +2176,8 @@ function renderArrival() {
   if (stateEl) stateEl.textContent = status;
   var countEl = document.getElementById('frameCount');
   if (countEl) countEl.textContent = 'frames: ' + frameCount;
+  var pcmEl = document.getElementById('pcmFrames');
+  if (pcmEl) pcmEl.textContent = 'pcm: ' + pcmFrames;
   var ageEl = document.getElementById('frameAge');
   if (ageEl) ageEl.textContent = age === null ? 'last-frame age: --' : 'last-frame age: ' + age + 's';
 }

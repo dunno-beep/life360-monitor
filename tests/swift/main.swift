@@ -164,6 +164,12 @@ _ = locOutLive.enqueue(onRec, makeId: { "loc-live" })
 let liveQueued = outboxObj(locOutLive.pendingLines.first ?? "")
 check(!onStale && (liveQueued["stale"] as? Bool) == false, "live location emits stale false")
 print("location emit gates: stale=\(String(describing: offQueued["stale"])) live=\(String(describing: liveQueued["stale"]))")
+var upRetry = UploadRetryCore()
+check(upRetry.record(status: 400) == 3 && upRetry.failures == 1, "upload 400 counts failure and schedules 3s retry")
+check(upRetry.record(status: 500) == 9 && upRetry.failures == 2, "upload retry backoff 9s")
+check(upRetry.record(status: 500) == 27 && upRetry.record(status: 500) == 60, "upload retry backoff 27/60s")
+check(upRetry.record(status: 200) == nil && upRetry.failures == 0 && upRetry.delay == nil, "upload 200 clears failure")
+print("upload retry gate: failures=\(upRetry.failures) delay=\(String(describing: upRetry.delay))")
 
 // Duplicate relay delivery simulation: retries reuse id; receiver stores seen ids durably once.
 let seenFile = tmp.appendingPathComponent("seen.json")

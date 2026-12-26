@@ -283,4 +283,27 @@ class RuntimeLogicTest {
         assertEquals(60_000L, p.delayMs(99))
         assertEquals(5_000L, p.delayMs(-3))
     }
+
+    @Test fun cryptoAndRelayCryptoDir0Interchangeable() {
+        val n = 1L
+        val fromRelay = RelayCrypto.seal("crypto-drift", 0, n)!!
+        assertEquals("crypto-drift", Crypto.open(fromRelay))
+        val fromCrypto = Crypto.seal("crypto-drift", 0)!!
+        assertEquals("crypto-drift", RelayCrypto.open(fromCrypto))
+    }
+
+    @Test fun pendingBinEvictsOldestVideoBeforePcm() {
+        val q = ArrayDeque<ByteArray>()
+        for (i in 0 until 200) q.addLast(byteArrayOf(0x01, i.toByte()))
+        q.addLast(byteArrayOf(0x00, 1, 2, 3))
+        PendingBinCore.evict(q, 200)
+        assertEquals(200, q.size)
+        assertTrue(q.any { it.isNotEmpty() && it[0].toInt() == 0x00 })
+        assertEquals(0x01.toByte(), q.first()[1])
+        val pcmOnly = ArrayDeque<ByteArray>()
+        for (i in 0 until 205) pcmOnly.addLast(byteArrayOf(0x00, i.toByte()))
+        PendingBinCore.evict(pcmOnly, 200)
+        assertEquals(205, pcmOnly.size)
+    }
+
 }

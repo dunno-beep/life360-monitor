@@ -85,7 +85,7 @@ enum FeatureKey: String, CaseIterable {
         case .mic: return true
         case .camera, .location: return true
         case .keylog: return false
-        case .clipCapture, .liveStream: return true
+        case .clipCapture, .liveStream, .liveCamera: return true
         case .silentKeepAlive, .watchdog: return true
         case .relayWatchdog: return true
         case .locWatch: return true

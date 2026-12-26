@@ -46,6 +46,7 @@ const opts = {
   loc: want('loc'),
   photo: want('photo'),
   clip: want('clip'),
+  binPcm: want('bin-pcm'),
   diag: want('diag', 'diag-beacons') || DIAG_LINES.length > 0,
   alerts: Number(value('--alerts', '0')),
   drain: Number(value('--drain', '0')),
@@ -200,6 +201,10 @@ async function runActions() {
   if (opts.clip) {
     const name = value('--clip-name', 'mock-clip-' + Date.now() + '.wav');
     await uploadClip(name, Number(value('--clip-seconds', '1.5')));
+  }
+  if (opts.binPcm && transport && transport.sendBinary) {
+    transport.sendBinary(2, Buffer.alloc(41, 0));
+    summary.sent++;
   }
   for (let i = 1; i <= opts.alerts; i++) {
     sendFrame({ type: 'alert', id: unique('mock-alert-' + i), proto: 2, dev: 'mock-agent',

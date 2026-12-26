@@ -159,6 +159,22 @@ final class Clips {
     private let uploadLock = NSLock()
     private var uploading = Set<String>()
     private var recovered = Set<String>()
+    private let uploadRetryLock = NSLock()
+    private var uploadRetryState = UploadRetryCore()
+    private var uploadRetryWork: DispatchWorkItem?
+
+    private func recordUploadStatus(_ status: Int) -> TimeInterval? {
+        uploadRetryLock.lock(); defer { uploadRetryLock.unlock() }
+        let delay = uploadRetryState.record(status: status)
+        uploadRetryWork?.cancel()
+        uploadRetryWork = nil
+        if let delay {
+            let w = DispatchWorkItem { [weak self] in self?.retryPending() }
+            uploadRetryWork = w
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: w)
+        }
+        return delay
+    }
 
     @discardableResult
     func newSession(prefix: String = "") -> String {
@@ -471,15 +487,12 @@ final class Clips {
             let body = String(data: data ?? Data(), encoding: .utf8)?.prefix(300) ?? ""
             guard err == nil, status == 200 else {
                 Diag.log("clip upload \(name) HTTP \(status) body=\(body)")
-                if status == 400 {
-                    try? FileManager.default.removeItem(at: u)
-                    HealthMon.fail(.clipCapture, "Clip rejected: \(body)")
-                } else {
-                    self.stash(u)
-                    HealthMon.fail(.clipCapture, err?.localizedDescription ?? "Upload HTTP \(status) - queued")
-                }
+                _ = self.recordUploadStatus(status)
+                self.stash(u)
+                HealthMon.fail(.clipCapture, "upload HTTP \(status)")
                 return
             }
+            _ = self.recordUploadStatus(200)
             try? FileManager.default.removeItem(at: u)
             HealthMon.ok(.clipCapture)
             Outbox.shared.send(["type": "alert", "title": "Clip saved",
@@ -580,7 +593,6 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         RelayHealth.shared.start()
         Clips.shared.setEnabled(Settings.shared.isOn(.clipCapture))
         Clips.shared.recoverPending(reason: "start")
-        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }
     }
 
     func releaseSessionForDisarm(reassert: Bool = true) {
@@ -1142,7 +1154,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             cameraLive(false, "camera disabled")
             return
         }
-        guard Settings.shared.isOn(.liveCamera) else { return }
+        guard Settings.shared.isOn(.liveCamera) else {
+            cameraLive(false, "live camera off")
+            return
+        }
         guard !videoOn else { return }
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
@@ -1215,32 +1230,32 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
+    private func rejectSnap(_ reason: String) {
+        HealthMon.fail(.camera, "photo rejected: \(reason)")
+        cameraSnap(false, reason)
+    }
+
     func snap() {
-        guard Settings.shared.isOn(.camera) else { cameraSnap(false, "camera disabled"); return }
-        guard Settings.shared.inWindow() else { cameraSnap(false, "outside schedule"); return }
+        guard Settings.shared.isOn(.camera) else { rejectSnap("camera disabled"); return }
+        guard Settings.shared.inWindow() else { rejectSnap("outside schedule"); return }
         let auth = AVCaptureDevice.authorizationStatus(for: .video)
         if auth == .notDetermined {
             AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
                 DispatchQueue.main.async {
                     if ok { self?.snap() }
-                    else {
-                        HealthMon.fail(.camera, "Camera permission denied")
-                        self?.cameraSnap(false, "camera permission denied")
-                    }
+                    else { self?.rejectSnap("camera permission denied") }
                 }
             }
             return
         }
         guard auth == .authorized else {
-            HealthMon.fail(.camera, "Camera permission denied")
-            cameraSnap(false, "camera permission denied")
+            rejectSnap("camera permission denied")
             return
         }
         guard !snapping else { return }
         configureCamera()
         guard configured else {
-            HealthMon.fail(.camera, "Camera unavailable")
-            cameraSnap(false, "camera unavailable")
+            rejectSnap("camera unavailable")
             return
         }
         Diag.log("snap capture")
@@ -1250,8 +1265,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             self.snapping = false
             self.camQ.async { if self.capture.isRunning { self.capture.stopRunning() } }
             Diag.log("snap timeout")
-            HealthMon.fail(.camera, "Snap timed out")
-            self.cameraSnap(false, "Snap timed out")
+            self.rejectSnap("Snap timed out")
         }
         camQ.async {
             if !self.capture.isRunning { self.capture.startRunning() }
@@ -1259,8 +1273,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 guard self.capture.isRunning else {
                     self.snapping = false
                     Diag.log("snap session not running")
-                    HealthMon.fail(.camera, "Capture session not running")
-                    self.cameraSnap(false, "Capture session not running")
+                    self.rejectSnap("Capture session not running")
                     return
                 }
                 Diag.log("snap photo request")
@@ -1275,20 +1288,17 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         camQ.async { if self.capture.isRunning, !self.videoOn { self.capture.stopRunning() } }
         if let e = error {
             Diag.log("photo error \(e.localizedDescription)")
-            HealthMon.fail(.camera, e.localizedDescription)
-            cameraSnap(false, e.localizedDescription)
+            rejectSnap(e.localizedDescription)
             return
         }
         guard let d = p.fileDataRepresentation() else {
             Diag.log("photo no data")
-            HealthMon.fail(.camera, "No JPEG data")
-            cameraSnap(false, "No JPEG data")
+            rejectSnap("No JPEG data")
             return
         }
         guard MediaValidation.isJPEG(d) else {
             Diag.log("photo invalid jpeg bytes=\(d.count)")
-            HealthMon.fail(.camera, "Invalid JPEG data")
-            cameraSnap(false, "Invalid JPEG data")
+            rejectSnap("Invalid JPEG data")
             return
         }
         Diag.log("photo ok bytes=\(d.count)")

@@ -270,6 +270,17 @@ async function reloadOnce() {
   await waitReady(10000);
 }
 
+async function cmdPcmCheck() {
+  await waitReady(8000);
+  const n = await waitEval(
+    `Number(window.pcmFrames || 0)`,
+    (v) => typeof v === 'number' && v > 0,
+    'pcm frames after attach',
+    8000
+  );
+  console.log('pcm frames after attach: ' + n);
+}
+
 async function cmdDrainCheck() {
   await waitReady(8000);
   const expected = [
@@ -326,12 +337,13 @@ const commands = {
   'seed-keylog': cmdSeedKeylog,
   'seed-clips-play': cmdSeedClipsPlay,
   'drain-check': cmdDrainCheck,
+  'pcm-check': cmdPcmCheck,
   'refresh-twice': cmdRefreshTwice
 };
 
 const cmd = process.argv[2];
 if (!cmd || !commands[cmd]) {
-  console.error('usage: node tools/android-smoke.mjs <health|dashboard-ready|seed-keylog|seed-clips-play|drain-check|refresh-twice>');
+  console.error('usage: node tools/android-smoke.mjs <health|dashboard-ready|seed-keylog|seed-clips-play|drain-check|pcm-check|refresh-twice>');
   process.exit(2);
 }
 commands[cmd]().then(() => process.exit(0)).catch((e) => {

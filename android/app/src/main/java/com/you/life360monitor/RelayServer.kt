@@ -51,6 +51,13 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pendingBin = ArrayDeque<ByteArray>()
     private val pendingPushLock = Any()
     private var webViewEverAttached = false
+    private val drainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val drainRunnable = object : Runnable {
+        override fun run() {
+            drainPending()
+            scheduleDrainCheck()
+        }
+    }
     private var kbSeenAt = 0L
     private var kbFull: Boolean? = null
     private var kbInserts = 0
@@ -839,7 +846,17 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         return listOf(t, at, o.optString("type"), o.optString("title"), o.optString("reason")).joinToString("|")
     }
 
-    fun noteWebViewAttached() { webViewEverAttached = true }
+    fun noteWebViewAttached() {
+        webViewEverAttached = true
+        drainHandler.removeCallbacks(drainRunnable)
+        scheduleDrainCheck()
+    }
+
+    private fun scheduleDrainCheck() {
+        drainHandler.removeCallbacks(drainRunnable)
+        val hasPending = synchronized(pendingPushLock) { pendingPush.isNotEmpty() || pendingBin.isNotEmpty() }
+        if (hasPending && RelayService.webView != null) drainHandler.postDelayed(drainRunnable, 2000)
+    }
 
     private fun postBin(w: android.webkit.WebView, d: ByteArray) {
         if (d.isEmpty()) return
@@ -854,6 +871,12 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
 
     fun pushSnapshot() {
         pushText(snapshot())
+        drainPending()
+        scheduleDrainCheck()
+    }
+
+    private fun drainPending() {
+        val w = RelayService.webView ?: return
         val drained: List<String>
         val drainedBin: List<ByteArray>
         synchronized(pendingPushLock) {
@@ -862,7 +885,6 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
             drainedBin = pendingBin.toList()
             pendingBin.clear()
         }
-        val w = RelayService.webView ?: return
         for (j in drained) w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(j) + "})", null) }
         for (b in drainedBin) postBin(w, b)
     }
@@ -885,7 +907,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         if (w == null) {
             synchronized(pendingPushLock) {
                 pendingBin.addLast(d)
-                while (pendingBin.size > 40) pendingBin.removeFirst()
+                PendingBinCore.evict(pendingBin, 200)
             }
             return
         }
