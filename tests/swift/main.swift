@@ -50,13 +50,13 @@ check(!MediaValidation.isJPEG(validJpeg().dropLast()), "truncated JPEG rejected"
 
 // Outbox: UUID ids, durable order, idempotent ack, over-cap never deletes unacked records.
 let outFile = tmp.appendingPathComponent("outbox.jsonl")
-let outbox = OutboxCore(fileURL: outFile, maxBytes: 40)
+let outbox = OutboxCore(fileURL: outFile, maxBytes: 2_000_000)
 let idA = outbox.enqueue(["type": "alert", "title": "A"], makeId: { "id-a" })!
 let idB = outbox.enqueue(["type": "location", "title": "B"], makeId: { "id-b" })!
 check(outbox.enqueue(["type": "alert", "title": "A duplicate"], makeId: { "id-a" }) == nil, "duplicate pending id rejected")
 check(idA == "id-a" && idB == "id-b", "caller supplied ids preserved")
 check(outbox.count == 2, "pending id is not appended twice")
-check(outbox.overCap, "over cap is reported without deleting")
+check(!outbox.overCap, "small outbox stays under cap")
 check(outbox.ack("missing") == false, "unknown ack ignored")
 
 // Delayed direct-send ack, stale/duplicate completion, and token guards.
@@ -119,6 +119,51 @@ let batchDelta = OutboxCore.batchWrites - writesBefore
 check(batchDelta >= 1 && batchDelta <= 2, "enqueue burst batches outbox rewrites")
 let batchReload = OutboxCore(fileURL: batchFile, maxBytes: 2_000_000)
 check(batchReload.count == 100, "batched outbox flush preserves all records")
+
+// Outbox cap: protected loc survives filler eviction; under-cap drops nothing.
+func outboxObj(_ line: String) -> [String: Any] {
+    guard let d = line.data(using: .utf8),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
+    return o
+}
+let capFile = tmp.appendingPathComponent("outbox-cap.jsonl")
+let capOut = OutboxCore(fileURL: capFile, maxBytes: 1_000_000)
+let filler = String(repeating: "x", count: 8000)
+for i in 0..<400 { _ = capOut.enqueue(["type": "alert", "title": "\(i)-\(filler)"], makeId: { "fill-\(i)" }) }
+let capLocId = capOut.enqueue(["type": "loc", "lat": 1.5, "lon": 2.5, "t": 123.0, "stale": true], makeId: { "cap-loc" })
+let capLocs = capOut.pendingLines.map(outboxObj).filter { ($0["type"] as? String) == "loc" }
+check(capLocId == "cap-loc" && capLocs.count == 1 && (capLocs.first?["lat"] as? Double) == 1.5,
+      "loc survives filler eviction")
+check(capOut.dropped > 0, "over-cap filler evictions counted")
+print("outbox cap gate: dropped=\(capOut.dropped) loc=\(capLocs.count)")
+let underFile = tmp.appendingPathComponent("outbox-under.jsonl")
+let underOut = OutboxCore(fileURL: underFile, maxBytes: 1_000_000)
+_ = underOut.enqueue(["type": "alert", "title": "small"], makeId: { "under-cap" })
+check(underOut.dropped == 0, "under cap drops nothing")
+print("outbox under-cap gate: dropped=\(underOut.dropped)")
+let headFile = tmp.appendingPathComponent("outbox-head.jsonl")
+let headOut = OutboxCore(fileURL: headFile, maxBytes: 260)
+_ = headOut.enqueue(["type": "alert", "title": "head"], makeId: { "head" })
+_ = headOut.beginAttempt(transport: "sock")
+for i in 0..<10 { _ = headOut.enqueue(["type": "alert", "title": String(repeating: "y", count: 80) + "\(i)"], makeId: { "tail-\(i)" }) }
+check(headOut.pendingLines.first?.contains("head") == true && headOut.inFlightID == "head",
+      "in-flight head retained under cap pressure")
+
+// Location early-return emission: off-window fix queues stale true; live fix stale false.
+let locOutOff = OutboxCore(fileURL: tmp.appendingPathComponent("loc-off.jsonl"), maxBytes: 1_000_000)
+let offStale = LocationEmitCore.stale(locationEnabled: false, inWindow: true)
+let offRec = LocationEmitCore.payload(lat: 10, lon: 20, speed: 0, heading: 0, acc: 5, t: 1700000000, stale: offStale)
+let offId = locOutOff.enqueue(offRec, makeId: { "loc-off" })
+let offQueued = outboxObj(locOutOff.pendingLines.first ?? "")
+check(offId == "loc-off" && offStale && (offQueued["stale"] as? Bool) == true && (offQueued["type"] as? String) == "loc",
+      "location off queues stale record")
+let locOutLive = OutboxCore(fileURL: tmp.appendingPathComponent("loc-live.jsonl"), maxBytes: 1_000_000)
+let onStale = LocationEmitCore.stale(locationEnabled: true, inWindow: true)
+let onRec = LocationEmitCore.payload(lat: 11, lon: 21, speed: 0, heading: 0, acc: 5, t: 1700000001, stale: onStale)
+_ = locOutLive.enqueue(onRec, makeId: { "loc-live" })
+let liveQueued = outboxObj(locOutLive.pendingLines.first ?? "")
+check(!onStale && (liveQueued["stale"] as? Bool) == false, "live location emits stale false")
+print("location emit gates: stale=\(String(describing: offQueued["stale"])) live=\(String(describing: liveQueued["stale"]))")
 
 // Duplicate relay delivery simulation: retries reuse id; receiver stores seen ids durably once.
 let seenFile = tmp.appendingPathComponent("seen.json")
@@ -392,10 +437,10 @@ func lw(enabled: Bool = true, inWindow: Bool = true, micOn: Bool = true, listeni
 check(lw(), "locwatch baseline offline burst allowed")
 check(!lw(enabled: false), "locwatch disabled gate")
 check(!lw(inWindow: false), "locwatch window gate")
-check(!lw(micOn: false), "locwatch mic gate")
+check(lw(micOn: false), "locwatch mic off still allowed")
 check(!lw(listening: true), "locwatch listening gate")
 check(!lw(callHold: true), "locwatch call gate")
-check(!lw(alwaysOn: true), "locwatch always gate")
+check(lw(alwaysOn: true), "locwatch always on allowed")
 check(!lw(offlineStreak: 2), "locwatch offline streak 2 no")
 check(lw(offlineStreak: 3), "locwatch offline streak 3 yes")
 check(!lw(sinceLastBurst: 119), "locwatch cooldown 119 no")

@@ -711,3 +711,34 @@ test('loc frame updates where text and leaves error strip hidden', () => {
   assert.equal(err.style.display, 'none');
   assert.equal(where.textContent, 'phone: New York · 5s ago · current');
 });
+
+test('Locate button sends cmd locate, Refresh keeps dump, target checkbox controls dev', () => {
+  assert.match(html, /id="locateBtn">Locate<\/button>/);
+  assert.match(html, /id="locBtn">Refresh<\/button>/);
+  const refreshBlock = html.slice(html.indexOf("getElementById('locBtn').onclick"), html.indexOf("if (document.getElementById('locateBtn'))"));
+  assert.match(refreshBlock, /send\(\{ type: 'cmd', cmd: 'dump' \}\)/);
+  const locateBlock = html.slice(html.indexOf("getElementById('locateBtn').onclick"), html.indexOf("document.getElementById('recentre')"));
+  assert.match(locateBlock, /send\(\{ type: 'cmd', cmd: 'locate' \}\)/);
+  assert.match(locateBlock, /setStatus\('locating'\)/);
+  assert.match(locateBlock, /15000/);
+  assert.match(locateBlock, /locateSpinner\(true\)/);
+  assert.match(html, /#locateBtn\.spinning/);
+  const sendSrc = html.slice(html.indexOf('function send(o)'), html.indexOf('function flushSendQueue()'));
+  const runSend = (checked) => {
+    const sent = [];
+    const sandbox = {
+      document: { getElementById(id) { return id === 'tgt' ? { checked } : null; } },
+      state: { sel: 'phone-a' },
+      ws: { readyState: 1, send(t) { sent.push(JSON.parse(t)); } },
+      outq: [], outqDropped: 0, addLog() {}, setStatus() {}
+    };
+    vm.runInNewContext(sendSrc + '\nsend({ type: "cmd", cmd: "locate" });', sandbox);
+    return sent[0];
+  };
+  const targeted = runSend(true);
+  assert.equal(targeted.cmd, 'locate');
+  assert.equal(targeted.dev, 'phone-a');
+  const untargeted = runSend(false);
+  assert.equal(untargeted.cmd, 'locate');
+  assert.equal(Object.prototype.hasOwnProperty.call(untargeted, 'dev'), false);
+});

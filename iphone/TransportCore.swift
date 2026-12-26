@@ -58,6 +58,7 @@ final class OutboxCore {
     let fileURL: URL
     let maxBytes: Int
     private(set) var pendingLines: [String] = []
+    private(set) var dropped = 0
     private var phase: Phase = .idle
     private var activeId: String?
     private var activeTransport = ""
@@ -142,8 +143,31 @@ final class OutboxCore {
               let d = try? JSONSerialization.data(withJSONObject: rec, options: [.sortedKeys]),
               let line = String(data: d, encoding: .utf8) else { return nil }
         pendingLines.append(line)
+        trimToCap()
         persist()
-        return id
+        return pendingLines.contains(where: { Self.id(of: $0) == id }) ? id : nil
+    }
+
+    private func recordType(_ line: String) -> String {
+        Self.parse(line)?["type"] as? String ?? ""
+    }
+
+    private func dropCandidateIndex() -> Int? {
+        var indexes = Array(pendingLines.indices)
+        if inFlightID != nil, !indexes.isEmpty { indexes.removeFirst() }
+        guard !indexes.isEmpty else { return nil }
+        let protected: Set<String> = ["loc", "locationDiagnostic"]
+        if let idx = indexes.first(where: { !protected.contains(recordType(pendingLines[$0])) }) {
+            return idx
+        }
+        return indexes.first
+    }
+
+    private func trimToCap() {
+        while totalBytes > maxBytes, let idx = dropCandidateIndex() {
+            pendingLines.remove(at: idx)
+            dropped += 1
+        }
     }
 
     func beginAttempt(transport: String) -> Attempt? {
@@ -217,6 +241,18 @@ final class OutboxCore {
         activeId = nil
         activeTransport = ""
         return true
+    }
+}
+
+enum LocationEmitCore {
+    static func stale(locationEnabled: Bool, inWindow: Bool) -> Bool {
+        !locationEnabled || !inWindow
+    }
+
+    static func payload(lat: Double, lon: Double, speed: Double, heading: Double,
+                        acc: Double, t: Double, stale: Bool) -> [String: Any] {
+        ["type": "loc", "lat": lat, "lon": lon, "speed": speed, "heading": heading,
+         "acc": acc, "t": t, "stale": stale]
     }
 }
 
@@ -702,7 +738,9 @@ enum LocWatchCore {
                             offlineStreak: Int, silentFor: TimeInterval,
                             sinceLastBurst: TimeInterval, burstsThisHour: Int,
                             lowPower: Bool, charging: Bool, batteryLevel: Int) -> Bool {
-        guard enabled, inWindow, micOn, !listening, !callHold, !alwaysOn else { return false }
+        let micAllowed = micOn || alwaysOn
+        _ = micAllowed
+        guard enabled, inWindow, !listening, !callHold else { return false }
         guard burstsThisHour < maxPerHour, sinceLastBurst >= cooldown else { return false }
         if !charging, batteryLevel >= 0, batteryLevel <= batteryFloor { return false }
         let offlineTrigger = !online && offlineStreak >= offlineNeeded

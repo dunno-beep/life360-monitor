@@ -155,3 +155,33 @@ test('explicit Locate/Refresh diagnostics and one-shot cadence restoration are w
   assert.match(html, /locationDiagnostic/);
   assert.match(html, /LAST KNOWN LOCATION/);
 });
+
+test('backlog fix older than 120s is accepted into trail without moving live marker', () => {
+  const s = load();
+  const liveAt = 1700000000000;
+  assert.equal(s.handleLoc({ lat: 30, lng: 40, dev: 'phone-a', t: 1700000000, addr: 'work' }, liveAt), true);
+  const oldSec = 1699999000;
+  assert.equal(s.handleLoc({ lat: 10, lng: 20, dev: 'phone-a', t: oldSec, addr: 'home' }, liveAt + 1000), true);
+  const fix = s.locState['phone-a'];
+  assert.equal(fix.lat, 30);
+  assert.equal(fix.lng, 40);
+  assert.equal(fix.t, liveAt);
+  assert.equal(fix.trail.length, 2);
+  assert.ok(fix.trail.some(p => p[0] === 10 && p[1] === 20 && p[2] === oldSec * 1000));
+  assert.equal(fix.lastBacklogAt, oldSec * 1000);
+});
+
+test('out-of-order recent live fix is still rejected', () => {
+  const s = load();
+  assert.equal(s.handleLoc({ lat: 30, lng: 40, dev: 'phone-a', t: 1700000003, addr: 'work' }, 1700000003000), true);
+  const before = JSON.stringify(s.locState['phone-a']);
+  assert.equal(s.handleLoc({ lat: 10, lng: 20, dev: 'phone-a', t: 1700000001, addr: 'home' }, 1700000003100), false);
+  assert.equal(JSON.stringify(s.locState['phone-a']), before);
+});
+
+test('queued prefix renders on a fix older than its receive time', () => {
+  const s = load();
+  assert.equal(s.handleLoc({ lat: 10, lng: 20, dev: 'phone-a', t: 1600000000, addr: 'old' }, 1700000000000), true);
+  s.renderWhere(1700000000000);
+  assert.match(s.__where.textContent, /^queued /);
+});

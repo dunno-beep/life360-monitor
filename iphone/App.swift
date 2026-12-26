@@ -139,6 +139,7 @@ struct SilentSettingsView: View {
                 statusLine("tailnet ", status.tailnet ? "up" : "down", bad: !status.tailnet)
                 statusLine("relay ", status.relay ? "connected" : "disconnected", bad: !status.relay)
                 row("queue depth: \(status.queue)", id: "silent.queue")
+                row("dropped: \(status.dropped)", id: "silent.dropped")
                 row("last sync: \(status.lastSync)", id: "silent.lastSync")
                 row("battery: \(status.battery)", id: "silent.battery")
                 gap()
@@ -207,6 +208,7 @@ struct SilentStatus {
     let tailnet = Tailnet.up
     let relay = Sock.shared.isUp || Mqtt.shared.isReady || RelayHealth.shared.state == "up"
     let queue: Int = Outbox.shared.queueDepth
+    let dropped: Int = Outbox.shared.queueDropped
     let lastSync: String = {
         let t = UserDefaults.standard.double(forKey: "lastSync")
         guard t > 0 else { return "never" }
@@ -275,6 +277,8 @@ final class Outbox {
     }
 
     var queueDepth: Int { core.count }
+    var queueDropped: Int { core.dropped }
+    var dropped: Int { core.dropped }
 
     private func currentTransport() -> String? {
         if Sock.shared.isUp { return "sock" }

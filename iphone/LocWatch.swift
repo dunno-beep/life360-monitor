@@ -16,7 +16,9 @@ enum LocWatchCore {
                             offlineStreak: Int, silentFor: TimeInterval,
                             sinceLastBurst: TimeInterval, burstsThisHour: Int,
                             lowPower: Bool, charging: Bool, batteryLevel: Int) -> Bool {
-        guard enabled, inWindow, micOn, !listening, !callHold, !alwaysOn else { return false }
+        let micAllowed = micOn || alwaysOn
+        _ = micAllowed
+        guard enabled, inWindow, !listening, !callHold else { return false }
         guard burstsThisHour < maxPerHour, sinceLastBurst >= cooldown else { return false }
         if !charging, batteryLevel >= 0, batteryLevel <= batteryFloor { return false }
         let offlineTrigger = !online && offlineStreak >= offlineNeeded
@@ -85,8 +87,10 @@ final class LocWatch {
         let tag = online ? "locgap" : "net"
         Diag.log("loc burst start")
         Diag.log("locwatch burst tag=\(tag) s=\(Int(seconds)) online=\(online)")
-        Clips.shared.force = true
-        MicGate.shared.listen(seconds: seconds, tag: tag)
+        if Settings.shared.isOn(.mic) {
+            Clips.shared.force = true
+            MicGate.shared.listen(seconds: seconds, tag: tag)
+        }
         Relay.shared.sendJSON(["type": "alert",
                                "title": online ? "Location gap - recording" : "Offline - recording",
                                "reason": "\(Int(seconds))s queued", "feature": "location",

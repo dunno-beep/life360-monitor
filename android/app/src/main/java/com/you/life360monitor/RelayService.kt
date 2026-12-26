@@ -10,7 +10,6 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.util.Base64
 import android.webkit.WebView
 import org.eclipse.paho.client.mqttv3.MqttAsyncClient
 import org.eclipse.paho.client.mqttv3.MqttCallbackExtended
@@ -114,7 +113,7 @@ class RelayService : Service() {
                     val p = msg?.payload ?: return
                     if (topic != null && topic.endsWith("/bin")) {
                         Crypto.openBinary(p)?.let {
-                            pushBin(it)
+                            srv?.pushBin(it)
                             srv?.broadcastBinary(it)
                         }
                         return
@@ -217,23 +216,6 @@ class RelayService : Service() {
             else -> false
         } else false
     } catch (e: Exception) { false }
-
-    private fun pushText(json: String) {
-        val w = webView ?: return
-        w.post { w.evaluateJavascript("ws.onmessage({data:" + JSONObject.quote(json) + "})", null) }
-    }
-
-    private fun pushBin(d: ByteArray) {
-        val w = webView ?: return
-        if (d.isEmpty()) return
-        if (d[0] == 0x01.toByte()) {
-            val b64 = Base64.encodeToString(d.copyOfRange(1, d.size), Base64.NO_WRAP)
-            w.post { w.evaluateJavascript("__frame('" + b64 + "')", null) }
-            return
-        }
-        val b64 = Base64.encodeToString(d, Base64.NO_WRAP)
-        w.post { w.evaluateJavascript("__bin('" + b64 + "')", null) }
-    }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Swiping the task must not take the relay with it: re-post the

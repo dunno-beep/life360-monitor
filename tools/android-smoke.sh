@@ -182,6 +182,11 @@ end_step
 # verifies no Activity/WebView before the first frame and destroys the Activity with BACK after
 # it has attached (never force-stopping the package/service).
 begin_step "1b" "Fake MQTT device agent + viewer: frames arrive with no WebView and after Activity destruction; buffered drain ordered" "agent-viewer-webview-independent"
+grep -q 'pendingPush.addLast(json)' "$ROOT/android/app/src/main/java/com/you/life360monitor/RelayServer.kt" || fail_assert "pushText does not buffer when WebView is null"
+grep -q 'drained = pendingPush.toList()' "$ROOT/android/app/src/main/java/com/you/life360monitor/RelayServer.kt" || fail_assert "pendingPush is not drained by pushSnapshot/onWebViewReady"
+if grep -q 'private fun pushText\|private fun pushBin' "$ROOT/android/app/src/main/java/com/you/life360monitor/RelayService.kt"; then
+  fail_assert "RelayService still has a duplicate local push path"
+fi
 out="$(EMULATOR_RELAY=1 LOCAL_PORT="$LOCAL_PORT" node --test "$ROOT/tests/emulator.test.mjs" 2>&1)" || fail_assert "emulator harness failed: $out"
 echo "$out"
 end_step

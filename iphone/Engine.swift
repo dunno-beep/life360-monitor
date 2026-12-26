@@ -881,12 +881,20 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Diag.log("location start auth=\(locationAuthState(location.authorizationStatus)) precise=\(location.accuracyAuthorization == .fullAccuracy) enabled=\(Settings.shared.isOn(.location)) services=\(CLLocationManager.locationServicesEnabled())")
     }
 
+    private func emitLocation(_ l: CLLocation, stale: Bool) {
+        Outbox.shared.send(LocationEmitCore.payload(
+            lat: l.coordinate.latitude, lon: l.coordinate.longitude,
+            speed: l.speed, heading: l.course, acc: l.horizontalAccuracy,
+            t: l.timestamp.timeIntervalSince1970, stale: stale))
+    }
+
     func locationManager(_ m: CLLocationManager, didUpdateLocations locs: [CLLocation]) {
         guard let l = locs.max(by: { $0.timestamp < $1.timestamp }) else { return }
         if l.timestamp <= lastLocationTimestamp { return }
         let oneShotActive = locationOneShot.active
         let label = locationOneShotLabel
         guard Settings.shared.isOn(.location) else {
+            emitLocation(l, stale: true)
             if oneShotActive {
                 _ = locationOneShot.finish(token: locationOneShot.token)
                 restoreLocationCadence()
@@ -897,6 +905,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         if oneShotActive {
             guard completeLocationOneShot(l) else { return }
         } else if !Settings.shared.inWindow() {
+            emitLocation(l, stale: true)
             return
         }
         lastLocationTimestamp = l.timestamp
@@ -909,9 +918,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                                    "feature": "location", "ok": true, "push": Settings.shared.isOn(.pushAlerts),
                                    "at": l.timestamp.timeIntervalSince1970])
         }
-        Outbox.shared.send(["type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude,
-                            "speed": l.speed, "heading": l.course, "acc": l.horizontalAccuracy,
-                            "t": l.timestamp.timeIntervalSince1970])
+        emitLocation(l, stale: false)
     }
     func locationManager(_ m: CLLocationManager, didEnterRegion r: CLRegion) {
         geo("Arrived", r)
@@ -941,6 +948,9 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 : e.localizedDescription
             Diag.log("location update failed code=\(ns.code) \(reason)")
             HealthMon.fail(.location, reason)
+            Outbox.shared.send(["type": "locationDiagnostic", "ok": false,
+                                "label": "background", "reason": reason,
+                                "t": Date().timeIntervalSince1970])
         }
     }
 

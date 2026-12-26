@@ -30,6 +30,8 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 .status { font-size:11px; opacity:.6; text-align:right; margin:2px 0; }
 .tgl { display:flex; align-items:center; gap:6px; font-size:12px; padding:3px 0; }
 #where { font-size:13px; background:#131a22; border-radius:10px; padding:10px; margin:8px 0; }
+@keyframes l360spin { to { transform: rotate(360deg); } }
+#locateBtn.spinning::before { content:''; display:inline-block; width:11px; height:11px; margin-right:6px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:l360spin .8s linear infinite; vertical-align:-1px; }
 .pl { display:flex; gap:6px; align-items:center; font-size:12px; background:#131a22; border-radius:8px; padding:7px; margin:3px 0; }
 .pl b { flex:1; font-weight:500; }
 .pl span { opacity:.6; }
@@ -94,6 +96,7 @@ h3 { margin:14px 0 6px; font-size:14px; opacity:.75; }
 <div class="row">
 <button id="saveSnap">Save snapshot</button>
 <button id="locBtn">Refresh</button>
+<button id="locateBtn">Locate</button>
 <button id="recentre">Centre</button>
 <button id="histBtn">History</button>
 <button id="export">Export history</button>
@@ -753,17 +756,37 @@ var locMarkers = Object.create(null);
 var locTrails = Object.create(null);
 var locGeocodeSeq = 0;
 var locLatest = null;
+var locateTimer = null;
+function isBacklogTime(t, nowArg) {
+  var now = typeof nowArg === 'number' ? nowArg : Date.now();
+  var n = Number(t) || 0;
+  if (n > 0 && n < 100000000000) n = n * 1000;
+  return n > 0 && n < now - 120000;
+}
+function locateSpinner(on) {
+  var b = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('locateBtn') : null;
+  if (!b) return;
+  b.disabled = !!on;
+  if (b.classList) b.classList.toggle('spinning', !!on);
+  if (b.setAttribute) b.setAttribute('aria-busy', on ? 'true' : 'false');
+  b.textContent = on ? 'Locating…' : 'Locate';
+}
+function locateArrived() {
+  if (locateTimer) { clearTimeout(locateTimer); locateTimer = null; }
+  locateSpinner(false);
+}
 function locationTimeMs(m) {
   var raw = m && (m.t !== undefined ? m.t : m.at);
   var n = Number(raw);
   if (!isFinite(n) || n <= 0) return Date.now();
   return n < 100000000000 ? Math.round(n * 1000) : Math.round(n);
 }
-function locationAccept(prev, next) {
+function locationAccept(prev, next, nowArg) {
   if (!next) return false;
   if (!prev || !prev.t) return true;
-  if (next.t < prev.t) return false;
-  if (next.t === prev.t && Number(prev.lat) === Number(next.lat) &&
+  var nt = Number(next.t), pt = Number(prev.t);
+  if (nt < pt) return isBacklogTime(nt, nowArg);
+  if (nt === pt && Number(prev.lat) === Number(next.lat) &&
       Number(prev.lng) === Number(next.lng) && String(prev.dev || '') === String(next.dev || '')) return false;
   return true;
 }
@@ -781,11 +804,12 @@ function locStatusText(dev, fix, now) {
   var age = Math.max(0, (t - fix.t) / 1000);
   var addr = locAddress(fix) || 'address pending';
   var ageText = ageLabel(age);
+  var prefix = fix.queued ? 'queued ' : '';
   if (stale(age)) {
-    return 'LAST KNOWN LOCATION — ' + dev + ': ' + addr + ' · ' + ageText +
+    return prefix + 'LAST KNOWN LOCATION — ' + dev + ': ' + addr + ' · ' + ageText +
       (noFix(age) ? ' (no fix for ' + ageText.replace(/ ago$/, '') + ')' : '');
   }
-  return dev + ': ' + addr + ' · ' + ageText + ' · current';
+  return prefix + dev + ': ' + addr + ' · ' + ageText + ' · current';
 }
 function locUpdateLayers(dev) {
   if (typeof map === 'undefined' || !map || typeof L === 'undefined' || !L) return;
@@ -902,7 +926,20 @@ function handleLoc(m, nowArg) {
   var ts = locationTimeMs(m);
   var dev = locDevice(m.dev);
   var prev = locState[dev];
-  if (prev && !locationAccept(prev, { lat: lat, lng: lng, dev: dev, t: ts })) return false;
+  locateArrived();
+  if (prev && !locationAccept(prev, { lat: lat, lng: lng, dev: dev, t: ts }, now)) return false;
+  if (prev && ts < Number(prev.t)) {
+    var liveFix = prev;
+    if (!Array.isArray(liveFix.trail)) liveFix.trail = [];
+    liveFix.trail.push([lat, lng, ts]);
+    if (liveFix.trail.length > 600) liveFix.trail.shift();
+    liveFix.lastBacklogAt = Math.max(Number(liveFix.lastBacklogAt || 0), ts);
+    liveFix.lastBacklog = { lat: lat, lng: lng, t: ts, dev: dev, queued: true };
+    locState[dev] = liveFix;
+    locUpdateLayers(dev);
+    safe(function(){ renderWhere(now); });
+    return true;
+  }
   var moved = !prev || Number(prev.lat) !== lat || Number(prev.lng) !== lng;
   var coord = coordKey(lat, lng);
   var token = ++locGeocodeSeq;
@@ -911,7 +948,10 @@ function handleLoc(m, nowArg) {
   if (trailPts.length > 600) trailPts.shift();
   var addr = m.addr ? String(m.addr) : (prev && prev.addrKey === coord ? prev.addr : '');
   var fix = { lat: lat, lng: lng, dev: dev, t: ts, seq: (prev ? (prev.seq || 0) : 0) + 1,
-              token: token, trail: trailPts, addr: addr, addrKey: coord };
+              token: token, trail: trailPts, addr: addr, addrKey: coord,
+              rx: now, queued: isBacklogTime(ts, now),
+              lastBacklogAt: prev && prev.lastBacklogAt ? Number(prev.lastBacklogAt) : 0 };
+  if (prev && prev.lastBacklog) fix.lastBacklog = prev.lastBacklog;
   locState[dev] = fix;
   if (!locLatest || ts >= Number(locLatest.t || 0)) { locLatest = fix; last = { lat: lat, lng: lng, dev: dev, t: ts }; }
   locUpdateLayers(dev);
@@ -1688,6 +1728,19 @@ document.getElementById('locBtn').onclick = function () {
     setStatus('refresh: ' + ((typeof frameCount === 'number' ? frameCount : 0) - start) + ' frames in 5s');
   }, 5000);
 };
+if (document.getElementById('locateBtn')) {
+  document.getElementById('locateBtn').onclick = function () {
+    if (locateTimer) clearTimeout(locateTimer);
+    locateSpinner(true);
+    setStatus('locating');
+    send({ type: 'cmd', cmd: 'locate' });
+    locateTimer = setTimeout(function () {
+      locateTimer = null;
+      locateSpinner(false);
+      setStatus('locate timeout');
+    }, 15000);
+  };
+}
 document.getElementById('recentre').onclick = function () {
 var f = (state.sel !== '*' && locFixFor(state.sel)) || locLatest || last;
 if (!f || !map) { setStatus('no fix yet'); return; }

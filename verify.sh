@@ -130,7 +130,7 @@ if command -v swiftc >/dev/null 2>&1; then
 fi
 
 ck "binary frame tag" "grep -q 'Data(\[0x01\])' iphone/Relay.swift"
-ck "android tag dispatch" "grep -q '0x01.toByte()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "android tag dispatch" "grep -q '0x01.toByte()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 
 ck "port retry" "grep -q 'portTries' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "upload no cl" "grep -q 'ByteArrayOutputStream' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
@@ -282,7 +282,7 @@ ck "android seen saved before ack" "grep -q 'saveSeenIds()' android/app/src/main
 ck "android mqtt seen saved"     "grep -q 's.saveSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "android receiver commits"    "grep -A25 'private fun saveSeen' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt | grep -q 'CounterCommit.stage(p)' && grep -A25 'private fun commitAll' android/app/src/main/java/com/you/life360monitor/RelayState.kt | grep -q 'for (e in list) e.commit()'"
 ck "android top settings merge"  "grep -q 'k != \"proto\" && k != \"dev\"' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android pushbin keeps tag"   "grep -q 'encodeToString(d, android.util.Base64.NO_WRAP)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'encodeToString(d, Base64.NO_WRAP)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'val body = if (d\[0\] == 0x00.toByte())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt android/app/src/main/java/com/you/life360monitor/RelayService.kt"
+ck "android pushbin keeps tag"   "grep -q 'encodeToString(d, android.util.Base64.NO_WRAP)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'srv?.pushBin(it)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'val body = if (d\[0\] == 0x00.toByte())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "sock delegate open"          "grep -q 'URLSessionWebSocketDelegate' iphone/Sock.swift"
 ck "sock stale completion guard" "grep -q 'guard self.task === ws else { return }' iphone/Sock.swift"
 ck "outbox ack only in-flight"   "grep -q 'if phase != .idle && activeId == id' iphone/TransportCore.swift"
@@ -457,5 +457,11 @@ ck "emulator viewer harness" "test -s tests/emulator.test.mjs && grep -q 'EMULAT
 ck "emulator smoke agent step" "grep -q 'agent-viewer-webview-independent' tools/android-smoke.sh && grep -q 'EMULATOR_RELAY=1' tools/android-smoke.sh && grep -q 'drain-check' tools/android-smoke.mjs"
 ck "android keylog clips health" "grep -q 'keylogHealth()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'clipsHealth()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'serviceReady' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'webViewAttached' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 ck "android binary buffer before attach" "! grep -q 'if (!webViewEverAttached) return' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "locate button controls" "grep -q 'id=\"locateBtn\">Locate' server/public/index.html && grep -q \"send({ type: 'cmd', cmd: 'locate' })\" server/public/index.html && grep -q \"send({ type: 'cmd', cmd: 'dump' })\" server/public/index.html && grep -q \"setStatus('locating')\" server/public/index.html && grep -q '15000' server/public/index.html"
+ck "location stale emits" "grep -q 'func emitLocation(_ l: CLLocation, stale: Bool)' iphone/Engine.swift && grep -q 'emitLocation(l, stale: true)' iphone/Engine.swift && grep -q 'emitLocation(l, stale: false)' iphone/Engine.swift && grep -q 'label.*background' iphone/Engine.swift"
+ck "outbox bounded eviction" "grep -q 'private(set) var dropped = 0' iphone/TransportCore.swift && grep -q 'func trimToCap' iphone/TransportCore.swift && grep -q 'queueDropped' iphone/App.swift && grep -q 'silent.dropped' iphone/App.swift"
+ck "dashboard backlog queued" "grep -q 'isBacklogTime' server/public/index.html && grep -q 'lastBacklogAt' server/public/index.html && grep -q 'queued ' server/public/index.html && grep -q 'locationAccept(prev,.*now' server/public/index.html"
+ck "locwatch mic-off always" "grep -q 'let micAllowed = micOn || alwaysOn' iphone/LocWatch.swift && grep -q 'let micAllowed = micOn || alwaysOn' iphone/TransportCore.swift && grep -q 'if Settings.shared.isOn(.mic)' iphone/LocWatch.swift"
+ck "relay service pending buffer path" "grep -q 'srv?.pushBin(it)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'private fun pushText' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'private fun pushBin' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'pendingPush.addLast(json)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'drained = pendingPush.toList()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
