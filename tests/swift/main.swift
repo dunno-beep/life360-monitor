@@ -221,6 +221,25 @@ _ = kbSame1.ingest(context: nil, edit: .insert("same message"))
 _ = kbSame1.ingest(context: nil, edit: .insert("same message"))
 check(kbSame1.pending.map { $0.text } == ["same message", "same message"], "identical messages both retained")
 check(Set(kbSame1.pending.map { $0.id }).count == 2, "identical messages keep distinct ids")
+// Capture-first: duplicate insert within 10 ms is retained while preferCapture is true.
+var capClock = 7_000.0
+let kbCap = KeyboardLogCore(idFactory: kbId, now: { capClock })
+_ = kbCap.ingest(context: "a", edit: .insert("a"))
+capClock += 0.01
+_ = kbCap.ingest(context: "a", edit: .insert("a"))
+check(kbCap.pendingLines == ["a", "a"], "capture-first keeps duplicate insert within 10 ms")
+print("capture-first gate: \(kbCap.pendingLines)")
+// Flip the test override false: the same case suppresses the duplicate.
+KeyboardLogCore.preferCaptureOverride = false
+var supClock = 8_000.0
+let kbSup = KeyboardLogCore(idFactory: kbId, now: { supClock })
+_ = kbSup.ingest(context: "a", edit: .insert("a"))
+supClock += 0.01
+_ = kbSup.ingest(context: "a", edit: .insert("a"))
+check(kbSup.pendingLines == ["a"], "suppression drops duplicate insert within 10 ms when flag false")
+print("suppression gate: \(kbSup.pendingLines)")
+KeyboardLogCore.preferCaptureOverride = nil
+
 let kbUni = KeyboardLogCore(idFactory: kbId, now: { 3000 })
 let kbMixed = "hi 👨‍👩‍👧‍👦🇺🇸👍🏽dé\nsecond line\t123"
 check(kbUni.ingest(context: nil, edit: .insert(kbMixed))?.text == kbMixed, "keyboard preserves unicode newline and tabs")

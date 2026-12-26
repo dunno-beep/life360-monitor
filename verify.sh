@@ -451,5 +451,6 @@ ck "lan host freshness" "grep -q 'static var lanHostFresh' iphone/Config.swift &
 ck "crypto counters on group" "! grep -q 'UserDefaults\.standard' iphone/Crypto.swift"
 ck "hasRun writes group" "grep -A6 'var hasRun' iphone/App.swift | grep -q 'Config\.shared'"
 ck "screen shared group defaults" "! grep -q 'UserDefaults\.standard' iphone/Screen.swift && grep -q 'Config.shared.string(forKey: \"l360.devid\")' iphone/Screen.swift && grep -q 'Config.shared.object(forKey: \"f_ocr\")' iphone/Screen.swift"
+ck "keylog capture first" "grep -q 'static let preferCapture = true' iphone/KeyboardCore.swift && grep -q '!Self.preferCapture' iphone/KeyboardCore.swift"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

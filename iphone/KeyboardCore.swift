@@ -27,6 +27,12 @@ struct KeyboardBatch: Equatable {
 final class KeyboardLogCore {
     static let maxTextScalars = 200
 
+    /// Capture-first. While true, an insert is always appended; a stale document context produces
+    /// a duplicate rather than a dropped keystroke. Flip to false once duplicate suppression has
+    /// been validated on a device.
+    static let preferCapture = true
+    static var preferCaptureOverride: Bool? = nil
+
     private(set) var pending: [KeyboardEntry] = []
     private(set) var inFlight: KeyboardBatch?
     private var contextHistory: [String] = []
@@ -198,13 +204,17 @@ final class KeyboardLogCore {
             switch edit {
             case .insert(let inserted):
                 guard !inserted.isEmpty else { return nil }
-                let t = now()
-                if let context, lastObservedContext == context, lastInsertText == inserted, t - lastInsertAt < 0.05 {
+                let suppress = Self.preferCaptureOverride.map { !$0 } ?? !Self.preferCapture
+                if suppress,
+                   let context,
+                   lastObservedContext == context,
+                   lastInsertText == inserted,
+                   now() - lastInsertAt < 0.05 {
                     return nil
                 }
                 if let context { pushContext(context.isEmpty ? inserted : context) }
                 lastInsertText = inserted
-                lastInsertAt = t
+                lastInsertAt = now()
                 return appendText(inserted)
             case .delete:
                 if let context {

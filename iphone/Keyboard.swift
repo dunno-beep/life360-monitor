@@ -166,6 +166,7 @@ final class KeyboardViewController: UIInputViewController {
         note("kb_inserts", inserts)
         note("kb_seen", Date().timeIntervalSince1970)
         if inserts % 5 == 1 { beacon("kb insert n=\(store.integer(forKey: "kb_inserts"))") }
+        if inserts % 20 == 1 { beacon("kb cap n=\(inserts)") }
         savePending()
         if core.storageGap { note("kb_gap", core.gapNotice); beacon("kb gap \(core.gapNotice)") }
         if core.shouldFlushNow { flush(); return true }
