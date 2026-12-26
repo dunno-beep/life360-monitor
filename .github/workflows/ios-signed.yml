@@ -166,7 +166,8 @@ jobs:
             case "$got" in *"$want") ;; *) echo "::error::$base appid '$got' does not match '$want'"; exit 1;; esac
             case "$got" in *'*') echo "::error::$base is a wildcard; extensions need explicit ids"; exit 1;; esac
             test -n "$u" || { echo "::error::$base has no UUID"; exit 1; }
-            echo "${base^^}_UUID=$u" >> "$GITHUB_ENV"
+            upper=$(printf '%s' "$base" | tr '[:lower:]' '[:upper:]')
+            echo "${upper}_UUID=$u" >> "$GITHUB_ENV"
           done
           security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
           security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
