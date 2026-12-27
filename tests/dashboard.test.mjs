@@ -159,8 +159,10 @@ test('PCM playback uses the 16 kHz capture rate, resumes audio, and reports erro
 });
 
 test('audio pcmFrames increments on inbound pcm even when muted and media errors hit errstrip', () => {
-  assert.match(html, /document\.addEventListener\('pointerdown'/);
-  assert.match(html, /document\.removeEventListener\('pointerdown', unlock, true\)/);
+  assert.match(html, /attachAudioGesture\(\)/);
+  assert.match(html, /document\.addEventListener\('pointerdown', audioGestureUnlock, true\)/);
+  assert.match(html, /detachAudioGesture\(\)/);
+  assert.match(html, /document\.removeEventListener\('pointerdown', audioGestureUnlock, true\)/);
   assert.match(html, /<button id="hi"/);
   assert.match(html, /#hi[^}]*audioToggle|hiBtn\.onclick/);
   assert.match(html, /if \(typeof showErrorStrip === 'function'\) showErrorStrip\(emsg\)/);

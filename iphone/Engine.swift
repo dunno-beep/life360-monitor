@@ -652,17 +652,16 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
 
     func setMic(_ on: Bool) {
         if on {
-            switch MicStartGuardCore.action(engineRunning: engine.isRunning, tapInstalled: tapInstalled) {
-            case "already":
-                return
-            case "reinstall":
+            if engine.isRunning && !tapInstalled {
                 AudioStateTrace.log("mic-stale-running-no-tap", "reinstall=true")
                 engine.inputNode.removeTap(onBus: 0)
                 engine.stop()
                 engine.reset()
                 tapInstalled = false
-            default:
-                break
+            }
+            guard !engine.isRunning else {
+                micRetries = 0
+                return
             }
             let auth = AVCaptureDevice.authorizationStatus(for: .audio)
             if auth == .notDetermined {
@@ -736,9 +735,39 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     }
                     Diag.log("mic step input")
                     let input = self.engine.inputNode
-                    if !self.tapInstalled {
+                    if self.tapInstalled {
+                        self.engine.prepare()
+                        do { try self.engine.start() } catch {
+                            HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
+                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                            return
+                        }
+                    } else {
                         self.engine.reset()
-                        self.logMicFormat("wait", input.outputFormat(forBus: 0))
+                        self.logMicFormat("prepare", input.outputFormat(forBus: 0))
+                        self.engine.prepare()
+                        Diag.log("mic step start")
+                        AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
+                        self.logMicFormat("start", input.outputFormat(forBus: 0))
+                        do { try self.engine.start() } catch {
+                            if self.tapInstalled {
+                                self.engine.inputNode.removeTap(onBus: 0)
+                                self.tapInstalled = false
+                            }
+                            HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
+                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                            return
+                        }
+                        guard self.engine.isRunning else {
+                            if self.tapInstalled {
+                                self.engine.inputNode.removeTap(onBus: 0)
+                                self.tapInstalled = false
+                            }
+                            HealthMon.fail(.mic, "Microphone unavailable")
+                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+                            return
+                        }
+                        self.logMicFormat("started", input.outputFormat(forBus: 0))
                         let polled = MicInputFormatCore.poll(read: {
                             let f = input.outputFormat(forBus: 0)
                             self.logMicFormat("poll", f)
@@ -751,6 +780,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         guard let fmt = polled.value else {
                             self.tapInstalled = false
                             self.micStarting = false
+                            self.engine.stop()
+                            self.engine.reset()
                             HealthMon.fail(.mic, "invalid input format")
                             Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "invalid input format"])
                             return
@@ -774,28 +805,6 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     }
                     guard self.engine.inputNode.numberOfInputs > 0 else {
                         HealthMon.fail(.mic, "No audio input")
-                        return
-                    }
-                    Diag.log("mic step start")
-                    self.logMicFormat("start", input.outputFormat(forBus: 0))
-                    AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
-                    self.engine.prepare()
-                    do { try self.engine.start() } catch {
-                        if self.tapInstalled {
-                            self.engine.inputNode.removeTap(onBus: 0)
-                            self.tapInstalled = false
-                        }
-                        HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
-                        Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                        return
-                    }
-                    guard self.engine.isRunning else {
-                        if self.tapInstalled {
-                            self.engine.inputNode.removeTap(onBus: 0)
-                            self.tapInstalled = false
-                        }
-                        HealthMon.fail(.mic, "Microphone unavailable")
-                        Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
                         return
                     }
                     AudioStateTrace.log("engine-running", "callHold=\(MicGate.shared.callHold) route=\(self.session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))")

@@ -597,6 +597,20 @@ function makeAudioContext() {
   }
   return ac;
 }
+var audioGestureListeners = false;
+function attachAudioGesture() {
+  if (typeof document === 'undefined' || !document.addEventListener || audioGestureListeners) return;
+  audioGestureListeners = true;
+  document.addEventListener('pointerdown', audioGestureUnlock, true);
+  document.addEventListener('keydown', audioGestureUnlock, true);
+}
+function detachAudioGesture() {
+  if (typeof document === 'undefined' || !document.removeEventListener || !audioGestureListeners) return;
+  document.removeEventListener('pointerdown', audioGestureUnlock, true);
+  document.removeEventListener('keydown', audioGestureUnlock, true);
+  audioGestureListeners = false;
+}
+function audioGestureUnlock() { resumeAudio().then(detachAudioGesture, function () {}); }
 function playPcm(int16, alreadyCounted) {
   if (!alreadyCounted) pcmFrames += 1;
   if (!int16 || int16.length === 0) return;
@@ -627,10 +641,11 @@ function playPcm(int16, alreadyCounted) {
       try { pr = ac.resume(); }
       catch (e) { audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); return; }
       if (pr && pr.then) {
-        pr.then(start, function (e) { audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); });
+        pr.then(function () { detachAudioGesture(); start(); }, function (e) { audioError('Audio blocked - tap Audio ON: ' + (e && e.message ? e.message : e)); });
         return;
       }
       if (ac.state === 'suspended') { audioError('Audio blocked - tap Audio ON'); return; }
+      detachAudioGesture();
     }
     start();
   } catch (e) {
@@ -1650,16 +1665,7 @@ function audioToggle(seconds) {
 document.getElementById('unlock').onclick = function () { audioToggle(300); };
 var hiBtn = document.getElementById('hi');
 if (hiBtn) hiBtn.onclick = function () { audioToggle(300); };
-(function audioGestureUnlock(){
-  if (typeof document === 'undefined' || !document.addEventListener) return;
-  function remove() {
-    document.removeEventListener('pointerdown', unlock, true);
-    document.removeEventListener('keydown', unlock, true);
-  }
-  function unlock() { resumeAudio().then(remove, function() {}); }
-  document.addEventListener('pointerdown', unlock, true);
-  document.addEventListener('keydown', unlock, true);
-})();
+attachAudioGesture();
 document.getElementById('mute').onclick = function () {
 muted = !muted;
 this.textContent = muted ? 'Unmute' : 'Mute';
