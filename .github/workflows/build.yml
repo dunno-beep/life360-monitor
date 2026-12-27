@@ -1,0 +1,111 @@
+name: sync2 build-only CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync2-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-build-only:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: npm test
+        run: npm test
+
+      - name: Select newest Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Swift core tests (unsigned build only)
+        run: |
+          swiftc \
+            ios/Sources/Sync2/Core/Config.swift \
+            ios/Sources/Sync2/Core/WireCrypto.swift \
+            ios/Sources/Sync2/Core/TransportCore.swift \
+            ios/Sources/Sync2/Core/WebSocketTransport.swift \
+            ios/Sources/Sync2/Core/MQTTTransport.swift \
+            ios/Sources/Sync2/Core/TransportFacade.swift \
+            ios/Sources/Sync2/Core/OutboxCore.swift \
+            ios/Sources/Sync2/Core/Diag.swift \
+            ios/Sources/Sync2/Core/SettingsCore.swift \
+            ios/Sources/Sync2/Core/WAVCore.swift \
+            ios/Sources/Sync2/Core/MediaChunkCore.swift \
+            ios/Sources/Sync2/Core/FeaturesPreservedCore.swift \
+            ios/Sources/Sync2/Core/MediaUploader.swift \
+            ios/Sources/Sync2/Core/WireSession.swift \
+            ios/Tests/main.swift \
+            -o /tmp/sync2-swift-build-only-tests
+          /tmp/sync2-swift-build-only-tests
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: cd ios && xcodegen generate
+
+      - name: Verify invariants
+        run: bash verify.sh
+
+      - name: Unsigned xcodebuild
+        run: |
+          cd ios
+          xcodebuild -project Sync2.xcodeproj -scheme Sync2 \
+            -sdk iphoneos -configuration Release \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Assert keyboard appex exists in unsigned product
+        run: |
+          set -euo pipefail
+          APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name 'Sync2.app' -type d | head -1)
+          test -n "$APP"
+          test -d "$APP/PlugIns/Life360Keyboard.appex"
+          COUNT=$(find "$APP/PlugIns" -maxdepth 1 -name '*.appex' -type d | wc -l | tr -d ' ')
+          test "$COUNT" -eq 1
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/PlugIns/Life360Keyboard.appex/Info.plist")" = "app.cassava9339.ivory1607.keyboard"
+
+  android-build-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: npm test
+        run: npm test
+
+      - name: Verify invariants
+        run: bash verify.sh
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.5
+
+      - name: Gradle JVM tests and unsigned debug build
+        run: |
+          cd android
+          gradle testDebugUnitTest assembleDebug

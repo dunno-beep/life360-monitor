@@ -19,15 +19,16 @@ source. Old commits are reference only.
 - Profile expiry: **2027-10-31**.
 - App Group asserted in both the app and keyboard profiles and written by the app:
   `group.f0f60c3925d8a7e3.1`.
-- Keyboard provisioning profile secret: `SIGN_PROVISION_KEYBOARD_B64`
-  (alias `SIGN_KEYBOARD_PROVISION_B64` supported). Both profiles must carry the
+- Keyboard provisioning profile secret: `SIGN_PROVISION_KEYBOARD_B64` (one
+  standardized name; no alias). Both profiles must carry the
   device UDID and app group `.1`, and the keyboard profile must carry
   `LJ2439J8P7.app.cassava9339.ivory1607.keyboard`.
 - BG refresh identifier: `com.cassava.l360.refresh` (matching project.yml and
   `BGTaskScheduler` register call).
 - Preserved features (must be tested/proven): location, battery, motion,
-  clipboard, app-group writes, seal/ack/replay-guard crypto, pairing + QR, outbox,
-  and the three-identical-dashboard rule (source + two Android asset copies).
+  clipboard (60 s poll interval), app-group writes, seal/ack/replay-guard crypto,
+  pairing + QR, outbox, and the three-identical-dashboard rule (source + two
+  Android asset copies).
 - No paid Apple account. Anything needing a paid entitlement degrades with an
   `alert` and never crashes.
 - iOS CFBundleDisplayName and CFBundleName: `sync 2.0`.

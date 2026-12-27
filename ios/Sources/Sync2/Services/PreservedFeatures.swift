@@ -13,7 +13,7 @@ final class ClipboardService {
         timer?.invalidate(); timer = nil
         if enabled {
             poll()
-            timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.poll() }
+            timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in self?.poll() }
         }
     }
 

@@ -1,8 +1,6 @@
 name: sync 2.0 iOS CI
 
 on:
-  push:
-  pull_request:
   workflow_dispatch:
 
 permissions:

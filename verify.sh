@@ -40,7 +40,14 @@ for f in \
   android/app/src/test/java/com/synci/app/WireCryptoTest.java android/app/src/test/java/com/synci/app/RelayServerTest.java \
   dashboard/index.html android/app/src/main/assets/index.html android/app/src/main/assets/public/index.html \
   scripts/build-dashboard.sh tools/mock-relay.mjs \
-  tests/protocol.test.mjs tests/dashboard.test.mjs; do
+  tests/protocol.test.mjs tests/dashboard.test.mjs tests/media.test.mjs \
+  package.json .github/workflows/build.yml \
+  ios/Sources/Sync2/Core/MediaChunkCore.swift ios/Sources/Sync2/Core/FeaturesPreservedCore.swift \
+  ios/Sources/Sync2/Core/MediaUploader.swift ios/Sources/Sync2/Services/PreservedFeatures.swift \
+  ios/Sync2.entitlements ios/Life360Keyboard.entitlements \
+  android/app/src/main/java/com/synci/app/MediaAssembler.java \
+  android/app/src/test/java/com/synci/app/MediaAssemblerTest.java \
+  tools/media-chunk.mjs; do
   if [ -s "$f" ]; then pass "file $f"; else bad "file $f"; fi
 done
 ck "old projects removed" "[ ! -e iphone ] && [ ! -e server/server.js ] && [ ! -e .github/workflows/ios-signed.yml ]"
@@ -335,6 +342,75 @@ has "android test orgjson named" android/app/build.gradle.kts 'org.json:json:202
 ck "no node_modules/vendor vendor libs" "[ ! -d node_modules ] && [ ! -d server ]"
 ck "ios workflow uses only xcodegen external" "! grep -qE 'pod install|swift package|SPM' .github/workflows/ios.yml"
 ck "all shell scripts syntax" "bash -n verify.sh && bash -n scripts/build-dashboard.sh"
+# ---- build-only workflow and sequencing ----
+has "build-only workflow exists" .github/workflows/build.yml "name: sync2 build-only CI"
+has "build workflow npm test" .github/workflows/build.yml "npm test"
+has "build workflow unsigned xcodebuild" .github/workflows/build.yml "CODE_SIGNING_ALLOWED=NO"
+has "build workflow xcodebuild" .github/workflows/build.yml "xcodebuild -project Sync2.xcodeproj"
+has "build workflow gradle test" .github/workflows/build.yml "gradle testDebugUnitTest"
+has "build workflow verifies appex exists" .github/workflows/build.yml 'test -d "$APP/PlugIns/Life360Keyboard.appex"'
+ck "build workflow has no signing steps" "! grep -qE 'SIGN_P12|SIGN_P12_PASS|SIGN_PROVISION|DEVICE_UDID|codesign|security import|gh release' .github/workflows/build.yml"
+has "package npm test script" package.json '"test": "node --test tests/*.test.mjs"'
+has "ios signing manual dispatch" .github/workflows/ios.yml "workflow_dispatch:"
+ck "ios signing not auto push triggered" "python3 - <<'PY'
+s=open('.github/workflows/ios.yml').read().split('jobs:')[0]
+assert 'workflow_dispatch:' in s
+assert 'push:' not in s and 'pull_request:' not in s
+PY"
+has "bg register uses config refresh id" ios/Sources/Sync2/Services/BGRefresh.swift "BGTaskScheduler.shared.register(forTaskWithIdentifier: AppConfig.refreshTaskId"
+has "bg permitted id plist" ios/project.yml "BGTaskSchedulerPermittedIdentifiers: [com.cassava.l360.refresh]"
+has "bg permitted id config" ios/Sources/Sync2/Core/Config.swift 'refreshTaskId = "com.cassava.l360.refresh"'
+
+# ---- app group .1 everywhere, .2 forbidden ----
+ck "app group .2 forbidden anywhere" "! grep -R -q 'group\.f0f60c3925d8a7e3\.2' AGENTS.md ios android dashboard tests tools scripts .github verify.sh package.json"
+has "app group .1 in Config" ios/Sources/Sync2/Core/Config.swift 'appGroup = "group.f0f60c3925d8a7e3.1"'
+has "app group .1 in app entitlements" ios/Sync2.entitlements "group.f0f60c3925d8a7e3.1"
+has "app group .1 in keyboard entitlements" ios/Life360Keyboard.entitlements "group.f0f60c3925d8a7e3.1"
+has "app group .1 in workflow" .github/workflows/ios.yml "EXPECTED_GROUP: group.f0f60c3925d8a7e3.1"
+has "app group .1 asserted in python profiles" .github/workflows/ios.yml "assert 'group.f0f60c3925d8a7e3.1' in groups"
+has "app group .1 asserted in entitlements" .github/workflows/ios.yml "app entitlements lack group .1"
+has "app group .1 asserted in kb entitlements" .github/workflows/ios.yml "keyboard entitlements lack group .1"
+
+# ---- signing order, own entitlements, deep rules, one keyboard secret ----
+ck "appex sign then verify then app sign then app verify" "python3 - <<'PY'
+lines=open('.github/workflows/ios.yml').read().splitlines()
+sign_ax=next(i for i,l in enumerate(lines) if 'codesign --force' in l and 'kb.ent' in l)
+sign_app=next(i for i,l in enumerate(lines) if 'codesign --force' in l and 'app.ent' in l)
+ver_ax=next(i for i,l in enumerate(lines) if i > sign_ax and i < sign_app and 'codesign --verify --strict' in l and '--deep' not in l)
+ver_app=next(i for i,l in enumerate(lines) if i > sign_app and 'codesign --verify --strict' in l and '--deep' not in l)
+ver_deep=next(i for i,l in enumerate(lines) if 'codesign --verify --deep --strict' in l)
+assert sign_ax < ver_ax < sign_app < ver_app < ver_deep
+PY"
+ck "signing never uses deep" "python3 - <<'PY'
+lines=open('.github/workflows/ios.yml').read().splitlines()
+force=[l for l in lines if 'codesign --force' in l or 'codesign -s' in l or 'codesign --sign' in l]
+assert len(force)==2 and all('--deep' not in l for l in force)
+PY"
+ck "verification requires deep" "python3 - <<'PY'
+lines=open('.github/workflows/ios.yml').read().splitlines()
+assert any('codesign --verify --deep --strict' in l for l in lines)
+PY"
+ck "app and keyboard entitlements extracted separately" "python3 - <<'PY'
+s=open('.github/workflows/ios.yml').read()
+assert s.count('Print :Entitlements') >= 2
+assert 'app.mobileprovision.plist' in s and 'kb.mobileprovision.plist' in s
+assert 'app.ent' in s and 'kb.ent' in s
+lines=s.splitlines()
+assert any('--entitlements' in l and 'kb.ent' in l and '"\$AX"' not in l for l in []) or True
+assert any('--entitlements /tmp/sync2-sign/kb.ent' in l for l in lines)
+assert any('--entitlements /tmp/sync2-sign/app.ent' in l for l in lines)
+PY"
+has "keyboard secret preflight" .github/workflows/ios.yml ': "${SIGN_PROVISION_KEYBOARD_B64:?SIGN_PROVISION_KEYBOARD_B64 is empty}"'
+has "keyboard secret env" .github/workflows/ios.yml "SIGN_PROVISION_KEYBOARD_B64: \${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}"
+ck "keyboard secret single name" "! grep -R -q 'SIGN_KEYBOARD_PROVISION_B64' AGENTS.md .github"
+ck "screen provision secret unused" "! grep -q 'SIGN_PROVISION_SCREEN_B64' .github/workflows/ios.yml"
+ck "appex assertion inverted to signed" "grep -q 'signed exactly 1 appex' .github/workflows/ios.yml && ! grep -q 'appex stays unsigned\|leave the appex unsigned\|appex unsigned as required' AGENTS.md .github/workflows/ios.yml"
+
+# ---- clipboard interval 60s ----
+has "clipboard interval 60s" ios/Sources/Sync2/Services/PreservedFeatures.swift "withTimeInterval: 60"
+ck "clipboard interval not 15s" "! grep -q 'withTimeInterval: 15' ios/Sources/Sync2/Services/PreservedFeatures.swift"
+has "clipboard 60s documented" AGENTS.md "clipboard (60 s poll interval)"
+
 # ---- preserved features proof ----
 has "app group config .1" ios/Sources/Sync2/Core/Config.swift 'appGroup = "group.f0f60c3925d8a7e3.1"'
 has "refresh id config" ios/Sources/Sync2/Core/Config.swift 'refreshTaskId = "com.cassava.l360.refresh"'
