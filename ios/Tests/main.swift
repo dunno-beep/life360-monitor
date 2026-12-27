@@ -101,7 +101,8 @@ expect(seenStore.seenIds().last == "id-69", "seen-id set keeps newest")
 let clipWav = WAVCore.encodePCM16Mono([1, 2, 3, 4], sampleRate: 16000)
 let sealedClip = try crypto.sealClip(clipWav)
 expect(Array(sealedClip.prefix(4)) == Array("S2CL".utf8), "clip magic S2CL")
-expect(try crypto.openClip(sealedClip) == clipWav, "clip roundtrip")
+let openedClip = try crypto.openClip(sealedClip)
+expect(openedClip == clipWav, "clip roundtrip")
 var badMagic = sealedClip
 badMagic[0] = 0x00
 expectThrows(WireCryptoError.badMagic, "clip magic rejected") { _ = try crypto.openClip(badMagic) }
