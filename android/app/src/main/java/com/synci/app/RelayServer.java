@@ -420,9 +420,10 @@ public final class RelayServer {
                     if (!tokenEq(token, Protocol.DEVICE_TOKEN)) { sendHttp(out, 403, "application/json", "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8)); return; }
                     try {
                         JSONObject o = new JSONObject(new String(body, StandardCharsets.UTF_8));
-                        String line = o.optString("line", "");
-                        if (line.isEmpty()) { sendHttp(out, 400, "application/json", "{\"error\":\"line\"}".getBytes(StandardCharsets.UTF_8)); return; }
-                        addDiag(line);
+                        String diagLine = o.optString("line", "");
+                        if (diagLine.isEmpty()) { sendHttp(out, 400, "application/json", "{\"error\":\"line\"}".getBytes(StandardCharsets.UTF_8)); return; }
+                        addDiag(diagLine);
+                        broadcast(new JSONObject().put("type", "diag").put("line", diagLine));
                         sendHttp(out, 200, "application/json", "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
                     } catch (Exception e) { sendHttp(out, 400, "application/json", "{\"error\":\"bad json\"}".getBytes(StandardCharsets.UTF_8)); }
                 } else sendHttp(out, 405, "application/json", "{\"error\":\"method\"}".getBytes(StandardCharsets.UTF_8));
@@ -452,8 +453,8 @@ public final class RelayServer {
                     String rawName = first(query, "name");
                     String name = safeClipName(rawName == null ? "clip-" + System.currentTimeMillis() + ".wav" : rawName);
                     if (name.isEmpty()) { sendHttp(out, 400, "application/json", "{\"error\":\"bad name\"}".getBytes(StandardCharsets.UTF_8)); return; }
-                    File target = new File(clipsDir, name);
-                    try (FileOutputStream fos = new FileOutputStream(target)) { fos.write(wav); }
+                    File clipFile = new File(clipsDir, name);
+                    try (FileOutputStream fos = new FileOutputStream(clipFile)) { fos.write(wav); }
                     JSONObject clip = new JSONObject();
                     clip.put("type", "clip"); clip.put("name", name);
                     clip.put("seconds", Double.parseDouble(first(query, "seconds") == null ? "0" : first(query, "seconds")));
