@@ -1,6 +1,12 @@
 name: Build signed iOS IPA (Lemoncert Ad Hoc)
 on:
   workflow_dispatch:
+    inputs:
+      unsigned:
+        description: 'Build unsigned full app and export signing material'
+        required: false
+        default: false
+        type: boolean
 permissions:
   contents: write
 concurrency:
@@ -8,6 +14,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   signed:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.unsigned != true }}
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
@@ -371,3 +378,57 @@ jobs:
           git add "$IPA_NAME" version-ios.txt manifest.plist
           git diff --cached --quiet || git commit -m "ios: publish signed build $VERSION"
           git push
+  unsigned:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.unsigned == true }}
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned full app
+        run: |
+          set -euo pipefail
+          if grep -q 'SyncAppOnly: true' project.yml; then
+            sed -i '' 's/SyncAppOnly: true/SyncAppOnly: false/' project.yml
+          fi
+          grep -q 'SyncAppOnly: false' project.yml
+          grep -q '^  Life360Keyboard:' project.yml
+          grep -q '^  Life360Screen:' project.yml
+          grep -q 'target: Life360Keyboard' project.yml
+          grep -q 'target: Life360Screen' project.yml
+          brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Life360.xcodeproj -scheme sync -sdk iphoneos -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" build
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP=$(find . -name '*.app' -path '*Release-iphoneos*' -not -path '*/Index/*' | head -1)
+          test -n "$APP"
+          test "$(find "$APP" -name '*.appex' | wc -l | tr -d ' ')" -ge 2
+          test "$(/usr/libexec/PlistBuddy -c 'Print :SyncAppOnly' "$APP/Info.plist")" = "false"
+          rm -rf Payload Life360-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/Life360.app
+          zip -qr Life360-unsigned.ipa Payload
+          ls -l Life360-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sync-unsigned-full-ipa
+          path: Life360-unsigned.ipa
+      - name: Export signing material
+        env:
+          SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
+          SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > sign.p12 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > sign.p12
+          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > app.mobileprovision 2>/dev/null \
+            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > app.mobileprovision
+          ls -l sign.p12 app.mobileprovision
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signing-material
+          path: |
+            sign.p12
+            app.mobileprovision
