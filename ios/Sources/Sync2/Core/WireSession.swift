@@ -83,6 +83,7 @@ final class WireSession {
             flushLocked()
         } else {
             cancelTimers()
+            _ = outbox.cancelForTransportChange("")
             lastTransport = .none
             onTransport?(.none, false)
         }

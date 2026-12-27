@@ -57,7 +57,7 @@ final class Sync2Runtime {
         camera.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "camera", title: title, reason: reason, ok: ok) }
 
         mic.onState = { [weak self] snap in
-            self?.keepAlive.update(enabled: true, micEngineRunning: snap.engine)
+            self?.keepAlive.update(enabled: true, micEngineRunning: snap.engine || snap.state != .idle)
         }
         mic.onPCM = { [weak self] samples in
             guard let self, let data = Self.pcmData(samples) else { return }

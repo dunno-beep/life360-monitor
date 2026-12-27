@@ -171,6 +171,13 @@ expect(obCap.pendingIds.last == "cap-11", "outbox keeps newest after cap")
 let obLoaded = OutboxCore(fileURL: obFile)
 expect(obLoaded.pendingIds == ["x1"], "outbox persists JSONL across reload")
 _ = obLoaded.ack(id: "x1")
+let obLoss = OutboxCore(fileURL: nil, maxBytes: 4096)
+_ = obLoss.enqueue(["type": "loc", "id": "loss-1"], id: "loss-1")
+let la = obLoss.beginAttempt(transport: "webSocket")!
+_ = obLoss.markSent(token: la.token)
+expect(obLoss.cancelForTransportChange(""), "transport loss cancels in-flight")
+let lb = obLoss.beginAttempt(transport: "mqtt")
+expect(lb?.id == "loss-1", "transport loss resends on next transport")
 
 // MARK: settings, permission, mic state, latch, keepalive, schedule
 let memStore = MemoryFeatureStore()
@@ -290,7 +297,10 @@ defer {
     _ = waitUntil(2) { !proc.isRunning }
 }
 let base = URL(string: "http://127.0.0.1:\(port)")!
-expect(waitUntil(5) { httpGet(base.appendingPathComponent("health"))?.0 == 200 }, "mock relay starts")
+expect(waitUntil(5) {
+    if let r = httpGet(base.appendingPathComponent("health")) { return r.0 == 200 }
+    return false
+}, "mock relay starts")
 
 // Diag HTTP posts over bearer and lands in relay ring buffer only.
 let diagClient = DiagHTTPClient(baseURL: base, token: AppConfig.deviceToken)
@@ -299,8 +309,10 @@ var diagOK = false
 diagClient.post(line: "diag-test-line") { ok in diagOK = ok; diagSem.signal() }
 expect(diagSem.wait(timeout: .now() + 5) == .success && diagOK, "diag client posts HTTP 200")
 let diagRead = httpGet(base.appendingPathComponent("diag"))
-expect(diagRead?.0 == 200, "diag GET available")
-if let d = diagRead?.1, let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+expect(diagRead != nil && diagRead!.0 == 200, "diag GET available")
+if let d = diagRead?.1,
+   let any = try? JSONSerialization.jsonObject(with: d),
+   let obj = any as? [String: Any],
    let lines = obj["lines"] as? [String] {
     expect(lines.contains(where: { $0.contains("diag-test-line") }), "diag line reaches relay ring buffer")
 } else {
