@@ -1,0 +1,33 @@
+name: p12pass
+on:
+  workflow_dispatch:
+    inputs:
+      newpass:
+        description: new passphrase for the re-exported p12
+        required: true
+concurrency:
+  group: p12pass-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  reexport:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          P12: ${{ secrets.SIGN_P12_B64 }}
+          PASS: ${{ secrets.SIGN_P12_PASS }}
+        run: |
+          printf '%s' "$P12" | base64 -d > c.p12
+          openssl pkcs12 -in c.p12 -passin pass:"$PASS" -nodes -out all.pem 2>/dev/null \
+            || openssl pkcs12 -legacy -in c.p12 -passin pass:"$PASS" -nodes -out all.pem
+          openssl pkcs12 -export -in all.pem -out sign-new.p12 \
+            -passout pass:"${{ inputs.newpass }}" 2>/dev/null \
+            || openssl pkcs12 -legacy -export -in all.pem -out sign-new.p12 \
+               -passout pass:"${{ inputs.newpass }}"
+          openssl pkcs12 -in sign-new.p12 -clcerts -nokeys -passin pass:"${{ inputs.newpass }}" \
+            | openssl x509 -noout -subject -dates
+          echo "bytes=$(wc -c < sign-new.p12)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sign-new
+          path: sign-new.p12
