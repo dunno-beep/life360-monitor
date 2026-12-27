@@ -329,7 +329,7 @@ public final class RelayServer {
         }
     }
 
-    private JSONObject ackFor(JSONObject m) {
+    private JSONObject ackFor(JSONObject m) throws Exception {
         String id = m.optString("id", "");
         if (id.isEmpty()) return null;
         JSONObject ack = new JSONObject();
@@ -796,7 +796,7 @@ public final class RelayServer {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         out.write((type << 4) | (flags & 0x0f));
         writeRemaining(out, body.length);
-        out.write(body);
+        out.write(body, 0, body.length);
         return out.toByteArray();
     }
 
