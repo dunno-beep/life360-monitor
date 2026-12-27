@@ -23,13 +23,13 @@ function parseArgs(argv) {
 
 const args = parseArgs(process.argv.slice(2));
 if (args.help) {
-  process.stdout.write(`usage: tests/media-acceptance.sh [--target mock|device] [--agent-url URL] [--json-out FILE]\n`);
+  process.stdout.write(`usage: tests/media-acceptance.sh [--target mock|real-relay|device] [--agent-url URL] [--json-out FILE]\n`);
   process.exit(0);
 }
 
 let summary;
-if (args.target === 'mock') {
-  summary = await runMediaAcceptance({ target: 'mock' });
+if (args.target === 'mock' || args.target === 'real-relay') {
+  summary = await runMediaAcceptance({ target: args.target });
 } else if (args.target === 'device') {
   if (!args.agentUrl) {
     process.stderr.write('device target requires --agent-url URL or PAIRED_AGENT_URL (paired agent must expose GET /health and POST /run)\n');

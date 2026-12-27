@@ -155,6 +155,9 @@ public final class MediaAssembler {
             if (!actualWhole.equals(st.sha256)) {
                 corruptCount++;
                 log("media hash mismatch blob=" + blobId + " expected=" + st.sha256 + " actual=" + actualWhole);
+                // Drop the just-accepted chunk so the sender can retry it; never store.
+                st.chunks.remove(seq);
+                st.have.remove(seq);
                 return new Ack(blobId, seq, false, "hashMismatch", false, false, false, haveOf(st));
             }
             st.complete = true;

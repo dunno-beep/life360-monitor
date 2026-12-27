@@ -168,4 +168,100 @@ public class MediaAssemblerTest {
         assertEquals(5 * 1024 * 1024, stored.get(0).sealed.length);
         assertArrayEquals(whole, stored.get(0).sealed);
     }
+
+    @Test public void outOfOrderSeq3Before2WaitsThenCompletes() throws Exception {
+        List<MediaAssembler.StoredBlob> stored = new ArrayList<>();
+        MediaAssembler a = new MediaAssembler(null, stored::add);
+        byte[] whole = sample(1536 * 1024);
+        String h = sha(whole);
+        int total = (whole.length + MediaAssembler.MAX_CHUNK_BYTES - 1) / MediaAssembler.MAX_CHUNK_BYTES;
+        assertTrue("expected 5+ chunks, got " + total, total >= 5);
+        int[] order = {0, 1, 3};
+        for (int seq : order) {
+            byte[] chunk = java.util.Arrays.copyOfRange(whole, seq * MediaAssembler.MAX_CHUNK_BYTES,
+                    Math.min(whole.length, (seq + 1) * MediaAssembler.MAX_CHUNK_BYTES));
+            assertTrue(accept(a, "ooo", whole, seq, total, h, chunk, "file", "ooo.bin").ok);
+        }
+        MediaAssembler.Ack syncAfter3 = a.sync("ooo", total, h);
+        assertTrue(syncAfter3.ok && !syncAfter3.complete);
+        assertTrue(java.util.Arrays.stream(syncAfter3.have).anyMatch(x -> x == 3));
+        assertFalse(java.util.Arrays.stream(syncAfter3.have).anyMatch(x -> x == 2));
+        assertTrue("stored before missing seq 2 arrived", stored.isEmpty());
+        for (int seq = 4; seq < total; seq++) {
+            byte[] chunk = java.util.Arrays.copyOfRange(whole, seq * MediaAssembler.MAX_CHUNK_BYTES,
+                    Math.min(whole.length, (seq + 1) * MediaAssembler.MAX_CHUNK_BYTES));
+            MediaAssembler.Ack ack = accept(a, "ooo", whole, seq, total, h, chunk, "file", "ooo.bin");
+            assertTrue(ack.ok && !ack.complete);
+        }
+        assertTrue("stored before missing seq 2 arrived", stored.isEmpty());
+        byte[] c2 = java.util.Arrays.copyOfRange(whole, 2 * MediaAssembler.MAX_CHUNK_BYTES, 3 * MediaAssembler.MAX_CHUNK_BYTES);
+        MediaAssembler.Ack last = accept(a, "ooo", whole, 2, total, h, c2, "file", "ooo.bin");
+        assertTrue(last.ok && last.complete);
+        assertEquals(1, stored.size());
+        assertArrayEquals(whole, stored.get(0).sealed);
+    }
+
+    @Test public void finalChunkWholeBlobHashMismatchRejectedThenRetryStores() throws Exception {
+        List<MediaAssembler.StoredBlob> stored = new ArrayList<>();
+        MediaAssembler a = new MediaAssembler(null, stored::add);
+        byte[] whole = sample(1536 * 1024);
+        String h = sha(whole);
+        int total = (whole.length + MediaAssembler.MAX_CHUNK_BYTES - 1) / MediaAssembler.MAX_CHUNK_BYTES;
+        assertTrue(total >= 5);
+        for (int seq = 0; seq < total - 1; seq++) {
+            byte[] chunk = java.util.Arrays.copyOfRange(whole, seq * MediaAssembler.MAX_CHUNK_BYTES,
+                    (seq + 1) * MediaAssembler.MAX_CHUNK_BYTES);
+            assertTrue(accept(a, "finalhash", whole, seq, total, h, chunk, "file", "final.bin").ok);
+        }
+        int finalSeq = total - 1;
+        int start = finalSeq * MediaAssembler.MAX_CHUNK_BYTES;
+        byte[] goodFinal = java.util.Arrays.copyOfRange(whole, start, whole.length);
+        byte[] badFinal = goodFinal.clone();
+        badFinal[0] ^= 0x55;
+        // Valid per-chunk SHA so the final chunk reaches whole-blob SHA verification.
+        MediaAssembler.Ack bad = a.accept("finalhash", total, finalSeq, h, sha(badFinal),
+                "file", "final.bin", 0, Base64.getEncoder().encodeToString(badFinal));
+        assertFalse(bad.ok);
+        assertEquals("hashMismatch", bad.reason);
+        assertTrue("blob stored despite hashMismatch", stored.isEmpty());
+        MediaAssembler.Ack afterBad = a.sync("finalhash", total, h);
+        assertFalse(afterBad.complete);
+        assertFalse(java.util.Arrays.stream(afterBad.have).anyMatch(x -> x == finalSeq));
+        MediaAssembler.Ack good = accept(a, "finalhash", whole, finalSeq, total, h, goodFinal, "file", "final.bin");
+        assertTrue(good.ok && good.complete);
+        assertEquals(1, stored.size());
+        assertArrayEquals(whole, stored.get(0).sealed);
+        assertEquals(h, stored.get(0).sha256);
+    }
+
+    @Test public void middleChunkCorruptionDuplicateAndDropRecover() throws Exception {
+        List<MediaAssembler.StoredBlob> stored = new ArrayList<>();
+        MediaAssembler a = new MediaAssembler(null, stored::add);
+        byte[] whole = sample(1536 * 1024);
+        String h = sha(whole);
+        int total = (whole.length + MediaAssembler.MAX_CHUNK_BYTES - 1) / MediaAssembler.MAX_CHUNK_BYTES;
+        assertTrue(total >= 5);
+        int mid = total / 2;
+        assertTrue(mid > 0 && mid < total - 1);
+        byte[] midChunk = java.util.Arrays.copyOfRange(whole, mid * MediaAssembler.MAX_CHUNK_BYTES,
+                (mid + 1) * MediaAssembler.MAX_CHUNK_BYTES);
+        byte[] corrupt = midChunk.clone();
+        corrupt[0] ^= 0xff;
+        MediaAssembler.Ack bad = a.accept("mid", total, mid, h, sha(midChunk), "file", "mid.bin", 0,
+                Base64.getEncoder().encodeToString(corrupt));
+        assertFalse(bad.ok);
+        assertEquals("corrupt", bad.reason);
+        for (int seq = 0; seq < total; seq++) {
+            if (seq == mid) continue;
+            byte[] chunk = java.util.Arrays.copyOfRange(whole, seq * MediaAssembler.MAX_CHUNK_BYTES,
+                    Math.min(whole.length, (seq + 1) * MediaAssembler.MAX_CHUNK_BYTES));
+            assertTrue(accept(a, "mid", whole, seq, total, h, chunk, "file", "mid.bin").ok);
+        }
+        MediaAssembler.Ack first = accept(a, "mid", whole, mid, total, h, midChunk, "file", "mid.bin");
+        assertTrue(first.ok && first.complete);
+        MediaAssembler.Ack dup = accept(a, "mid", whole, mid, total, h, midChunk, "file", "mid.bin");
+        assertTrue(dup.ok && dup.complete);
+        assertEquals(1, stored.size());
+        assertArrayEquals(whole, stored.get(0).sealed);
+    }
 }

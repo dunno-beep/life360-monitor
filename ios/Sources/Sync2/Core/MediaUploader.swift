@@ -305,7 +305,12 @@ final class MediaUploader {
         job.activeSeq = nil
         jobs[id] = job
         if activeId == id { activeId = nil }
-        Diag.shared.log("media failed blob=\(id) reason=\(reason); manifest kept for resume")
+        // Permanent failure after retries exhausted: release manifest/sealed/source
+        // rather than leaking them. App kill/transport loss keeps them for resume.
+        store.delete(blobId: id, sourceFile: job.manifest.sourceFile)
+        jobs.removeValue(forKey: id)
+        order.removeAll { $0 == id }
+        Diag.shared.log("media failed blob=\(id) reason=\(reason); manifest/source released after retries")
         onAlert?("Media upload failed", reason, false)
         startNextLocked()
     }

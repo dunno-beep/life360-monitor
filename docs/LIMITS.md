@@ -13,7 +13,10 @@
   `blobId/seq/total/sha256/chunkSha256`; retries are limited to 5 failed attempts
   with bounded backoff; reassembly verifies the whole-blob SHA-256 before storage.
 - Resumable manifest persists partial transfer state; the source file is deleted only
-  after the final complete ack.
+  after the final complete ack. After 5 failed attempts for a permanently failing
+  blob, the manifest, sealed blob, and source file are released (no leak).
+- A whole-blob SHA-256 mismatch rejects the completing chunk and never stores the
+  blob; the sender retries the failed chunk.
 - Keyboard signing is optional at CI time: when `SIGN_PROVISION_KEYBOARD_B64` is empty,
   the signing step strips all `.appex` directories and ships an app-only signed build;
   when supplied, exactly one `Life360Keyboard.appex` is signed with its own profile and

@@ -125,6 +125,9 @@ export class MediaAssembler {
       if (actual !== st.sha256) {
         this.corruptCount++;
         this.log(`media hash mismatch blob=${blobId} expected=${st.sha256} actual=${actual}`);
+        // Drop the just-accepted chunk so a sender retry can replace it; never
+        // store a blob whose whole-blob SHA-256 failed.
+        st.chunks.delete(seq);
         return { type: 'mediaAck', blobId, seq, ok: false, reason: 'hashMismatch', have: this.have(st) };
       }
       st.complete = true;
@@ -221,6 +224,11 @@ export class MediaTransfer {
     return this.manifest;
   }
 
+  cleanupPermanently() {
+    try { deleteManifestAndSources(this.dir, this.manifest); } catch {}
+    this.cleanedUpPermanently = true;
+  }
+
   async syncBroker() {
     let ack;
     for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
@@ -228,7 +236,10 @@ export class MediaTransfer {
         ack = await this.sendAwait(syncMessage(this.manifest, this.sealed));
       } catch { ack = null; }
       if (ack && ack.type === 'mediaAck' && ack.sync) {
-        if (!ack.ok) throw new Error('sync rejected: ' + ack.reason);
+        if (!ack.ok) {
+          this.cleanupPermanently();
+          throw new Error('sync rejected: ' + ack.reason);
+        }
         const have = new Set(Array.isArray(ack.have) ? ack.have : []);
         this.manifest.acked = this.manifest.acked.filter(s => have.has(s));
         saveManifest(this.dir, this.manifest);
@@ -236,6 +247,7 @@ export class MediaTransfer {
       }
       await this.backoff(attempt);
     }
+    this.cleanupPermanently();
     throw new Error('sync failed after retries');
   }
 
@@ -256,6 +268,7 @@ export class MediaTransfer {
       lastReason = (ack && ack.reason) || lastReason || 'no ack';
       if (attempt < this.maxAttempts) await this.backoff(attempt);
     }
+    this.cleanupPermanently();
     throw new Error(`chunk ${seq} failed after ${this.maxAttempts} attempts: ${lastReason}`);
   }
 

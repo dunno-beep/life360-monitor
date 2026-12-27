@@ -100,24 +100,18 @@ test('lost chunk: retry only failure, max 5, recovers, source deleted only after
   assert.equal(broker.completed[0].sealed.equals(sealed), true);
 });
 
-test('chunk retries stop at max 5 and keep source + manifest for later resume', async () => {
+test('permanent failure after 5 attempts releases source, sealed blob and manifest', async () => {
   const dir = tmpDir();
-  const src = sourceFile(dir, 'src.bin', Buffer.from('source-keep'));
+  const src = sourceFile(dir, 'src.bin', Buffer.from('source-permfail'));
   const sealed = makeSealed(600 * 1024);
   const broker = new FakeBroker({ drop: { 1: 99 } });
   const t = new MediaTransfer({ dir, blobId: 'max5', kind: 'clip', name: 'max5.wav', sealed,
     sourceFile: src, sendAwait: x => broker.sendAwait(x), retryDelaysMs: FAST });
   await assert.rejects(() => t.run(), /failed after 5 attempts/);
   assert.equal(t.sentCounts[1], 5);
-  assert.equal(fs.existsSync(src), true);
-  assert.equal(loadManifests(dir).length, 1);
-  // Fix broker and resume with a new transfer instance.
-  broker.drop[1] = 0;
-  const resumed = new MediaTransfer({ dir, blobId: 'max5', kind: 'clip', name: 'max5.wav', sealed: null,
-    sourceFile: src, sendAwait: x => broker.sendAwait(x), retryDelaysMs: FAST });
-  const res = await resumed.run();
-  assert.equal(res.complete, true);
   assert.equal(fs.existsSync(src), false);
+  assert.equal(fs.existsSync(path.join(dir, 'max5.sealed')), false);
+  assert.equal(loadManifests(dir).length, 0);
 });
 
 test('corrupted chunk: rejected by hash, sender retries, then recovers', async () => {

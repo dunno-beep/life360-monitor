@@ -68,6 +68,7 @@ export function createMockRelay() {
   const diagLines = [];
   const keys = [];
   const mediaStored = [];
+  let mediaRequests = 0;
   const mediaAssembler = new MediaAssembler({
     onLog: (line) => {
       diagLines.unshift(line);
@@ -191,6 +192,7 @@ export function createMockRelay() {
           oversize: mediaAssembler.oversizeCount,
           corrupt: mediaAssembler.corruptCount,
           ingestEvents: mediaAssembler.ingestEvents,
+          requests: mediaRequests,
           stored: mediaStored.length
         }
       });
@@ -199,6 +201,7 @@ export function createMockRelay() {
     if (url.pathname === '/media' && req.method === 'POST') {
       const auth = String(req.headers.authorization || '');
       if (!auth.startsWith('Bearer ')) { sendJson(res, 403, { error: 'bearer required' }); return; }
+      mediaRequests++;
       let body = '';
       req.on('data', d => { body += d.toString(); });
       req.on('end', () => {
@@ -221,7 +224,8 @@ export function createMockRelay() {
         media: {
           oversize: mediaAssembler.oversizeCount,
           corrupt: mediaAssembler.corruptCount,
-          ingestEvents: mediaAssembler.ingestEvents
+          ingestEvents: mediaAssembler.ingestEvents,
+          requests: mediaRequests
         },
         diag: diagLines
       });
@@ -300,10 +304,10 @@ export function createMockRelay() {
     keys,
     mediaStored,
     get port() { return server.address()?.port || 0; },
-    start(port = 0) {
+    start(port = 0, host = '127.0.0.1') {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => {
+        server.listen(port, host, () => {
           relay.portValue = server.address().port;
           resolve(relay.portValue);
         });

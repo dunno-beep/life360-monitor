@@ -62,6 +62,8 @@ public final class RelayServer {
     private final Deque<String> keySeenOrder = new ArrayDeque<>();
     private final List<JSONObject> alerts = new ArrayList<>();
     private final List<JSONObject> clips = new ArrayList<>();
+    private final List<JSONObject> mediaStored = new ArrayList<>();
+    private final java.util.concurrent.atomic.AtomicInteger mediaRequests = new java.util.concurrent.atomic.AtomicInteger();
     private final JSONObject health = new JSONObject();
     private final JSONObject mic = initialMic();
     private String photo;
@@ -130,6 +132,14 @@ public final class RelayServer {
             stored.put("name", name); stored.put("bytes", plain.length);
             stored.put("sha256", blob.sha256); stored.put("at", System.currentTimeMillis());
             broadcast(stored);
+        }
+        JSONObject meta = new JSONObject();
+        meta.put("blobId", blob.blobId); meta.put("kind", blob.kind); meta.put("name", blob.name);
+        meta.put("seconds", blob.seconds); meta.put("sha256", blob.sha256);
+        meta.put("bytes", blob.sealed.length); meta.put("total", (blob.sealed.length + MediaAssembler.MAX_CHUNK_BYTES - 1) / MediaAssembler.MAX_CHUNK_BYTES);
+        synchronized (lock) {
+            mediaStored.add(meta);
+            while (mediaStored.size() > 200) mediaStored.remove(0);
         }
     }
 
@@ -223,7 +233,8 @@ public final class RelayServer {
             o.put("media", new JSONObject()
                     .put("oversize", mediaAssembler.oversizeCount())
                     .put("corrupt", mediaAssembler.corruptCount())
-                    .put("ingestEvents", mediaAssembler.ingestEvents()));
+                    .put("ingestEvents", mediaAssembler.ingestEvents())
+                    .put("requests", mediaRequests.get()));
             o.put("clipboard", clipboardText);
             o.put("mic", mic);
             o.put("health", health);
@@ -507,7 +518,39 @@ public final class RelayServer {
             }
             if (off != body.length) body = java.util.Arrays.copyOf(body, off);
 
-            if (path.equals("/health")) {
+            if (path.equals("/media")) {
+                if (!method.equalsIgnoreCase("POST") || !tokenEq(token, Protocol.DEVICE_TOKEN)) {
+                    sendHttp(out, 403, "application/json", "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8)); return;
+                }
+                mediaRequests.incrementAndGet();
+                try {
+                    JSONObject m = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                    if (!"media".equals(m.optString("type"))) {
+                        sendHttp(out, 400, "application/json", "{\"error\":\"media required\"}".getBytes(StandardCharsets.UTF_8)); return;
+                    }
+                    JSONObject ack = handleMedia(m);
+                    sendHttp(out, 200, "application/json", ack.toString().getBytes(StandardCharsets.UTF_8));
+                } catch (Exception e) {
+                    sendHttp(out, 400, "application/json", "{\"error\":\"bad media json\"}".getBytes(StandardCharsets.UTF_8));
+                }
+            } else if (path.equals("/media/stored")) {
+                if (!isAnyToken(token)) { sendHttp(out, 403, "application/json", "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8)); return; }
+                JSONArray arr = new JSONArray();
+                JSONArray diagArr = new JSONArray();
+                synchronized (lock) {
+                    for (JSONObject x : mediaStored) arr.put(x);
+                    for (String l : diag) diagArr.put(l);
+                }
+                JSONObject o = new JSONObject();
+                o.put("stored", arr);
+                o.put("media", new JSONObject()
+                        .put("oversize", mediaAssembler.oversizeCount())
+                        .put("corrupt", mediaAssembler.corruptCount())
+                        .put("ingestEvents", mediaAssembler.ingestEvents())
+                        .put("requests", mediaRequests.get()));
+                o.put("diag", diagArr);
+                sendHttp(out, 200, "application/json", o.toString().getBytes(StandardCharsets.UTF_8));
+            } else if (path.equals("/health")) {
                 if (!isAnyToken(token)) { sendHttp(out, 403, "application/json", "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8)); return; }
                 sendHttp(out, 200, "application/json", healthJson().toString().getBytes(StandardCharsets.UTF_8));
             } else if (path.equals("/diag")) {

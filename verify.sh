@@ -48,6 +48,7 @@ for f in \
   android/app/src/main/java/com/synci/app/MediaAssembler.java \
   android/app/src/test/java/com/synci/app/MediaAssemblerTest.java \
   tools/media-chunk.mjs tools/mock-agent.mjs tools/media-acceptance.mjs \
+  android/app/src/main/java/com/synci/app/RelayMain.java \
   tests/media-acceptance.sh docs/LIMITS.md docs/MEDIA.md; do
   if [ -s "$f" ]; then pass "file $f"; else bad "file $f"; fi
 done
@@ -528,7 +529,7 @@ has "mock agent jpeg cap 1600" tools/mock-agent.mjs "1600 / longest"
 has "mock agent jpeg cap 200kb" tools/mock-agent.mjs "200 * 1024"
 has "mock agent wav cap 60s" tools/mock-agent.mjs "Math.min(60, remaining)"
 has "mock agent wav 16k mono" tools/mock-agent.mjs "16000"
-for c in "200 KB JPEG end-to-end" "force-killed mid-send" "one chunk corrupted in flight" "one chunk dropped in flight" "one chunk duplicated" "5 MB blob over public broker" "relay restarted mid-transfer" "30 s WAV end-to-end" "capture-side caps" "blob over ceiling fails cleanly"; do
+for c in "200 KB JPEG end-to-end" "force-killed mid-send" "middle chunk corrupted in flight" "middle chunk dropped in flight" "middle chunk duplicated" "5 MB blob via external broker" "relay restarted mid-transfer" "30 s WAV end-to-end" "capture-side caps" "blob over ceiling fails cleanly" "out-of-order delivery" "final chunk corrupted" "permanently failing chunk"; do
   has "acceptance case $c" tools/mock-agent.mjs "$c"
 done
 has "acceptance prints summary table" tools/mock-agent.mjs "SUMMARY:"
@@ -542,13 +543,57 @@ has "docs limits 1mb gone" docs/LIMITS.md "1 MB packet ceiling is gone"
 has "docs limits chunk 256kb" docs/LIMITS.md "Chunk ceiling is 256 KB"
 has "docs limits caps jpeg" docs/LIMITS.md "Capture caps are 1600 px / 200 KB"
 has "docs limits caps wav" docs/LIMITS.md "16 kHz mono / 60 s"
-has "docs media measured summary" docs/MEDIA.md "10/10 passed"
-has "docs media measured durations" docs/MEDIA.md "230.7"
+has "docs media measured summary" docs/MEDIA.md "13/13 passed"
+has "docs media measured real relay" docs/MEDIA.md "real embedded relay"
+has "docs media measured durations" docs/MEDIA.md "1360.8"
 has "docs media measured chunk sizes" docs/MEDIA.md "204,828"
-has "docs media measured 5mb chunks" docs/MEDIA.md "20×262,144 B + 28 B"
-has "docs media measured retries" docs/MEDIA.md "seq 0 corrupted in flight; relay rejected"
+has "docs media measured recovery size" docs/MEDIA.md "1,572,892 B"
+has "docs media measured retries" docs/MEDIA.md "corrupt middle seq=3"
 has "docs media device run command" docs/MEDIA.md "tests/media-acceptance.sh"
-has "docs media blob seal invariant" docs/MEDIA.md "counters **1..11**"
+has "docs media blob seal invariant" docs/MEDIA.md "counters **1..14**"
+
+ck "recovery cases require >=1.2MB sealed and >=5 chunks" "grep -q 'MIN_SEALED_BYTES = 1200000' tools/mock-agent.mjs && grep -q 'assert(sealed.length >= MIN_SEALED_BYTES' tools/mock-agent.mjs && grep -q 'expected.total >= 5' tools/mock-agent.mjs && grep -q 'assertMultiChunk' tools/mock-agent.mjs"
+has "middle chunk helper" tools/mock-agent.mjs "function middleSeq(total)"
+has "middle fault seq assertions corrupt" tools/mock-agent.mjs "broker.corruptSeqs[0] === mid"
+has "middle fault seq assertions drop" tools/mock-agent.mjs "broker.dropSeqs[0] === mid"
+has "middle fault seq assertions duplicate" tools/mock-agent.mjs "broker.duplicateSeqs[0] === mid"
+has "out-of-order seq3-before-2 case" tools/mock-agent.mjs "seq 3 before seq 2"
+has "out-of-order waits assertion" tools/mock-agent.mjs "reassembly did not wait incomplete"
+has "final chunk valid chunkSha case" tools/mock-agent.mjs "corrupted with matching chunkSha"
+has "final whole hash rejected not stored" tools/mock-agent.mjs "storedAtHashMismatch"
+has "external broker non-loopback" tools/mock-agent.mjs "nonLoopbackHost()"
+has "external broker published packets assertion" tools/mock-agent.mjs "snap.media.requests"
+has "external broker non-loopback assertion" tools/mock-agent.mjs "isLoopbackHost(externalHostname)"
+has "external broker published packets detail" tools/mock-agent.mjs "published_packets="
+has "permanent failure case" tools/mock-agent.mjs "permanently failing chunk exhausts 5 attempts"
+has "permanent failure cleanup assertions" tools/mock-agent.mjs "manifest leaked after permanent failure"
+has "MediaTransfer permanent cleanup" tools/media-chunk.mjs "cleanupPermanently()"
+has "MediaTransfer cleanup on send retry exhaustion" tools/media-chunk.mjs "this.cleanupPermanently();"
+has "node hashMismatch drops chunk" tools/media-chunk.mjs "st.chunks.delete(seq);"
+has "java hashMismatch drops chunk" android/app/src/main/java/com/synci/app/MediaAssembler.java "st.chunks.remove(seq);"
+has "swift permanent failure releases files" ios/Sources/Sync2/Core/MediaUploader.swift "manifest/source released after retries"
+has "swift fail cleanup store.delete" ios/Sources/Sync2/Core/MediaUploader.swift "store.delete(blobId: id, sourceFile: job.manifest.sourceFile)"
+has "real relay target supported" tools/media-acceptance.mjs "args.target === 'real-relay'"
+has "real relay server starter" tools/mock-agent.mjs "startRealRelay"
+has "real relay classpath env" tools/mock-agent.mjs "REAL_RELAY_CLASSPATH"
+has "real relay main class" android/app/src/main/java/com/synci/app/RelayMain.java "REAL_RELAY_READY"
+has "real relay /media route" android/app/src/main/java/com/synci/app/RelayServer.java 'path.equals("/media")'
+has "real relay /media/stored route" android/app/src/main/java/com/synci/app/RelayServer.java 'path.equals("/media/stored")'
+has "real relay media request counter" android/app/src/main/java/com/synci/app/RelayServer.java "mediaRequests.incrementAndGet()"
+has "real relay media stored metadata" android/app/src/main/java/com/synci/app/RelayServer.java "mediaStored.add(meta)"
+has "real relay media requests health" android/app/src/main/java/com/synci/app/RelayServer.java '.put("requests", mediaRequests.get())'
+ck "build-only CI runs real embedded relay acceptance" "python3 - <<'PY'
+s=open('.github/workflows/build.yml').read()
+assert 'tests/media-acceptance.sh --target real-relay' in s
+assert 'REAL_RELAY_CLASSPATH' in s
+assert 'find android/app/build/intermediates/javac' in s
+PY"
+has "java test out-of-order seq3" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "outOfOrderSeq3Before2WaitsThenCompletes"
+has "java test final hash mismatch retry" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "finalChunkWholeBlobHashMismatchRejectedThenRetryStores"
+has "java test middle chunk corruption duplicate drop" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "middleChunkCorruptionDuplicateAndDropRecover"
+has "docs limits permanent failure release" docs/LIMITS.md "released (no leak)"
+has "docs media 13 cases" docs/MEDIA.md "13/13 passed"
+has "docs media real relay command" docs/MEDIA.md "--target real-relay"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 

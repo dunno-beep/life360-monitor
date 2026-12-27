@@ -109,3 +109,12 @@ jobs:
         run: |
           cd android
           gradle testDebugUnitTest assembleDebug
+
+      - name: Real embedded relay media acceptance (13 cases)
+        run: |
+          set -euo pipefail
+          CP=$(find android/app/build/intermediates/javac -type d -name classes | tr '\n' ':')
+          JSON_JAR=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.json/json" -name 'json-*.jar' | head -1)
+          test -n "$CP"
+          test -n "$JSON_JAR"
+          REAL_RELAY_CLASSPATH="${CP}${JSON_JAR}" ./tests/media-acceptance.sh --target real-relay --json-out real-relay-acceptance.json
