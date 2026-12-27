@@ -132,7 +132,7 @@ expect(clipboard.consider("other") == "other", "clipboard reset allows re-emit")
 
 let pairing = PairingCode.current(relay: "100.94.117.23")
 let pairingURI = PairingCode.encode(pairing)!
-expect(pairingURI.hasPrefix("sync2://pair/?v=1"), "pairing uri")
+expect(pairingURI.hasPrefix("sync2://pair?v=1"), "pairing uri")
 expect(pairingURI.contains("group=group.f0f60c3925d8a7e3.1"), "pairing uri group .1")
 expect(PairingCode.decode(pairingURI) == pairing, "pairing uri roundtrip")
 expect(PairingCode.decode("sync2://pair/?v=2&relay=x&port=1&device=a&viewer=b&group=g") == nil, "pairing rejects version")
