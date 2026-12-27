@@ -28,7 +28,7 @@
             </intent-filter>
         </activity>
         <service
-            android:name=".SynciService"
+            android:name=".RelayService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice"
             android:stopWithTask="false" />

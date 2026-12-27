@@ -67,6 +67,11 @@ public final class RelayServer {
     private final List<JSONObject> mediaStored = new ArrayList<>();
     private final java.util.concurrent.atomic.AtomicInteger mediaRequests = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.atomic.AtomicLong storedBytesTotal = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong packetsIn = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong packetsOut = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong reconnects = new java.util.concurrent.atomic.AtomicLong();
+    private volatile boolean deviceEverConnected = false;
+    private volatile Runnable stateListener;
     private final JSONObject health = new JSONObject();
     private final JSONObject mic = initialMic();
     private String photo;
@@ -164,6 +169,38 @@ public final class RelayServer {
     public long storedBytesTotal() { return storedBytesTotal.get(); }
 
     public long uptimeSeconds() { return Math.max(0, (System.currentTimeMillis() - startedAtMs) / 1000L); }
+
+    public int queueDepth() { return mediaAssembler.inFlightBlobs(); }
+
+    public boolean deviceConnected() { return deviceWs != null || !mqttClients.isEmpty(); }
+
+    public String statusText() { return "relay: " + (deviceConnected() ? "up" : "down") + " · " + queueDepth() + " queued"; }
+
+    public void setStateListener(Runnable listener) { this.stateListener = listener; }
+
+    private void notifyState() { Runnable r = stateListener; if (r != null) r.run(); }
+
+    private void noteDeviceConnected() {
+        if (deviceEverConnected) reconnects.incrementAndGet(); else deviceEverConnected = true;
+    }
+
+    public JSONObject uiState() throws Exception {
+        JSONObject o = new JSONObject();
+        boolean conn = deviceConnected();
+        o.put("connected", conn);
+        o.put("status", conn ? "up" : "down");
+        o.put("uptime", uptimeSeconds());
+        o.put("relayUptimeSeconds", uptimeSeconds());
+        o.put("queueDepth", queueDepth());
+        o.put("packetsIn", packetsIn.get());
+        o.put("packetsOut", packetsOut.get());
+        o.put("reconnects", reconnects.get());
+        o.put("counters", new JSONObject().put("packetsIn", packetsIn.get())
+                .put("packetsOut", packetsOut.get()).put("reconnects", reconnects.get()));
+        o.put("history", snapshot());
+        o.put("health", healthJson());
+        return o;
+    }
 
     public void logUptime() throws Exception {
         addDiag("relay uptime=" + uptimeSeconds() + "s");
@@ -265,6 +302,11 @@ public final class RelayServer {
             o.put("uptime", uptimeSeconds());
             o.put("uptimeSec", uptimeSeconds());
             o.put("relayUptime", uptimeSeconds());
+            o.put("relayUptimeSeconds", uptimeSeconds());
+            o.put("reconnects", reconnects.get());
+            o.put("packetsIn", packetsIn.get());
+            o.put("packetsOut", packetsOut.get());
+            o.put("queueDepth", queueDepth());
             o.put("mic", mic);
             o.put("health", health);
             o.put("keylog", keylogHealth());
@@ -446,12 +488,14 @@ public final class RelayServer {
     }
 
     private void processRawDevice(byte[] frame, RawReply reply) {
+        packetsIn.incrementAndGet();
         try {
             JSONObject m = crypto.openMessage(frame, 0);
             processDeviceMessage(m);
+            notifyState();
             JSONObject ack = ackFor(m);
             if (ack != null && reply != null) {
-                try { reply.send(crypto.sealMessage(ack, 1)); } catch (Exception ignored) {}
+                try { reply.send(crypto.sealMessage(ack, 1)); packetsOut.incrementAndGet(); } catch (Exception ignored) {}
             }
             return;
         } catch (Exception sealedFailure) {
@@ -463,7 +507,8 @@ public final class RelayServer {
             JSONObject m = new JSONObject(new String(frame, StandardCharsets.UTF_8));
             if (!"media".equals(m.optString("type"))) return;
             JSONObject ack = handleMedia(m);
-            if (ack != null && reply != null) reply.send(ack.toString().getBytes(StandardCharsets.UTF_8));
+            if (ack != null && reply != null) { reply.send(ack.toString().getBytes(StandardCharsets.UTF_8)); packetsOut.incrementAndGet(); }
+            notifyState();
         } catch (Exception ignored) {}
     }
 
@@ -588,6 +633,7 @@ public final class RelayServer {
                         sendHttp(out, 400, "application/json", "{\"error\":\"media required\"}".getBytes(StandardCharsets.UTF_8)); return;
                     }
                     JSONObject ack = handleMedia(m);
+                    notifyState();
                     sendHttp(out, 200, "application/json", ack.toString().getBytes(StandardCharsets.UTF_8));
                 } catch (Exception e) {
                     sendHttp(out, 400, "application/json", "{\"error\":\"bad media json\"}".getBytes(StandardCharsets.UTF_8));
@@ -777,6 +823,8 @@ public final class RelayServer {
         boolean device = isDeviceToken(token);
         if (device) {
             deviceWs = conn;
+            noteDeviceConnected();
+            notifyState();
             try {
                 conn.read((opcode, payload) -> {
                     if (opcode == 2 || opcode == 1) {
@@ -787,6 +835,7 @@ public final class RelayServer {
                 });
             } finally {
                 if (deviceWs == conn) deviceWs = null;
+                notifyState();
             }
         } else {
             viewers.add(conn);
@@ -809,11 +858,11 @@ public final class RelayServer {
         if (!m.has("id")) m.put("id", "cmd-" + System.nanoTime());
         byte[] sealed = crypto.sealMessage(m, 1);
         WsConn d = deviceWs;
-        if (d != null) { d.sendBinary(sealed); return; }
+        if (d != null) { d.sendBinary(sealed); packetsOut.incrementAndGet(); return; }
         for (MqttConn c : mqttClients) {
             if (!c.topics.isEmpty()) {
                 String downTopic = c.topics.iterator().next();
-                c.sendPublish(downTopic, sealed);
+                c.sendPublish(downTopic, sealed); packetsOut.incrementAndGet();
             }
         }
     }
@@ -920,6 +969,8 @@ public final class RelayServer {
     private void serveMqtt(WsConn ws) throws Exception {
         MqttConn client = new MqttConn(ws);
         mqttClients.add(client);
+        noteDeviceConnected();
+        notifyState();
         try {
             ws.read((opcode, payload) -> {
                 if (opcode != 2) return;
@@ -947,6 +998,7 @@ public final class RelayServer {
             });
         } finally {
             mqttClients.remove(client);
+            notifyState();
         }
     }
 

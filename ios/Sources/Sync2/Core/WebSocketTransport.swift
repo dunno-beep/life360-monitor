@@ -127,7 +127,7 @@ final class WebSocketTransport: NSObject, ManagedTransport, URLSessionWebSocketD
         guard !stopped else { return }
         reconnectWork?.cancel()
         let next = attempts + 1
-        guard let delay = policy.delay(forAttempt: next) else {
+        guard let delay = policy.jitteredDelay(forAttempt: next) else {
             stopped = true
             return
         }

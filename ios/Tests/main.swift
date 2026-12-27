@@ -211,6 +211,11 @@ expect(policy.delay(forAttempt: 5) == 48, "backoff 48s")
 expect(policy.delay(forAttempt: 6) == 60, "backoff capped at 60s")
 expect(policy.delay(forAttempt: 8) == 60, "last bounded attempt")
 expect(policy.delay(forAttempt: 9) == nil, "retries bounded")
+expect(policy.jitteredDelay(forAttempt: 9) == nil, "jittered retries bounded")
+expect((policy.jitteredDelay(forAttempt: 6, random: { _ in 0.2 }) ?? 0) == 60, "jitter cap 60s")
+let jitLow = policy.jitteredDelay(forAttempt: 2, random: { _ in -0.2 }) ?? 0
+let jitHigh = policy.jitteredDelay(forAttempt: 2, random: { _ in 0.2 }) ?? 0
+expect(jitLow >= 0.1 && jitHigh <= 60 && jitHigh > jitLow, "jitter varies within cap")
 expect(EndpointPolicy.resolve(EndpointInput(tailnetUp: true, configuredTailnetHost: "100.64.1.1", configuredLanHost: "192.168.1.2", recentLanHost: nil)) == "100.64.1.1", "tailnet preferred")
 expect(EndpointPolicy.resolve(EndpointInput(tailnetUp: false, configuredTailnetHost: "100.64.1.1", configuredLanHost: "192.168.1.2", recentLanHost: nil)) == "192.168.1.2", "LAN fallback")
 expect(TailnetInfo.isTailnet("100.94.117.23"), "tailnet range 100.64/10")

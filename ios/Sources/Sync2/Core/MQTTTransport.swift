@@ -309,7 +309,7 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
         guard !stopped else { return }
         reconnectWork?.cancel()
         let next = attempts + 1
-        guard let delay = policy.delay(forAttempt: next) else {
+        guard let delay = policy.jitteredDelay(forAttempt: next) else {
             stopped = true
             return
         }

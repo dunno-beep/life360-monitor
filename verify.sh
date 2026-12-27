@@ -36,7 +36,7 @@ for f in \
   android/settings.gradle.kts android/build.gradle.kts android/app/build.gradle.kts \
   android/app/src/main/AndroidManifest.xml android/app/src/main/java/com/synci/app/Protocol.java \
   android/app/src/main/java/com/synci/app/WireCrypto.java android/app/src/main/java/com/synci/app/RelayServer.java \
-  android/app/src/main/java/com/synci/app/SynciService.java android/app/src/main/java/com/synci/app/MainActivity.java \
+  android/app/src/main/java/com/synci/app/RelayService.java android/app/src/main/java/com/synci/app/MainActivity.java \
   android/app/src/test/java/com/synci/app/WireCryptoTest.java android/app/src/test/java/com/synci/app/RelayServerTest.java \
   dashboard/index.html android/app/src/main/assets/index.html android/app/src/main/assets/public/index.html \
   scripts/build-dashboard.sh tools/mock-relay.mjs \
@@ -76,7 +76,7 @@ has "ios refresh id" ios/project.yml "BGTaskSchedulerPermittedIdentifiers: [com.
 has "android label" android/app/src/main/AndroidManifest.xml 'android:label="synci 2.0"'
 has "android channel id" android/app/src/main/java/com/synci/app/Protocol.java 'CHANNEL_ID = "synci"'
 has "android foreground title" android/app/src/main/java/com/synci/app/Protocol.java 'FOREGROUND_TITLE = "synci 2.0"'
-has "android service foreground" android/app/src/main/java/com/synci/app/SynciService.java "startForeground("
+has "android service foreground" android/app/src/main/java/com/synci/app/RelayService.java "startForeground("
 has "android boot receiver" android/app/src/main/java/com/synci/app/BootReceiver.java "ACTION_BOOT_COMPLETED"
 has "android watchdog" android/app/src/main/java/com/synci/app/RelayWatchdog.java "setInexactRepeating"
 
@@ -602,17 +602,17 @@ has "docs media real relay command" docs/MEDIA.md "--target real-relay"
 has "manifest connectedDevice" android/app/src/main/AndroidManifest.xml 'android:foregroundServiceType="connectedDevice"'
 has "manifest connected device permission" android/app/src/main/AndroidManifest.xml 'FOREGROUND_SERVICE_CONNECTED_DEVICE'
 has "manifest battery exemption permission" android/app/src/main/AndroidManifest.xml 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
-has "service connectedDevice foreground" android/app/src/main/java/com/synci/app/SynciService.java 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE'
-has "service START_STICKY" android/app/src/main/java/com/synci/app/SynciService.java 'return START_STICKY;'
-has "service task removed hook" android/app/src/main/java/com/synci/app/SynciService.java 'public void onTaskRemoved'
-has "service persistent notification" android/app/src/main/java/com/synci/app/SynciService.java '.setOngoing(true)'
-has "boot receiver restarts" android/app/src/main/java/com/synci/app/BootReceiver.java 'SynciService.start(context.getApplicationContext())'
+has "service connectedDevice foreground" android/app/src/main/java/com/synci/app/RelayService.java 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE'
+has "service START_STICKY" android/app/src/main/java/com/synci/app/RelayService.java 'return START_STICKY;'
+has "service task removed hook" android/app/src/main/java/com/synci/app/RelayService.java 'public void onTaskRemoved'
+has "service persistent notification" android/app/src/main/java/com/synci/app/RelayService.java '.setOngoing(true)'
+has "boot receiver restarts" android/app/src/main/java/com/synci/app/BootReceiver.java 'RelayService.start(context.getApplicationContext())'
 has "boot receiver locked boot" android/app/src/main/java/com/synci/app/BootReceiver.java 'LOCKED_BOOT_COMPLETED'
 has "main activity readonly webview" android/app/src/main/java/com/synci/app/MainActivity.java '?readonly=1'
 has "main activity battery exemption" android/app/src/main/java/com/synci/app/MainActivity.java 'ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
 ck "webview does not own relay server" "! grep -q 'new RelayServer' android/app/src/main/java/com/synci/app/MainActivity.java"
 has "dashboard readonly mode" dashboard/index.html "readonlyMode = false"
-has "dashboard readonly suppresses send" dashboard/index.html "if (readonlyMode) return false"
+has "dashboard readonly suppresses send" dashboard/index.html "if (readonlyMode || nativeBridge) return false"
 has "relay uptime counter" android/app/src/main/java/com/synci/app/RelayServer.java "uptimeSeconds()"
 has "relay uptime logged" android/app/src/main/java/com/synci/app/RelayServer.java 'addDiag("relay uptime="'
 has "relay health uptime" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("uptimeSec", uptimeSeconds())'
@@ -623,7 +623,7 @@ has "lifecycle force-stop limitation" docs/RELAY_LIFECYCLE.md "force-stop"
 # ---- device harness + HEIC + real camera + docs ----
 has "harness build flag debug true" android/app/build.gradle.kts 'buildConfigField("boolean", "HARNESS", "true")'
 has "harness build flag release false" android/app/build.gradle.kts 'buildConfigField("boolean", "HARNESS", "false")'
-has "harness service uses flag" android/app/src/main/java/com/synci/app/SynciService.java "BuildConfig.HARNESS"
+has "harness service uses flag" android/app/src/main/java/com/synci/app/RelayService.java "BuildConfig.HARNESS"
 has "harness run route" android/app/src/main/java/com/synci/app/RelayServer.java 'path.equals("/run")'
 has "harness health version" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("version", "2.0")'
 for k in version chunkMax jpegCap wavCap blobsInFlight retriesTotal corruptionsTotal storedBytes; do
@@ -654,6 +654,39 @@ has "docs media device release gate" docs/MEDIA.md '`--target device` is the rel
 has "docs media mock precheck only" docs/MEDIA.md "pre-check only"
 has "docs media device harness health" docs/MEDIA.md "blobsInFlight"
 has "docs media heic case" docs/MEDIA.md "heic_cap"
+
+# ---- WebView bridge / service-owned sockets / notification / resilience ----
+has "relay service class" android/app/src/main/java/com/synci/app/RelayService.java "class RelayService extends Service"
+has "notification channel low" android/app/src/main/java/com/synci/app/RelayService.java "NotificationManager.IMPORTANCE_LOW"
+has "notification channel no sound" android/app/src/main/java/com/synci/app/RelayService.java "ch.setSound(null, null)"
+has "notification no vibration" android/app/src/main/java/com/synci/app/RelayService.java "ch.enableVibration(false)"
+has "notification state text" android/app/src/main/java/com/synci/app/RelayServer.java 'return "relay: " + (deviceConnected() ? "up" : "down") + " · " + queueDepth() + " queued";'
+has "notification update only when changed" android/app/src/main/java/com/synci/app/RelayService.java "if (!text.equals(lastNotificationText))"
+has "service state json bridge" android/app/src/main/java/com/synci/app/RelayService.java "public static String stateJson()"
+has "service ui listener" android/app/src/main/java/com/synci/app/RelayService.java "public static void setUiListener"
+has "webview javascript bridge" android/app/src/main/java/com/synci/app/MainActivity.java 'new Bridge(), "Android"'
+has "bridge getState" android/app/src/main/java/com/synci/app/MainActivity.java '@JavascriptInterface'
+has "bridge evaluateJavascript push" android/app/src/main/java/com/synci/app/MainActivity.java "evaluateJavascript"
+has "dashboard native bridge getState" dashboard/index.html "nativeBridge.getState()"
+has "dashboard relay push" dashboard/index.html "window.__relayPush"
+has "dashboard no socket when native" dashboard/index.html "if (nativeBridge) {"
+ck "webview has no relay socket ownership" "! grep -q 'new RelayServer\|new ServerSocket\|startForegroundService' android/app/src/main/java/com/synci/app/MainActivity.java"
+ck "activity finish does not stop service" "! grep -q 'stopService\|stopSelf' android/app/src/main/java/com/synci/app/MainActivity.java"
+has "battery prompt first run pref" android/app/src/main/java/com/synci/app/MainActivity.java "battery_prompt_shown"
+has "boot completed permission" android/app/src/main/AndroidManifest.xml "RECEIVE_BOOT_COMPLETED"
+has "health relayUptimeSeconds" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("relayUptimeSeconds", uptimeSeconds())'
+has "health reconnects" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("reconnects", reconnects.get())'
+has "health packetsIn" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("packetsIn", packetsIn.get())'
+has "health packetsOut" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("packetsOut", packetsOut.get())'
+has "jittered backoff" ios/Sources/Sync2/Core/TransportCore.swift "func jitteredDelay"
+has "websocket jitter backoff" ios/Sources/Sync2/Core/WebSocketTransport.swift "policy.jitteredDelay"
+has "mqtt jitter backoff" ios/Sources/Sync2/Core/MQTTTransport.swift "policy.jitteredDelay"
+has "jitter cap test" ios/Tests/main.swift "jitter cap 60s"
+has "success resets WS attempts" ios/Sources/Sync2/Core/WebSocketTransport.swift "self.attempts = 0"
+has "success resets MQTT attempts" ios/Sources/Sync2/Core/MQTTTransport.swift "attempts = 0"
+has "relay statusText" android/app/src/main/java/com/synci/app/RelayServer.java "public String statusText()"
+has "relay uiState" android/app/src/main/java/com/synci/app/RelayServer.java "public JSONObject uiState()"
+has "lifecycle evidence counters" docs/RELAY_LIFECYCLE.md "relayUptimeSeconds"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 

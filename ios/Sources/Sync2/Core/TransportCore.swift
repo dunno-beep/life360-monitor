@@ -33,6 +33,15 @@ struct ReconnectPolicy: Equatable {
         }
         return min(cap, d)
     }
+
+    /// Backoff with bounded jitter, always capped at `cap` (60s default).
+    func jitteredDelay(forAttempt attempt: Int, jitterFraction: Double = 0.2,
+                       random: (ClosedRange<Double>) -> Double = { Double.random(in: $0) }) -> TimeInterval? {
+        guard let baseDelay = delay(forAttempt: attempt) else { return nil }
+        let f = max(0, min(0.9, jitterFraction))
+        let factor = 1.0 + random(-f...f)
+        return max(0.1, min(cap, baseDelay * factor))
+    }
 }
 
 enum TransportKind: String {

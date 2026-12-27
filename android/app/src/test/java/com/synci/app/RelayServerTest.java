@@ -277,6 +277,33 @@ public class RelayServerTest {
         return sb.toString();
     }
 
+
+    @Test public void healthLifecycleCountersAndUptimeIncrease() throws Exception {
+        Resp h1 = request("GET", "/health", Protocol.VIEWER_TOKEN, null, null);
+        assertEquals(200, h1.status);
+        JSONObject j1 = new JSONObject(h1.body);
+        for (String k : new String[]{"relayUptimeSeconds", "reconnects", "packetsIn", "packetsOut"}) {
+            assertTrue("missing " + k, j1.has(k));
+        }
+        long u1 = j1.getLong("relayUptimeSeconds");
+        Thread.sleep(1100L);
+        JSONObject j2 = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
+        assertTrue("uptime did not increase monotonically", j2.getLong("relayUptimeSeconds") >= u1 + 1);
+        try (Socket ws = openDeviceWs()) {
+            OutputStream out = ws.getOutputStream();
+            InputStream in = ws.getInputStream();
+            WireCrypto client = new WireCrypto(Protocol.DEVICE_TOKEN);
+            JSONObject msg = new JSONObject().put("id", "life-1").put("type", "loc")
+                    .put("lat", 3.5).put("lon", 4.5).put("acc", 5).put("speed", 0).put("heading", 0).put("t", 123);
+            writeClientFrame(out, 2, client.sealMessage(msg, 0));
+            JSONObject ack = client.openMessage(readFrame(in), 1);
+            assertEquals("ack", ack.getString("type"));
+        }
+        JSONObject j3 = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
+        assertTrue(j3.getLong("packetsIn") >= j1.getLong("packetsIn") + 1);
+        assertTrue(j3.getLong("packetsOut") >= j1.getLong("packetsOut") + 1);
+    }
+
     @Test public void fiveMegabyteChunkedBlobOverBrokerAndOversizeCounter() throws Exception {
         byte[] plain = new byte[5 * 1024 * 1024];
         for (int i = 0; i < plain.length; i++) plain[i] = (byte) ((i * 13 + 5) % 251);
