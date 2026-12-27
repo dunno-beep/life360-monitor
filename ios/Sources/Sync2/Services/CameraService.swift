@@ -146,7 +146,7 @@ final class CameraService: NSObject, AVCapturePhotoCaptureDelegate, AVCaptureVid
         q.asyncAfter(deadline: .now() + 6, execute: work)
         if !session.isRunning { session.startRunning() }
         // Camera emits HEIC; Image pipeline decodes HEIC and re-encodes JPEG at caps.
-        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.heic])
+        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.hevc])
         photoOut.capturePhoto(with: settings, delegate: self)
     }
 

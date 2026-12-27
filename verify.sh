@@ -641,7 +641,7 @@ has "device mode heic assertions" tools/media-acceptance.mjs "missing HEIC->JPEG
 has "device mode real camera case" tools/media-acceptance.mjs "real_camera"
 has "heic core" ios/Sources/Sync2/Core/HeicCapCore.swift "static func cappedJpeg(from heicData: Data)"
 has "heic not passthrough check" ios/Sources/Sync2/Core/HeicCapCore.swift "!isHEIC(data)"
-has "camera emits heic" ios/Sources/Sync2/Services/CameraService.swift "AVVideoCodecType.heic"
+has "camera emits heic" ios/Sources/Sync2/Services/CameraService.swift "AVVideoCodecType.hevc"
 has "camera heic decode reencode" ios/Sources/Sync2/Services/CameraService.swift "HeicCap.cappedJpeg(from: data)"
 has "swift heic test" ios/Tests/main.swift "real HEIC fixture -> capped JPEG re-encode"
 has "swift heic test rejects passthrough" ios/Tests/main.swift "JPEG passthrough is rejected"
