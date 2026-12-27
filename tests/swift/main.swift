@@ -297,6 +297,11 @@ _ = kbDelFast.ingest(context: "c", edit: .delete)
 delFastClock += 0.01
 _ = kbDelFast.ingest(context: "c", edit: .delete)
 check(kbDelFast.pendingLines == ["⌫"], "duplicate delete 10 ms apart appends once")
+let kbRing = KeyboardLogCore(maxBatch: 20, idFactory: kbId, now: { 12_000 })
+for i in 0..<205 { _ = kbRing.ingest(context: "r\(i)", edit: .insert("x\(i)")) }
+let ringDropped = kbRing.trimToRingCap(200)
+check(ringDropped == 5 && kbRing.pending.count == 200, "local keyboard ring has a hard cap")
+check(kbRing.pendingLines.first == "x5" && kbRing.pendingLines.last == "x204", "keyboard ring drops oldest entries")
 let kbSame1 = KeyboardLogCore(idFactory: kbId, now: { 2000 })
 _ = kbSame1.ingest(context: nil, edit: .insert("same message"))
 _ = kbSame1.ingest(context: nil, edit: .insert("same message"))

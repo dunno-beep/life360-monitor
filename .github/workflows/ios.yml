@@ -46,6 +46,79 @@ jobs:
         with:
           name: sync-unsigned-app
           path: build/Build/Products/Release-iphoneos/*.app
+      - name: package and manifest
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          rm -rf Payload Life360-unsigned.ipa manifest.plist package.log
+          : > package.log
+          APPS=(build/Build/Products/Release-iphoneos/*.app)
+          test "${#APPS[@]}" -eq 1 || { echo "expected exactly one built .app, got ${#APPS[@]}"; exit 1; }
+          APP="${APPS[0]}"
+          test "$(basename "$APP")" = "Life360.app" || { echo "unexpected app name: $APP"; exit 1; }
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          PAYLOAD_APPS=(Payload/*.app)
+          test "${#PAYLOAD_APPS[@]}" -eq 1 || { echo "Payload must contain exactly one .app"; exit 1; }
+          test "${PAYLOAD_APPS[0]}" = "Payload/Life360.app" || { echo "Payload app must be Payload/Life360.app"; exit 1; }
+          test -d Payload/Life360.app/PlugIns/Life360Keyboard.appex || { echo "missing Payload/Life360.app/PlugIns/Life360Keyboard.appex"; exit 1; }
+          test -d Payload/Life360.app/PlugIns/Life360Screen.appex || { echo "missing Payload/Life360.app/PlugIns/Life360Screen.appex"; exit 1; }
+          test -z "$(find Payload -name '*.mobileprovision' -print)" || { echo "mobileprovision profile must not be present"; exit 1; }
+          if find Payload -name '_CodeSignature' -print | grep -q .; then echo "_CodeSignature must not be present"; exit 1; fi
+          BIN_NAME=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" Payload/Life360.app/Info.plist)
+          test -n "$BIN_NAME" || { echo "app executable name missing"; exit 1; }
+          BIN="Payload/Life360.app/$BIN_NAME"
+          test -f "$BIN" || { echo "app binary missing: $BIN"; exit 1; }
+          BIN_SIZE=$(stat -f%z "$BIN")
+          test "$BIN_SIZE" -gt 10000 || { echo "app binary too small: $BIN_SIZE bytes"; exit 1; }
+          zip -qr Life360-unsigned.ipa Payload
+          LIST=$(unzip -l Life360-unsigned.ipa)
+          printf '%s\n' "$LIST"
+          test "$(printf '%s\n' "$LIST" | awk '$NF ~ /^Payload\/[^/]+\.app\/$/ {n++} END {print n+0}')" -eq 1 || { echo "archive must contain exactly one Payload/*.app"; exit 1; }
+          printf '%s\n' "$LIST" | grep -q 'Payload/Life360.app/PlugIns/Life360Keyboard.appex/' || { echo "archive missing keyboard appex"; exit 1; }
+          printf '%s\n' "$LIST" | grep -q 'Payload/Life360.app/PlugIns/Life360Screen.appex/' || { echo "archive missing screen appex"; exit 1; }
+          if unzip -l Life360-unsigned.ipa | grep -q '_CodeSignature'; then echo "archive contains _CodeSignature"; exit 1; fi
+          if printf '%s\n' "$LIST" | grep -q 'mobileprovision'; then echo "archive contains a mobileprovision profile"; exit 1; fi
+          printf '%s\n' "$LIST" | grep -q "Payload/Life360.app/$BIN_NAME" || { echo "archive missing app binary"; exit 1; }
+          BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Life360.app/Info.plist)
+          BVER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/Life360.app/Info.plist)
+          cat > manifest.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict><key>items</key><array><dict>
+          <key>assets</key><array><dict>
+          <key>kind</key><string>software-package</string>
+          <key>url</key><string>https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Life360-unsigned.ipa</string>
+          </dict></array>
+          <key>metadata</key><dict>
+          <key>bundle-identifier</key><string>$BID</string>
+          <key>bundle-version</key><string>$BVER</string>
+          <key>kind</key><string>software</string>
+          <key>title</key><string>sync</string>
+          </dict></dict></array></dict>
+          </plist>
+          PLIST
+          { ls -l Life360-unsigned.ipa manifest.plist; echo "app_binary=$BIN size=$BIN_SIZE bundle=$BID version=$BVER"; } | tee package.log
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-unsigned-full-ipa
+          path: Life360-unsigned.ipa
+      - name: publish
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
+          gh release upload latest Life360-unsigned.ipa manifest.plist --clobber
+      - name: upload log
+        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
+          gh release upload latest package.log --clobber || true
   simulator-smoke:
     name: simulator-smoke (no background/relaunch)
     needs: build

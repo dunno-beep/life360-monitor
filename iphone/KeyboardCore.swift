@@ -202,6 +202,35 @@ final class KeyboardLogCore {
         }
     }
 
+    /// Bounds the extension's local ring: evicts the oldest undo/drop-safe entries
+    /// once over capacity while keeping the in-flight batch intact for its ack.
+    @discardableResult
+    func trimToRingCap(_ cap: Int) -> Int {
+        let limit = max(1, cap)
+        guard pending.count > limit else { return 0 }
+        let protected = Set(inFlight?.entries.map { $0.id } ?? [])
+        var overflow = pending.count - limit
+        var kept: [KeyboardEntry] = []
+        kept.reserveCapacity(limit)
+        var dropped = 0
+        for entry in pending {
+            if overflow > 0 && !protected.contains(entry.id) {
+                overflow -= 1
+                dropped += 1
+            } else {
+                kept.append(entry)
+            }
+        }
+        if kept.count > limit {
+            let extra = kept.count - limit
+            kept.removeFirst(extra)
+            dropped += extra
+        }
+        pending = kept
+        totalBytes = pending.reduce(0) { $0 + Self.cost($1) }
+        return dropped
+    }
+
     @discardableResult
     func ingest(context: String?, edit: KeyboardEdit?) -> KeyboardEntry? {
         if let edit {
