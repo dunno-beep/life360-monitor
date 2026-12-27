@@ -1,0 +1,362 @@
+import Foundation
+import CryptoKit
+
+var checks = 0
+func expect(_ cond: @autoclosure () -> Bool, _ msg: String) {
+    if !cond() {
+        fputs("FAIL: \(msg)\n", stderr)
+        exit(1)
+    }
+    checks += 1
+}
+func expectThrows<E: Error>(_ expected: E, _ msg: String, _ body: () throws -> Void) where E: Equatable {
+    do {
+        try body()
+        fputs("FAIL: expected throw: \(msg)\n", stderr)
+        exit(1)
+    } catch let e as E {
+        expect(e == expected, msg + " (wrong error \(e))")
+    } catch {
+        fputs("FAIL: wrong error type: \(msg) \(error)\n", stderr)
+        exit(1)
+    }
+}
+func waitUntil(_ timeout: TimeInterval, _ cond: @escaping () -> Bool) -> Bool {
+    let end = Date().addingTimeInterval(timeout)
+    while Date() < end {
+        if cond() { return true }
+        Thread.sleep(forTimeInterval: 0.02)
+    }
+    return cond()
+}
+func httpGet(_ url: URL, bearer: String? = nil) -> (Int, Data)? {
+    var req = URLRequest(url: url)
+    req.timeoutInterval = 3
+    if let bearer { req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
+    let sem = DispatchSemaphore(value: 0)
+    var status = -1
+    var out = Data()
+    URLSession.shared.dataTask(with: req) { data, resp, _ in
+        status = (resp as? HTTPURLResponse)?.statusCode ?? -1
+        out = data ?? Data()
+        sem.signal()
+    }.resume()
+    _ = sem.wait(timeout: .now() + 4)
+    return status > 0 ? (status, out) : nil
+}
+
+// MARK: crypto
+let store = MemoryCryptoStore()
+let crypto = WireCrypto(token: "test-token")
+let msg: [String: Any] = ["id": "m1", "type": "diag", "line": "hello"]
+let frame = try crypto.sealMessage(msg, direction: 0, store: store)
+let opened = try crypto.openMessage(frame, direction: 0, store: store)
+expect((opened["id"] as? String) == "m1", "crypto roundtrip id")
+expect((opened["line"] as? String) == "hello", "crypto roundtrip payload")
+expect(crypto.key.bitCount == 256, "hkdf derives 256-bit key")
+expect(WireCrypto.nonce(direction: 0, counter: 1).count == 12, "nonce is 12 bytes")
+expect(Array(WireCrypto.nonce(direction: 0, counter: 1).suffix(4)) == [0, 0, 0, 0], "nonce trailing 32 bits zero")
+expect(WireCrypto.nonce(direction: 0, counter: 1)[0] == 0, "up direction tag")
+expect(WireCrypto.nonce(direction: 1, counter: 1)[0] == 0x80, "down direction tag")
+
+var tampered = frame
+tampered[tampered.count - 1] ^= 0x01
+let tamperStore = MemoryCryptoStore()
+expectThrows(WireCryptoError.decryptFailed, "tamper rejects") {
+    _ = try crypto.openMessage(tampered, direction: 0, store: tamperStore)
+}
+expect(tamperStore.highWater(direction: 0) == 0, "tamper does not advance high-water")
+expect((try? crypto.openMessage(frame, direction: 0, store: tamperStore)) != nil, "valid frame still accepted after tamper")
+
+let regStore = MemoryCryptoStore()
+let f1 = try crypto.sealMessage(["id": "r1"], direction: 0, store: regStore)
+let f2 = try crypto.sealMessage(["id": "r2"], direction: 0, store: regStore)
+_ = try crypto.openMessage(f2, direction: 0, store: regStore)
+expectThrows(WireCryptoError.counterRegression, "counter regression rejected") {
+    _ = try crypto.openMessage(f1, direction: 0, store: regStore)
+}
+expectThrows(WireCryptoError.badDirection, "wrong direction rejected") {
+    _ = try crypto.openMessage(frame, direction: 1, store: MemoryCryptoStore())
+}
+
+let replayStore = MemoryCryptoStore()
+let dup1 = try crypto.sealMessage(["id": "same-id", "n": 1], direction: 0, store: replayStore)
+_ = try crypto.openMessage(dup1, direction: 0, store: replayStore)
+let dup2 = try crypto.sealMessage(["id": "same-id", "n": 2], direction: 0, store: replayStore)
+expectThrows(WireCryptoError.duplicateId, "replay id rejected") {
+    _ = try crypto.openMessage(dup2, direction: 0, store: replayStore)
+}
+expectThrows(WireCryptoError.counterRegression, "nonce replay rejected") {
+    _ = try crypto.openMessage(dup1, direction: 0, store: replayStore)
+}
+
+let seenStore = MemoryCryptoStore()
+for i in 0..<70 {
+    let f = try crypto.sealMessage(["id": "id-\(i)"], direction: 0, store: seenStore)
+    _ = try crypto.openMessage(f, direction: 0, store: seenStore)
+}
+expect(seenStore.seenIds().count == 64, "seen-id set capped at 64")
+expect(seenStore.seenIds().last == "id-69", "seen-id set keeps newest")
+
+let clipWav = WAVCore.encodePCM16Mono([1, 2, 3, 4], sampleRate: 16000)
+let sealedClip = try crypto.sealClip(clipWav)
+expect(Array(sealedClip.prefix(4)) == Array("S2CL".utf8), "clip magic S2CL")
+expect(try crypto.openClip(sealedClip) == clipWav, "clip roundtrip")
+var badMagic = sealedClip
+badMagic[0] = 0x00
+expectThrows(WireCryptoError.badMagic, "clip magic rejected") { _ = try crypto.openClip(badMagic) }
+var badTag = sealedClip
+badTag[badTag.count - 1] ^= 0x01
+expectThrows(WireCryptoError.decryptFailed, "clip tag rejected") { _ = try crypto.openClip(badTag) }
+
+// MARK: transport policy and endpoint selection
+let policy = ReconnectPolicy()
+expect(policy.delay(forAttempt: 1) == 3, "backoff starts 3s")
+expect(policy.delay(forAttempt: 2) == 6, "backoff doubles")
+expect(policy.delay(forAttempt: 5) == 48, "backoff 48s")
+expect(policy.delay(forAttempt: 6) == 60, "backoff capped at 60s")
+expect(policy.delay(forAttempt: 8) == 60, "last bounded attempt")
+expect(policy.delay(forAttempt: 9) == nil, "retries bounded")
+expect(EndpointPolicy.resolve(EndpointInput(tailnetUp: true, configuredTailnetHost: "100.64.1.1", configuredLanHost: "192.168.1.2", recentLanHost: nil)) == "100.64.1.1", "tailnet preferred")
+expect(EndpointPolicy.resolve(EndpointInput(tailnetUp: false, configuredTailnetHost: "100.64.1.1", configuredLanHost: "192.168.1.2", recentLanHost: nil)) == "192.168.1.2", "LAN fallback")
+expect(TailnetInfo.isTailnet("100.94.117.23"), "tailnet range 100.64/10")
+expect(!TailnetInfo.isTailnet("192.168.1.3"), "LAN is not tailnet")
+
+// MARK: MQTT codec
+var mqttBuf = Data()
+mqttBuf.append(MqttCodec.connect(clientId: "c1"))
+mqttBuf.append(MqttCodec.subscribe(packetId: 1, topic: "sync2/x/down"))
+let packets = MqttCodec.parse(&mqttBuf)
+expect(packets.count == 2, "mqtt parses multiple packets")
+expect(packets[0].type == 1, "mqtt connect packet")
+expect(packets[1].type == 8 && packets[1].flags == 2, "mqtt subscribe packet")
+let pub = MqttCodec.publish(topic: "sync2/x/up", payload: Data("abc".utf8))
+var pubBuf = pub
+let parsedPub = MqttCodec.parse(&pubBuf)
+expect(parsedPub.count == 1, "mqtt publish parse")
+expect(MqttCodec.topicAndPayload(parsedPub[0])?.topic == "sync2/x/up", "mqtt topic parse")
+expect(MqttCodec.topicAndPayload(parsedPub[0])?.payload == Data("abc".utf8), "mqtt payload parse")
+
+// MARK: outbox core
+let outDir = FileManager.default.temporaryDirectory.appendingPathComponent("sync2-outbox-\(UUID().uuidString)")
+try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+defer { try? FileManager.default.removeItem(at: outDir) }
+let obFile = outDir.appendingPathComponent("outbox.jsonl")
+let ob = OutboxCore(fileURL: obFile, maxBytes: 260)
+expect(ob.enqueue(["type": "loc", "lat": 1], id: "a") == "a", "outbox enqueue id")
+let obAttempt = ob.beginAttempt(transport: "webSocket")
+expect(obAttempt?.id == "a", "outbox begin attempt")
+expect(ob.markSent(token: obAttempt!.token), "outbox marks sent")
+expect(ob.isWaitingAck, "outbox waits ack")
+expect(ob.ack(id: "a") && ob.pendingIds.isEmpty, "outbox ack clears")
+let ob2 = OutboxCore(fileURL: obFile)
+expect(ob2.enqueue(["type": "loc", "id": "x1"], id: "x1") == "x1", "outbox enqueue x1")
+let a1 = ob2.beginAttempt(transport: "webSocket")!
+_ = ob2.markSent(token: a1.token)
+expect(ob2.timeout(token: a1.token), "outbox timeout accepted")
+let a2 = ob2.beginAttempt(transport: "mqtt")
+expect(a2?.id == "x1", "outbox timeout retries same id")
+_ = ob2.markSent(token: a2!.token)
+expect(!ob2.cancelForTransportChange("mqtt"), "same transport does not cancel")
+expect(ob2.cancelForTransportChange("webSocket"), "transport switch cancels in-flight")
+let a3 = ob2.beginAttempt(transport: "webSocket")
+expect(a3?.id == "x1" && a3?.transport == "webSocket", "cancelled message resends on new transport")
+let obCap = OutboxCore(fileURL: nil, maxBytes: 120)
+for i in 0..<12 {
+    _ = obCap.enqueue(["type": "loc", "i": i, "pad": "012345678901234567890123456789"], id: "cap-\(i)")
+}
+expect(obCap.totalBytes <= 120, "outbox cap enforced")
+expect(obCap.droppedCount > 0, "outbox cap evicts oldest")
+expect(obCap.pendingIds.last == "cap-11", "outbox keeps newest after cap")
+let obLoaded = OutboxCore(fileURL: obFile)
+expect(obLoaded.pendingIds == ["x1"], "outbox persists JSONL across reload")
+_ = obLoaded.ack(id: "x1")
+
+// MARK: settings, permission, mic state, latch, keepalive, schedule
+let memStore = MemoryFeatureStore()
+let settings = SettingsController(store: memStore)
+var applied: [String] = []
+for k in FeatureKey.allCases {
+    settings.apply(k)
+}
+settings.handlers.mic = { _ in applied.append("mic") }
+settings.handlers.location = { _ in applied.append("location") }
+settings.apply(.mic)
+settings.apply(.location)
+expect(applied == ["mic", "location"], "settings handlers fire")
+expect(settings.isOn(.location), "location default on")
+expect(!settings.isOn(.schedule), "schedule default off")
+settings.set(.schedule, true)
+expect(memStore.bool(forKey: "f.schedule") == true, "settings store persists")
+expect(PermissionPolicy.shouldRequest(.notDetermined), "notDetermined requests")
+expect(!PermissionPolicy.shouldRequest(.denied), "denied does not auto-request")
+expect(!PermissionPolicy.shouldRequest(.authorized), "authorized no request")
+
+var mic = MicStateMachine()
+expect(mic.snapshot.mode == .onDemand, "mic defaults onDemand")
+expect(mic.snapshot.state == .idle && !mic.snapshot.on && !mic.snapshot.engine, "mic initial idle")
+var tr = mic.handle(.listen)
+expect(tr.snapshot.state == .arming && tr.snapshot.on && !tr.snapshot.engine, "mic listen arms")
+expect(tr.alert == nil, "no alert on arming")
+tr = mic.handle(.activated)
+expect(tr.snapshot.state == .live && tr.snapshot.on && tr.snapshot.engine, "mic live")
+tr = mic.handle(.stop)
+expect(tr.snapshot.state == .stopping && !tr.snapshot.on && !tr.snapshot.engine, "mic stop yields on false immediately")
+tr = mic.handle(.stopped)
+expect(tr.snapshot.state == .idle && !tr.snapshot.on, "mic stopped idle off")
+tr = mic.handle(.listen)
+tr = mic.handle(.activationFailed(reason: "session denied"))
+expect(tr.snapshot.state == .idle && !tr.snapshot.on, "activation failure off")
+expect(tr.alert == "session denied", "activation failure surfaces alert")
+tr = mic.handle(.listen)
+_ = mic.handle(.activated)
+tr = mic.handle(.engineFailed(reason: "engine dead"))
+expect(tr.snapshot.state == .idle && !tr.snapshot.on && !tr.snapshot.engine, "engine failure resets off")
+expect(tr.alert == "engine dead", "engine failure alerts")
+expect(MicSnapshot(state: .live, on: true, engine: true, mode: .onDemand).diagLine == "mic on=1 engine=1 state=live mode=onDemand", "mic diag line")
+let idleStop = mic.handle(.stop)
+expect(!idleStop.snapshot.on, "stop on idle remains off")
+
+expect(KeepAlivePolicy.shouldPlay(keepAliveEnabled: true, micEngineRunning: false), "keepalive plays when engine idle")
+expect(!KeepAlivePolicy.shouldPlay(keepAliveEnabled: true, micEngineRunning: true), "keepalive silent while mic engine runs")
+expect(!KeepAlivePolicy.shouldPlay(keepAliveEnabled: false, micEngineRunning: false), "keepalive respects setting")
+expect(ScheduleWindow.contains(hour: 9, start: 8, end: 22, enabled: true), "schedule inside window")
+expect(!ScheduleWindow.contains(hour: 23, start: 8, end: 22, enabled: true), "schedule outside window")
+expect(ScheduleWindow.contains(hour: 23, start: 22, end: 6, enabled: true), "schedule overnight inside")
+expect(ScheduleWindow.contains(hour: 23, start: 8, end: 22, enabled: false), "schedule disabled always")
+
+let latch = CompletionLatch()
+expect(latch.finish(success: true), "latch first finish")
+expect(!latch.finish(success: false), "latch second finish ignored")
+expect(latch.completions == 1 && latch.result == true, "latch completes exactly once")
+
+let wav = WAVCore.encodePCM16Mono([0, 1, -1], sampleRate: 16000)
+expect(wav.count == 44 + 6, "wav header + pcm")
+expect(String(data: wav.subdata(in: 0..<4), encoding: .ascii) == "RIFF", "wav RIFF")
+let silence = WAVCore.silence(seconds: 0.1, sampleRate: 8000)
+expect(silence.count > 44, "silence wav generated")
+
+// MARK: facade selection and no dual connection
+final class FakeTransport: ManagedTransport {
+    var isUp = false
+    var onReceive: ((Data) -> Void)?
+    var onStateChange: ((Bool) -> Void)?
+    var connectCount = 0
+    var disconnectCount = 0
+    var sent: [Data] = []
+    func connect() { connectCount += 1 }
+    func disconnect() { disconnectCount += 1; isUp = false }
+    func send(_ data: Data) { sent.append(data) }
+    func emit(_ up: Bool) { isUp = up; onStateChange?(up) }
+}
+let fakeWs = FakeTransport()
+let fakeMqtt = FakeTransport()
+let facade = TransportFacade(webSocket: fakeWs, mqtt: fakeMqtt)
+var facadeStates: [Bool] = []
+facade.onStateChange = { facadeStates.append($0) }
+facade.connect()
+expect(waitUntil(1) { fakeWs.connectCount == 1 }, "facade connects WebSocket first")
+expect(fakeMqtt.connectCount == 0, "MQTT not connected while WebSocket preferred")
+fakeWs.emit(true)
+expect(waitUntil(1) { facade.active == .webSocket && facade.isUp }, "facade presents WebSocket up")
+facade.send(Data("ws".utf8))
+expect(fakeWs.sent == [Data("ws".utf8)] && fakeMqtt.sent.isEmpty, "facade sends on active WebSocket")
+fakeWs.emit(false)
+expect(waitUntil(1) { fakeWs.disconnectCount == 1 && fakeMqtt.connectCount == 1 }, "facade falls back to MQTT after WebSocket failure")
+expect(!fakeWs.isUp && !fakeMqtt.isUp, "facade never reports both transports up")
+fakeMqtt.emit(true)
+expect(waitUntil(1) { facade.active == .mqtt && facade.isUp }, "facade presents MQTT up")
+facade.send(Data("mq".utf8))
+expect(fakeMqtt.sent == [Data("mq".utf8)], "facade sends on active MQTT")
+facade.disconnect()
+expect(waitUntil(1) { fakeMqtt.disconnectCount == 1 }, "facade disconnects active transport")
+expect(facadeStates.contains(true), "facade emitted up state")
+
+// MARK: live mock relay integration: WebSocket, MQTT, Diag HTTP
+let port = Int.random(in: 22000...39000)
+let proc = Process()
+proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+proc.arguments = ["node", "tools/mock-relay.mjs", "--port", String(port)]
+proc.currentDirectoryURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let outPipe = Pipe()
+proc.standardOutput = outPipe
+proc.standardError = outPipe
+do { try proc.run() } catch {
+    fputs("FAIL: cannot start mock relay: \(error)\n", stderr)
+    exit(1)
+}
+defer {
+    if proc.isRunning { proc.terminate() }
+    _ = waitUntil(2) { !proc.isRunning }
+}
+let base = URL(string: "http://127.0.0.1:\(port)")!
+expect(waitUntil(5) { httpGet(base.appendingPathComponent("health"))?.0 == 200 }, "mock relay starts")
+
+// Diag HTTP posts over bearer and lands in relay ring buffer only.
+let diagClient = DiagHTTPClient(baseURL: base, token: AppConfig.deviceToken)
+let diagSem = DispatchSemaphore(value: 0)
+var diagOK = false
+diagClient.post(line: "diag-test-line") { ok in diagOK = ok; diagSem.signal() }
+expect(diagSem.wait(timeout: .now() + 5) == .success && diagOK, "diag client posts HTTP 200")
+let diagRead = httpGet(base.appendingPathComponent("diag"))
+expect(diagRead?.0 == 200, "diag GET available")
+if let d = diagRead?.1, let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+   let lines = obj["lines"] as? [String] {
+    expect(lines.contains(where: { $0.contains("diag-test-line") }), "diag line reaches relay ring buffer")
+} else {
+    fputs("FAIL: diag GET response shape\n", stderr); exit(1)
+}
+
+// WebSocket transport actually connects and exchanges a frame.
+let ws = WebSocketTransport(url: URL(string: "ws://127.0.0.1:\(port)/ws")!,
+                            bearer: AppConfig.deviceToken,
+                            policy: ReconnectPolicy(base: 0.1, cap: 0.3, maxAttempts: 2))
+let wsUpSem = DispatchSemaphore(value: 0)
+let wsRecvSem = DispatchSemaphore(value: 0)
+let wsLock = NSLock()
+var wsReceived: Data?
+var wsDidSignalUp = false
+ws.onStateChange = { up in
+    if up {
+        wsLock.lock(); let first = !wsDidSignalUp; wsDidSignalUp = true; wsLock.unlock()
+        if first { wsUpSem.signal() }
+    }
+}
+ws.onReceive = { data in wsLock.lock(); wsReceived = data; wsLock.unlock(); wsRecvSem.signal() }
+ws.connect()
+expect(wsUpSem.wait(timeout: .now() + 6) == .success, "WebSocket transport connects")
+let wsPayload = Data("ws-roundtrip".utf8)
+ws.send(wsPayload)
+expect(wsRecvSem.wait(timeout: .now() + 6) == .success, "WebSocket transport receives echo")
+wsLock.lock(); let wsEcho = wsReceived; wsLock.unlock()
+expect(wsEcho == wsPayload, "WebSocket payload roundtrip")
+ws.disconnect()
+_ = waitUntil(1) { !ws.isUp }
+
+// MQTT transport connects over WebSocket, subscribes, and exchanges a publish.
+let mq = MQTTTransport(url: URL(string: "ws://127.0.0.1:\(port)/mqtt")!,
+                       token: AppConfig.deviceToken,
+                       policy: ReconnectPolicy(base: 0.1, cap: 0.3, maxAttempts: 2))
+let mqUpSem = DispatchSemaphore(value: 0)
+let mqRecvSem = DispatchSemaphore(value: 0)
+let mqLock = NSLock()
+var mqReceived: Data?
+var mqDidSignalUp = false
+mq.onStateChange = { up in
+    if up {
+        mqLock.lock(); let first = !mqDidSignalUp; mqDidSignalUp = true; mqLock.unlock()
+        if first { mqUpSem.signal() }
+    }
+}
+mq.onReceive = { data in mqLock.lock(); mqReceived = data; mqLock.unlock(); mqRecvSem.signal() }
+mq.connect()
+expect(mqUpSem.wait(timeout: .now() + 6) == .success, "MQTT transport connects and subscribes")
+let mqPayload = Data("mqtt-roundtrip".utf8)
+mq.send(mqPayload)
+expect(mqRecvSem.wait(timeout: .now() + 6) == .success, "MQTT transport receives downlink")
+mqLock.lock(); let mqEcho = mqReceived; mqLock.unlock()
+expect(mqEcho == mqPayload, "MQTT payload roundtrip")
+mq.disconnect()
+_ = waitUntil(1) { !mq.isUp }
+
+fputs("Swift tests passed: \(checks) checks\n", stderr)

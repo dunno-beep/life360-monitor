@@ -1,118 +1,171 @@
-name: Build iOS IPA
+name: sync 2.0 iOS CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: write
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: sync2-ios-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: macos-15
+  build-sign-test:
+    runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: install relay deps
-        run: cd server && npm ci
-      - name: behavioral tests
+
+      - name: Node tests
         run: node --test tests/*.test.mjs
-      - name: Swift transport/state tests
+
+      - name: Select newest Xcode
         run: |
-          swiftc iphone/Config.swift iphone/TransportCore.swift iphone/KeyboardCore.swift iphone/AudioCore.swift tests/swift/main.swift -o /tmp/l360-swift-tests
-          /tmp/l360-swift-tests
-      - run: brew install xcodegen
-      - name: stamp build number
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Swift core tests
         run: |
-          sed -i '' "s/CFBundleVersion: \"[0-9]*\"/CFBundleVersion: \"${{ github.run_number }}\"/" project.yml
-      - run: xcodegen generate
-      - name: verify invariants
+          swiftc \
+            ios/Sources/Sync2/Core/Config.swift \
+            ios/Sources/Sync2/Core/WireCrypto.swift \
+            ios/Sources/Sync2/Core/TransportCore.swift \
+            ios/Sources/Sync2/Core/WebSocketTransport.swift \
+            ios/Sources/Sync2/Core/MQTTTransport.swift \
+            ios/Sources/Sync2/Core/TransportFacade.swift \
+            ios/Sources/Sync2/Core/OutboxCore.swift \
+            ios/Sources/Sync2/Core/Diag.swift \
+            ios/Sources/Sync2/Core/SettingsCore.swift \
+            ios/Sources/Sync2/Core/WAVCore.swift \
+            ios/Sources/Sync2/Core/WireSession.swift \
+            ios/Tests/main.swift \
+            -o /tmp/sync2-swift-tests
+          /tmp/sync2-swift-tests
+
+      - name: Install xcodegen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: cd ios && xcodegen generate
+
+      - name: Verify invariants
         run: bash verify.sh
-      - run: |
-          xcodebuild -project Life360.xcodeproj -scheme sync \
+
+      - name: Build unsigned app
+        run: |
+          cd ios
+          xcodebuild -project Sync2.xcodeproj -scheme Sync2 \
             -sdk iphoneos -configuration Release \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
-      - name: import identity
+
+      - name: Import identity and assert profile
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
           DEVICE_UDID: ${{ secrets.DEVICE_UDID }}
         run: |
-          set -euxo pipefail
+          set -euo pipefail
           exec > >(tee sign.log) 2>&1
           security delete-keychain sign.keychain 2>/dev/null || true
           security create-keychain -p actions sign.keychain
           security default-keychain -s sign.keychain
           security unlock-keychain -p actions sign.keychain
           security list-keychains -d user -s sign.keychain
-          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.p12 2>/dev/null \
-            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.p12
-          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.mobileprovision 2>/dev/null \
-            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.mobileprovision
-          test -s /tmp/sign.p12
-          test -s /tmp/sign.mobileprovision
-          security cms -D -i /tmp/sign.mobileprovision > /tmp/sign.profile.plist
-          /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sign.profile.plist | grep -q 'app.cassava9339.ivory1607'
-          /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' /tmp/sign.profile.plist | grep -q "$DEVICE_UDID"
-          security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
-          security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
+
+          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sync2.p12 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sync2.p12
+          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sync2.mobileprovision 2>/dev/null \
+            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sync2.mobileprovision
+          test -s /tmp/sync2.p12
+          test -s /tmp/sync2.mobileprovision
+          test -n "$SIGN_P12_PASS"
+          test -n "$DEVICE_UDID"
+
+          security cms -D -i /tmp/sync2.mobileprovision > /tmp/sync2.profile.plist
+          python3 - <<'PY'
+          import plistlib, sys, datetime
+          p = plistlib.load(open('/tmp/sync2.profile.plist', 'rb'))
+          e = p.get('Entitlements', {})
+          assert e.get('application-identifier') == 'LJ2439J8P7.app.cassava9339.ivory1607', e.get('application-identifier')
+          assert 'APP.cassava9339.ivory1607' not in str(e.get('application-identifier'))
+          devices = p.get('ProvisionedDevices', [])
+          assert '00008110-0004058C1410E01E' in devices, devices
+          groups = e.get('com.apple.security.application-groups', [])
+          assert 'group.f0f60c3925d8a7e3.2' in groups, groups
+          exp = p.get('ExpirationDate')
+          assert isinstance(exp, datetime.datetime), exp
+          assert exp.replace(tzinfo=datetime.timezone.utc) > datetime.datetime.now(datetime.timezone.utc), exp
+          print('profile name=%s appid=%s devices=%d groups=%s expires=%s' % (
+                p.get('Name'), e.get('application-identifier'), len(devices), groups, exp))
+          PY
+          test "$DEVICE_UDID" = "00008110-0004058C1410E01E"
+          test "$(security cms -D -i /tmp/sync2.mobileprovision | /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier')" = "LJ2439J8P7.app.cassava9339.ivory1607"
+
+          curl -fsSL --retry 3 https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o /tmp/AppleWWDRCAG3.cer
+          security import /tmp/AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
+          security import /tmp/sync2.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
           security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
           ID=$(security find-identity -v -p codesigning sign.keychain | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
-          test -n "$ID" || { echo "NO IDENTITY"; exit 1; }
+          test -n "$ID" || { echo "NO SIGNING IDENTITY"; exit 1; }
           echo "$ID" > identity.txt
-          echo "SIGNING_IDENTITY=$ID"
-      - name: sign
-        run: |
-          set -euo pipefail
-          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
-          test -n "$APP" || { echo "NO APP FOUND"; exit 1; }
-          ID=$(cat identity.txt)
-          security cms -D -i /tmp/sign.mobileprovision > /tmp/p.plist
-          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/p.plist > /tmp/app.ent
-          test -s /tmp/app.ent || { echo "EMPTY ENTITLEMENTS"; exit 1; }
-          test -d "$APP/PlugIns/Life360Keyboard.appex"
-          test -d "$APP/PlugIns/Life360Screen.appex"
-          cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
-          COUNT=0
-          for AX in $(find "$APP" -name '*.appex'); do
-            cp /tmp/sign.mobileprovision "$AX/embedded.mobileprovision"
-            codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$AX"
-            codesign --verify --deep --strict "$AX"
-            COUNT=$((COUNT + 1))
-          done
-          test "$COUNT" -eq 2 || { echo "expected 2 appex signed, got $COUNT"; exit 1; }
-          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$APP"
-          codesign -d --entitlements - "$APP" 2>&1
-          codesign --verify --deep --strict "$APP"
-          echo "signed app and $COUNT appex with single-profile entitlements"
-      - name: package and manifest
+          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/sync2.profile.plist > /tmp/sync2.entitlements
+          test -s /tmp/sync2.entitlements
+
+      - name: Sign app only, leave appex unsigned
         run: |
           set -euo pipefail
           shopt -s nullglob
-          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
-          test -n "$APP" || { echo "NO APP FOUND"; exit 1; }
-          rm -rf Payload Life360-signed.ipa manifest.plist package.log
-          mkdir -p Payload
-          cp -R "$APP" Payload/Life360.app
-          test -d Payload/Life360.app/PlugIns/Life360Keyboard.appex
-          test -d Payload/Life360.app/PlugIns/Life360Screen.appex
-          test -f Payload/Life360.app/embedded.mobileprovision
-          test -f Payload/Life360.app/PlugIns/Life360Keyboard.appex/embedded.mobileprovision
-          test -f Payload/Life360.app/PlugIns/Life360Screen.appex/embedded.mobileprovision
-          codesign --verify --deep --strict Payload/Life360.app
-          zip -qr Life360-signed.ipa Payload
-          BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Life360.app/Info.plist)
-          BVER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/Life360.app/Info.plist)
+          APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP"
+          test "$(basename "$APP")" = "Sync2.app"
+          ID=$(cat identity.txt)
+          cp /tmp/sync2.mobileprovision "$APP/embedded.mobileprovision"
+
+          # No extension profile exists: remove appex signatures and leave appex unsigned for ESign.
+          APPS=( "$APP"/PlugIns/*.appex )
+          test "${#APPS[@]}" -eq 1 || { echo "expected exactly 1 keyboard appex, got ${#APPS[@]}"; exit 1; }
+          test "$(basename "${APPS[0]}")" = "Life360Keyboard.appex"
+          rm -rf "${APPS[0]}/_CodeSignature"
+          rm -f "${APPS[0]}/embedded.mobileprovision"
+          test ! -e "${APPS[0]}/_CodeSignature"
+          test ! -e "${APPS[0]}/embedded.mobileprovision"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APPS[0]}/Info.plist" | grep -qx 'app.cassava9339.ivory1607.keyboard'
+
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2.entitlements "$APP"
+          test ! -e "${APPS[0]}/_CodeSignature"
+          codesign --verify --strict "$APP"
+          codesign -d --entitlements - "$APP" 2>&1
+          echo "app signed; keyboard appex unsigned as required"
+
+      - name: Package and manifest
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP"
+          rm -rf Payload sync2-signed.ipa manifest.plist
+          mkdir Payload
+          cp -R "$APP" Payload/Sync2.app
+          AX=Payload/Sync2.app/PlugIns/Life360Keyboard.appex
+          test -d "$AX"
+          test ! -e "$AX/_CodeSignature"
+          test ! -e "$AX/embedded.mobileprovision"
+          test -f Payload/Sync2.app/embedded.mobileprovision
+          codesign --verify --strict Payload/Sync2.app
+          zip -qr sync2-signed.ipa Payload
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/Sync2.app/Info.plist)
+          BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Payload/Sync2.app/Info.plist)
+          test "$BID" = "app.cassava9339.ivory1607"
           cat > manifest.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -120,99 +173,38 @@ jobs:
           <dict><key>items</key><array><dict>
           <key>assets</key><array><dict>
           <key>kind</key><string>software-package</string>
-          <key>url</key><string>https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Life360-signed.ipa</string>
+          <key>url</key><string>https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/sync2-signed.ipa</string>
           </dict></array>
           <key>metadata</key><dict>
           <key>bundle-identifier</key><string>$BID</string>
           <key>bundle-version</key><string>$BVER</string>
           <key>kind</key><string>software</string>
-          <key>title</key><string>sync</string>
+          <key>title</key><string>sync 2.0</string>
           </dict></dict></array></dict>
           </plist>
           PLIST
-          { ls -l Life360-signed.ipa manifest.plist; echo "bundle=$BID version=$BVER"; } | tee package.log
-      - name: Upload signed IPA artifact
-        uses: actions/upload-artifact@v4
+          ls -l sync2-signed.ipa manifest.plist
+
+      - uses: actions/upload-artifact@v4
         with:
-          name: sync-signed-adhoc-ipa
+          name: sync2-signed-ipa
           path: |
-            Life360-signed.ipa
+            sync2-signed.ipa
             manifest.plist
-      - name: publish
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+
+      - name: Publish release
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
-          gh release upload latest Life360-signed.ipa manifest.plist --clobber
-      - name: upload log
-        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+          gh release upload latest sync2-signed.ipa manifest.plist --clobber
+
+      - name: Upload log
+        if: always() && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
           touch sign.log
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
           gh release upload latest sign.log --clobber || true
-  simulator-smoke:
-    name: simulator-smoke (no background/relaunch)
-    needs: build
-    runs-on: macos-26
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: install relay deps
-        run: cd server && npm ci
-      - name: behavioral tests
-        run: node --test tests/*.test.mjs
-      - run: node --check tools/mock-agent/index.mjs
-      - name: Select newest Xcode
-        run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-          xcodebuild -version
-          VER=$(xcodebuild -version | awk '/^Xcode /{print $2}')
-          test "$(printf '%s\n26.6\n' "$VER" | sort -V | head -1)" = "26.6" || { echo "Xcode $VER is older than 26.6"; exit 1; }
-      - run: brew install xcodegen
-      - run: xcodegen generate
-      - name: verify invariants
-        run: bash verify.sh
-      - name: Ensure iOS simulator runtime
-        run: |
-          has_runtime() {
-            xcrun simctl list runtimes -j | python3 -c 'import sys,json; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and r.get("platform")=="iOS"]; sys.exit(0 if rs else 1)'
-          }
-          if ! has_runtime; then
-            timeout 900 sudo xcodebuild -downloadPlatform iOS || true
-            xcrun simctl list runtimes
-          fi
-          has_runtime || { echo "No available iOS simulator runtime on this runner"; exit 1; }
-      - name: Create newest simulator and print summary
-        run: |
-          OUT=$(python3 tools/create_sim.py)
-          RUNTIME=$(printf '%s\n' "$OUT" | sed -n 's/^runtime=//p')
-          UDID=$(printf '%s\n' "$OUT" | sed -n 's/^udid=//p')
-          test -n "$UDID"
-          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
-          {
-            echo "### iOS simulator smoke"
-            xcodebuild -version
-            echo "Chosen runtime: $RUNTIME"
-          } >> "$GITHUB_STEP_SUMMARY"
-          xcrun simctl boot "$UDID" || true
-      - name: Build for newest simulator
-        run: |
-          xcodebuild -project Life360.xcodeproj -scheme sync \
-            -sdk iphonesimulator -configuration Debug \
-            -destination "platform=iOS Simulator,id=${{ env.SIM_UDID }}" \
-            -derivedDataPath build-sim \
-            CODE_SIGNING_ALLOWED=NO build
-      - name: Launch simulator and assert process
-        run: |
-          xcrun simctl bootstatus "$SIM_UDID" -b
-          APP=$(find build-sim/Build/Products/Debug-iphonesimulator -maxdepth 1 -name '*.app' | head -1)
-          test -n "$APP"
-          xcrun simctl install "$SIM_UDID" "$APP"
-          PID=$(xcrun simctl launch "$SIM_UDID" app.cassava9339.ivory1607 | awk '{print $2}')
-          test -n "$PID"
-          sleep 3

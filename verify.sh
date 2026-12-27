@@ -1,496 +1,322 @@
 #!/usr/bin/env bash
+set -u
 cd "$(dirname "$0")"
-sed -n '/private fun diag(s: NanoHTTPD.IHTTPSession)/,/^    }/p' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q '!constEq(tok, BuildConfig.TOKEN) && !constEq(tok, BuildConfig.VIEWER) && !constEq(tok, BuildConfig.CONTROL)' || { echo "FAIL diag token gate"; exit 1; }
-echo "PASS diag token gate"
-grep -q 'Config.lanHostFresh ?? Config.host' iphone/RelayHealth.swift && grep -q 'Config.relayPort)/health' iphone/RelayHealth.swift || { echo "FAIL watchdog loopback"; exit 1; }
-echo "PASS watchdog host"
-test -f iphone/Diag.swift || { echo "FAIL diag.swift"; exit 1; }
-grep -q "Diag.log(\"register ok=" iphone/App.swift || { echo "FAIL diag callsite"; exit 1; }
-echo "PASS diag callsites"
-grep -q '"/diag" -> diag' android/app/src/main/java/com/you/life360monitor/RelayServer.kt || { echo "FAIL diag route"; exit 1; }
-echo "PASS diag route"
-[ ! -e iphone/Relay.swift.bak ] || { echo "FAIL stale bak file"; exit 1; }
-echo "PASS no stale bak"
-# bgrefresh
-python3 - <<'PY2'
-import re,pathlib
-pl=pathlib.Path('project.yml').read_text(); ap=pathlib.Path('iphone/App.swift').read_text()
-i=re.search(r'BGTaskSchedulerPermittedIdentifiers:\s*\[([^\]]+)\]',pl).group(1).split(',')[0].strip().strip('"\'')
-assert 'static let refreshID = "%s"'%i in ap, "refreshID drift"
-assert 'UIBackgroundModes: [audio, location, fetch]' in pl, "fetch mode missing"
-assert 'expirationHandler = {' in ap, "expirationHandler unset"
-PY2
 
 fail=0
-ck() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
-order_before() { local a b; a=$(grep -n -- "$2" "$1"|head -1|cut -d: -f1); b=$(grep -n -- "$3" "$1"|head -1|cut -d: -f1); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] || { echo "FAIL order $2 before $3 in $1"; return 1; }; }
-count_is() { [ "$(grep -c -- "$2" "$1")" -eq "$3" ] || { echo "FAIL count $2==$3 in $1"; return 1; }; }
-absent() { ! grep -q -- "$2" "$1" || { echo "FAIL absent $2 in $1"; return 1; }; }
+total=0
+pass() { total=$((total+1)); printf 'PASS  %s\n' "$1"; }
+bad()  { total=$((total+1)); fail=1; printf 'FAIL  %s\n' "$1"; }
+ck()   { if eval "$2" >/dev/null 2>&1; then pass "$1"; else bad "$1"; fi; }
+has()  { if grep -Fq -- "$3" "$2"; then pass "$1"; else bad "$1"; fi; }
+absent() { if ! grep -Fq -- "$3" "$2"; then pass "$1"; else bad "$1"; fi; }
+count_is() { local n; n=$(grep -c -- "$3" "$2" || true); if [ "$n" -eq "$4" ]; then pass "$1"; else bad "$1"; fi; }
+order_before() {
+  local a b
+  a=$(grep -nF -- "$3" "$2" | head -1 | cut -d: -f1)
+  b=$(grep -nF -- "$4" "$2" | head -1 | cut -d: -f1)
+  if [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ]; then pass "$1"; else bad "$1"; fi
+}
 
-ck "Config has viewer"         "grep -q 'static let viewer' iphone/Config.swift"
-ck "Config has control"        "grep -q 'static let control' iphone/Config.swift"
-ck "topics use hashed ns"      "grep -q 'upTopic.*ns)' iphone/Config.swift"
-ck "Crypto is v2 (HKDF)"       "grep -q HKDF iphone/Crypto.swift"
-ck "tokens match both sides"   "[ \"\$(grep -oE '[a-f0-9]{48}' iphone/Config.swift | head -1)\" = \"\$(grep -oE '[a-f0-9]{48}' android/app/build.gradle.kts | head -1)\" ]"
-ck "versionCode >= 7"          "[ \"\$(grep -oE 'versionCode = [0-9]+' android/app/build.gradle.kts | grep -oE '[0-9]+')\" -ge 7 ]"
-ck "ext targets declared"      "grep -q 'ivory1607.screen' project.yml && grep -q 'ivory1607.keyboard' project.yml"
-ck "storage perm"              "grep -q WRITE_EXTERNAL_STORAGE android/app/src/main/AndroidManifest.xml"
-ck "battery perm"              "grep -q REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android/app/src/main/AndroidManifest.xml"
-ck "no plaintext fallback"     "! grep -q 'Crypto.open(String(p)) ?: String(p)' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "battery prompt"            "grep -q ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "ios single-profile signing" "grep -q 'SIGN_P12_B64' .github/workflows/ios.yml && grep -q 'SIGN_P12_PASS' .github/workflows/ios.yml && grep -q 'SIGN_PROVISION_B64' .github/workflows/ios.yml && grep -q 'DEVICE_UDID' .github/workflows/ios.yml && ! grep -q 'SIGN_PROVISION_KEYBOARD_B64' .github/workflows/ios.yml && ! grep -q 'SIGN_PROVISION_SCREEN_B64' .github/workflows/ios.yml"
-ck "ios package step present"  "grep -q 'package and manifest' .github/workflows/ios.yml"
-ck "publish url fixed"         "grep -q browserDownloadUrl publish-ipa.sh"
-ck "configure handles secrets" "grep -q 'VIEW=' configure.sh"
-ck "no stray root ipa"         "[ ! -e Life360-signed.ipa ]"
-ck "no stray version-ios.txt"  "[ ! -e version-ios.txt ]"
-ck "ios signed release publish" "grep -q 'gh release upload latest Life360-signed.ipa manifest.plist --clobber' .github/workflows/ios.yml"
-ck "tailnet probe"       "grep -q '100.64.0.0/10' iphone/Tailnet.swift"
-ck "health probe"        "grep -q '/health' iphone/RelayHealth.swift"
-ck "android accepts cmd" "grep -q relayUp android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "watchdog default on" "grep -q 'case .relayWatchdog: return true' iphone/Settings.swift"
-ck "no conflict markers" "! grep -rq '^<<<<<<<' iphone android server"
-ck "clip pcm16"        "grep -q 'func pcm16' iphone/Engine.swift"
-ck "health cors header" "grep -q Access-Control-Allow-Origin android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "supervisor sends token" "grep -q setRequestProperty android/app/src/main/java/com/you/life360monitor/RelaySupervisor.kt"
-ck "status uses absolute"   "grep -q 127.0.0.1:8080 server/public/status.js"
-ck "audio mute control"  "grep -q 'Audio ON' server/public/index.html"
-ck "all dashboard copies match" "[ \"\$(md5sum < android/app/src/main/assets/index.html)\" = \"\$(md5sum < server/public/index.html)\" ] && [ \"\$(md5sum < android/app/src/main/assets/public/index.html)\" = \"\$(md5sum < server/public/index.html)\" ]"
-ck "webview cache bust"   "grep -q LOAD_NO_CACHE android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "status.js in assets"   "[ -s android/app/src/main/assets/status.js ]"
-ck "loc accepts lon"      "grep -q 'm.lng !== undefined ? m.lng : m.lon' server/public/index.html"
-ck "geofence lon"      "grep -q 'lon: p.lng' server/public/index.html"
-ck "ios build stamp"   "grep -q 'stamp build number' .github/workflows/ios.yml"
-ck "keystore pinned"         "[ -s android/debug.keystore ]"
-ck "ios stamp block scalar"   "sed -n '/name: stamp build number/,+1p' .github/workflows/ios.yml | grep -q 'run: |'"
-ck "signed ipa artifact"      "grep -q 'name: sync-signed-adhoc-ipa' .github/workflows/ios.yml && grep -q 'Life360-signed.ipa' .github/workflows/ios.yml"
-ck "clip queue serial"       "grep -q 'guard let small = self.down.process(copy)' iphone/Engine.swift"
-ck "outbox gates send"       "grep -q 'if Sock.shared.isUp { return \"sock\" }' iphone/App.swift"
-ck "stop clears always"      "grep -q manualStop iphone/Engine.swift"
-ck "proto 2"                 "grep -q 'private let proto = 2' iphone/Relay.swift"
-ck "relay prepare on queue"   "grep -q 'audioQ.async { self.down.prepare' iphone/Relay.swift"
-ck "sock single connect"      "grep -q 'guard !connecting else { return }' iphone/Sock.swift"
-ck "relay retry bind"        "grep -q 'private fun startServer()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "clip retention"          "grep -q 'fun sweep()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "notify debounce"         "grep -q lastNote android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "no backup"               "grep -q allowBackup android/app/src/main/AndroidManifest.xml"
-ck "clip name unique"         "grep -q 'prefix(4).lowercased()).wav' iphone/Engine.swift"
-ck "upload ceiling"           "grep -q PAYLOAD_TOO_LARGE android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "clip length clamp"        "grep -q 'min(max(x, 5), 300)' iphone/Settings.swift"
-ck "status bar wired"          "grep -q status.js server/public/index.html"
-ck "status bar wired app"      "grep -q status.js android/app/src/main/assets/public/index.html"
-ck "health always sends"      "grep -q '\"push\": Settings.shared.isOn(.pushAlerts)' iphone/Settings.swift"
-ck "geofence capped"          "grep -q 'want.prefix(20)' iphone/Engine.swift"
-ck "outbox capped"            "grep -q maxBytes iphone/App.swift"
-ck "not mid-rebase"            "[ ! -d .git/rebase-merge ] && [ ! -d .git/rebase-apply ]"
+# ---- required files ----
+for f in \
+  AGENTS.md \
+  .github/workflows/ios.yml .github/workflows/android.yml \
+  ios/project.yml ios/Sources/Sync2/App/Sync2App.swift \
+  ios/Sources/Sync2/Core/Config.swift ios/Sources/Sync2/Core/WireCrypto.swift \
+  ios/Sources/Sync2/Core/TransportCore.swift ios/Sources/Sync2/Core/WebSocketTransport.swift \
+  ios/Sources/Sync2/Core/MQTTTransport.swift ios/Sources/Sync2/Core/TransportFacade.swift \
+  ios/Sources/Sync2/Core/OutboxCore.swift ios/Sources/Sync2/Core/Diag.swift \
+  ios/Sources/Sync2/Core/SettingsCore.swift ios/Sources/Sync2/Core/WAVCore.swift \
+  ios/Sources/Sync2/Core/WireSession.swift ios/Sources/Sync2/Core/RelayRuntime.swift \
+  ios/Sources/Sync2/Services/LocationService.swift ios/Sources/Sync2/Services/CameraService.swift \
+  ios/Sources/Sync2/Services/MicService.swift ios/Sources/Sync2/Services/AudioSupport.swift \
+  ios/Sources/Sync2/Services/EventServices.swift ios/Sources/Sync2/Services/KeepAlive.swift \
+  ios/Sources/Sync2/Services/BGRefresh.swift ios/Sources/Sync2/Services/RelayWatchdog.swift \
+  ios/Sources/Life360Keyboard/KeyboardViewController.swift ios/Tests/main.swift \
+  android/settings.gradle.kts android/build.gradle.kts android/app/build.gradle.kts \
+  android/app/src/main/AndroidManifest.xml android/app/src/main/java/com/synci/app/Protocol.java \
+  android/app/src/main/java/com/synci/app/WireCrypto.java android/app/src/main/java/com/synci/app/RelayServer.java \
+  android/app/src/main/java/com/synci/app/SynciService.java android/app/src/main/java/com/synci/app/MainActivity.java \
+  android/app/src/test/java/com/synci/app/WireCryptoTest.java android/app/src/test/java/com/synci/app/RelayServerTest.java \
+  dashboard/index.html android/app/src/main/assets/index.html android/app/src/main/assets/public/index.html \
+  scripts/build-dashboard.sh tools/mock-relay.mjs \
+  tests/protocol.test.mjs tests/dashboard.test.mjs; do
+  if [ -s "$f" ]; then pass "file $f"; else bad "file $f"; fi
+done
+ck "old projects removed" "[ ! -e iphone ] && [ ! -e server/server.js ] && [ ! -e .github/workflows/ios-signed.yml ]"
 
-ck "ios updater channel"   "grep -q version-ios.txt iphone/Updater.swift"
-ck "node replay persisted"  "grep -q bumpSave server/server.js"
-ck "kotlin replay persisted" "grep -q loadSeen android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "health route gated"     "grep -A2 \"app.get('/health'\" server/server.js | grep -q '!constEq(t, DEVICE) && !constEq(t, VIEWER) && !constEq(t, CONTROL)'"
-ck "keys route present"     "grep -q \"app.post('/keys'\" server/server.js"
-ck "keyword server-side"    "grep -q keywordTriggers server/server.js"
-ck "no client keyword loop" "! grep -q 'for kw in Settings' iphone/Modules.swift"
-ck "status token source"    "grep -q 'l360.tok' server/public/status.js"
-ck "browser websocket"      "grep -q 'new WebSocket' server/public/index.html"
-ck "browser websocket app"  "grep -q 'new WebSocket' android/app/src/main/assets/public/index.html"
-ck "dashboard copies match" "[ \"\$(md5sum < server/public/index.html)\" = \"\$(md5sum < android/app/src/main/assets/public/index.html)\" ]"
-ck "status.js copies match" "[ \"\$(md5sum < android/app/src/main/assets/status.js)\" = \"\$(md5sum < server/public/status.js)\" ] && [ \"\$(md5sum < android/app/src/main/assets/public/status.js)\" = \"\$(md5sum < server/public/status.js)\" ]"
-ck "tailnet bind"           "grep -q TSIP start-relay.sh"
-ck "kotlin health gate"     "grep -q FORBIDDEN android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "crypto length guard"    "grep -q 'raw.size < 37' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
-ck "kotlin alert history"   "grep -q 'alerts.addFirst' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "no tmp paths in scripts" "! grep -q '/tmp/' publish-ipa.sh start-relay.sh configure.sh"
+# ---- AGENTS fixed facts ----
+for s in "2027-10-31" "LJ2439J8P7.app.cassava9339.ivory1607" "00008110-0004058C1410E01E" \
+  "app.cassava9339.ivory1607" "app.cassava9339.ivory1607.keyboard" "group.f0f60c3925d8a7e3.2" \
+  "sync 2.0" "synci 2.0" "Defect register" "no unbounded retries" "Allow Full Access" "repeats"; do
+  has "agents has $s" AGENTS.md "$s"
+done
+ck "agents rewrite statement" "grep -Fq 'clean-room rewrite' AGENTS.md"
+ck "agents exact-app-id fact" "grep -Fq 'EXACT, never a wildcard' AGENTS.md"
 
-ck "audio mute control" "grep -q 'Audio ON' server/public/index.html"
-ck "motion arm toggle"  "grep -q motionArm iphone/Settings.swift"
-ck "call arms mic"      "grep -q callRec iphone/Access.swift"
-ck "fence arms mic"     "count_is iphone/Engine.swift 'listen(seconds: 60)' 1"
-ck "keyword arms mic"   "grep -q 'cmd: .listen.' server/server.js"
-ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "mountain tz"        "grep -q America/Denver server/public/index.html"
-ck "shot strip"         "grep -q renderShots server/public/index.html"
+# ---- naming ----
+has "ios display name" ios/project.yml "CFBundleDisplayName: sync 2.0"
+has "ios bundle name" ios/project.yml "CFBundleName: sync 2.0"
+has "ios app bundle id" ios/project.yml "PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607"
+has "ios keyboard bundle id" ios/project.yml "PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.keyboard"
+has "ios target keyboard" ios/project.yml "Life360Keyboard:"
+has "ios keyboard type" ios/project.yml "type: app-extension"
+has "ios requests open access" ios/project.yml "RequestsOpenAccess: true"
+has "ios background modes" ios/project.yml "UIBackgroundModes: [audio, location, fetch]"
+has "ios refresh id" ios/project.yml "BGTaskSchedulerPermittedIdentifiers: [app.cassava9339.ivory1607.refresh]"
+has "android label" android/app/src/main/AndroidManifest.xml 'android:label="synci 2.0"'
+has "android channel id" android/app/src/main/java/com/synci/app/Protocol.java 'CHANNEL_ID = "synci"'
+has "android foreground title" android/app/src/main/java/com/synci/app/Protocol.java 'FOREGROUND_TITLE = "synci 2.0"'
+has "android service foreground" android/app/src/main/java/com/synci/app/SynciService.java "startForeground("
+has "android boot receiver" android/app/src/main/java/com/synci/app/BootReceiver.java "ACTION_BOOT_COMPLETED"
+has "android watchdog" android/app/src/main/java/com/synci/app/RelayWatchdog.java "setInexactRepeating"
 
-ck "relay probe authed" "grep -q Config.viewer iphone/RelayHealth.swift"
+# ---- covert iOS requirements ----
+has "black launch view" ios/Sources/Sync2/App/Sync2App.swift "Color.black"
+has "hidden status bar modifier" ios/Sources/Sync2/App/Sync2App.swift ".statusBarHidden(true)"
+has "status bar plist hidden" ios/project.yml "UIStatusBarHidden: true"
+has "invisible 100x100 target" ios/Sources/Sync2/App/Sync2App.swift "frame(width: 100, height: 100)"
+has "5 taps in 3 seconds" ios/Sources/Sync2/App/Sync2App.swift "<= 3.0"
+has "settings 5 tap threshold" ios/Sources/Sync2/App/Sync2App.swift "tapTimes.count >= 5"
+has "badge cleared on active" ios/Sources/Sync2/App/Sync2App.swift "applicationIconBadgeNumber = 0"
+has "badge cleared on background" ios/Sources/Sync2/App/Sync2App.swift "applicationDidEnterBackground"
+has "app switcher blanked" ios/Sources/Sync2/App/Sync2App.swift "scenePhase != .active"
+has "background indicator false" ios/Sources/Sync2/Services/LocationService.swift "showsBackgroundLocationIndicator = false"
+has "keepalive zero volume" ios/Sources/Sync2/Services/KeepAlive.swift "volume = 0"
+has "keepalive loop" ios/Sources/Sync2/Services/KeepAlive.swift "numberOfLoops = -1"
+has "keepalive policy gate" ios/Sources/Sync2/Services/KeepAlive.swift "KeepAlivePolicy.shouldPlay"
+absent "no notifications API" ios/Sources/Sync2/App/Sync2App.swift "UNUserNotificationCenter"
+ck "no notification imports/api" "! grep -R -qE 'UserNotifications|UNUserNotificationCenter|UILocalNotification|scheduleLocalNotification' ios/Sources ios/Tests"
+ck "no print in iOS sources" "! grep -R -qE '(^|[^A-Za-z_.])print\\(' ios/Sources"
+ck "no settings UI on launch" "grep -Fq 'private var showSettings = false' ios/Sources/Sync2/App/Sync2App.swift"
+ck "launch asset black" "grep -Fq '\"red\" : \"0.000\"' ios/Resources/Assets.xcassets/LaunchBackground.colorset/Contents.json"
+ck "launch screen color" "grep -Fq 'UIColorName: LaunchBackground' ios/project.yml"
+ck "no app icon asset" "[ ! -e ios/Resources/Assets.xcassets/AppIcon.appiconset ]"
 
-ck "relay keys route" "grep -q '/keys' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+# ---- ios signing pipeline ----
+for s in SIGN_P12_B64 SIGN_P12_PASS SIGN_PROVISION_B64 DEVICE_UDID \
+  "LJ2439J8P7.app.cassava9339.ivory1607" "00008110-0004058C1410E01E" \
+  "group.f0f60c3925d8a7e3.2" "ExpirationDate" "application-identifier"; do
+  has "ios workflow has $s" .github/workflows/ios.yml "$s"
+done
+has "ios workflow import identity" .github/workflows/ios.yml "name: Import identity and assert profile"
+has "ios workflow profile expiry parse" .github/workflows/ios.yml "plistlib.load"
+has "ios workflow sign app only" .github/workflows/ios.yml 'codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2.entitlements "$APP"'
+has "ios workflow extract own entitlements" .github/workflows/ios.yml '/usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/sync2.profile.plist > /tmp/sync2.entitlements'
+has "ios workflow removes appex sig" .github/workflows/ios.yml 'rm -rf "${APPS[0]}/_CodeSignature"'
+has "ios workflow asserts appex unsigned" .github/workflows/ios.yml 'test ! -e "${APPS[0]}/_CodeSignature"'
+has "ios workflow verify strict" .github/workflows/ios.yml 'codesign --verify --strict "$APP"'
+ck "ios workflow no deep verify" "! grep -Fq 'codesign --verify --deep' .github/workflows/ios.yml"
+ck "ios workflow single codesign force" "count_is 'ios workflow one codesign' .github/workflows/ios.yml 'codesign --force' 1"
+ck "ios workflow no extension profiles" "! grep -qE 'SIGN_PROVISION_KEYBOARD|SIGN_PROVISION_SCREEN' .github/workflows/ios.yml"
+has "ios workflow xcodebuild unsigned" .github/workflows/ios.yml "CODE_SIGNING_ALLOWED=NO"
+has "ios workflow xcodegen" .github/workflows/ios.yml "xcodegen generate"
+has "ios workflow packages ipa" .github/workflows/ios.yml "zip -qr sync2-signed.ipa Payload"
+has "ios workflow manifest" .github/workflows/ios.yml "cat > manifest.plist"
+has "ios workflow publishes" .github/workflows/ios.yml "gh release upload latest sync2-signed.ipa manifest.plist --clobber"
+has "ios workflow upload log" .github/workflows/ios.yml "name: Upload log"
+has "ios workflow assert exact bc id" .github/workflows/ios.yml "test \"\$BID\" = \"app.cassava9339.ivory1607\""
+has "ios workflow assert keyboard id" .github/workflows/ios.yml "app.cassava9339.ivory1607.keyboard"
+has "ios workflow swift tests" .github/workflows/ios.yml "ios/Sources/Sync2/Core/WireCrypto.swift"
+has "ios workflow node tests" .github/workflows/ios.yml "node --test tests/*.test.mjs"
+has "ios workflow verify" .github/workflows/ios.yml "bash verify.sh"
 
-ck "call record toggle" "grep -q callRec iphone/Settings.swift"
+# ---- keyboard ----
+has "keyboard /keys" ios/Sources/Life360Keyboard/KeyboardViewController.swift "/keys"
+has "keyboard bearer" ios/Sources/Life360Keyboard/KeyboardViewController.swift "Bearer"
+has "keyboard standard defaults" ios/Sources/Life360Keyboard/KeyboardViewController.swift "UserDefaults.standard"
+has "keyboard ring cap" ios/Sources/Life360Keyboard/KeyboardViewController.swift "ringCap = 200"
+has "keyboard full access" ios/Sources/Life360Keyboard/KeyboardViewController.swift "hasFullAccess"
+has "keyboard flush on insert" ios/Sources/Life360Keyboard/KeyboardViewController.swift "if hasFullAccess { flush() }"
+has "keyboard text refresh" ios/Sources/Life360Keyboard/KeyboardViewController.swift "textDidChange"
+ck "keyboard no suiteName" "! grep -q 'UserDefaults(suiteName' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
+ck "keyboard no app group literal" "! grep -q 'group.f0f60c3925d8a7e3' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
+has "keyboard documented" AGENTS.md "every reinstall repeats this step"
 
-ck "bg refresh" "grep -q BGAppRefreshTaskRequest iphone/App.swift"
-ck "bg identifier" "grep -q cassava.l360.refresh project.yml"
+# ---- crypto / protocol ----
+for s in '"sync2"' '"wire"' "HKDF<SHA256>" "AES.GCM" "0x7fff_ffff_ffff_ffff" "seenLimit = 64" "S2CL" "counterRegression" "duplicateId" "badMagic"; do
+  has "swift crypto has $s" ios/Sources/Sync2/Core/WireCrypto.swift "$s"
+done
+for s in '"sync2"' '"wire"' "S2CL" "SEEN_LIMIT = 64" "counterRegression" "duplicateId" "badMagic"; do
+  has "java crypto has $s" android/app/src/main/java/com/synci/app/WireCrypto.java "$s"
+done
+ck "swift crypto tests" "grep -q 'crypto roundtrip' ios/Tests/main.swift && grep -q 'tamper rejects' ios/Tests/main.swift && grep -q 'counter regression rejected' ios/Tests/main.swift && grep -q 'replay id rejected' ios/Tests/main.swift && grep -q 'clip magic S2CL' ios/Tests/main.swift && grep -q 'clip tag rejected' ios/Tests/main.swift"
+ck "java crypto tests" "grep -q 'roundTripAndTamperAndRegressionAndReplay' android/app/src/test/java/com/synci/app/WireCryptoTest.java && grep -q 'counterRegression' android/app/src/test/java/com/synci/app/WireCryptoTest.java && grep -q 'badMagic' android/app/src/test/java/com/synci/app/WireCryptoTest.java"
+ck "node crypto tests" "grep -q 'wire crypto spec' tests/protocol.test.mjs && grep -q 'clip crypto spec' tests/protocol.test.mjs && grep -q 'counter regression' tests/protocol.test.mjs"
 
-ck "binaryType set"        "grep -q \"ws.binaryType = 'arraybuffer'\" server/public/index.html"
-ck "counter after auth"    "grep -q 'last\[dir\] = max(seen, n)' iphone/Crypto.swift"
-ck "kotlin counter after auth" "grep -q 'maxOf(seen, n)' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
-ck "wakelock no timeout"   "grep -q 'wake?.acquire()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "viewer cannot control" "grep -q 'if (!canControl) return' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "webview order"         "[ \"\$(grep -n 'RelayService.webView === web' android/app/src/main/java/com/you/life360monitor/MainActivity.kt | cut -d: -f1)\" -lt \"\$(grep -n '^    web = null' android/app/src/main/java/com/you/life360monitor/MainActivity.kt | cut -d: -f1)\" ]"
-ck "shell syntax"          "for s in *.sh; do bash -n \"\$s\" || exit 1; done"
-ck "node syntax"           "node --check server/server.js"
-if command -v swiftc >/dev/null 2>&1; then
-  ck "swift parses"        "for s in iphone/*.swift; do swiftc -parse \"\$s\" 2>/dev/null || exit 1; done"
-fi
+# ---- transport ----
+has "transport protocol isUp" ios/Sources/Sync2/Core/TransportCore.swift "var isUp: Bool { get }"
+has "transport protocol send" ios/Sources/Sync2/Core/TransportCore.swift "func send(_ data: Data)"
+has "transport protocol onReceive" ios/Sources/Sync2/Core/TransportCore.swift "var onReceive: ((Data) -> Void)? { get set }"
+has "reconnect base 3" ios/Sources/Sync2/Core/TransportCore.swift "base: TimeInterval = 3"
+has "reconnect cap 60" ios/Sources/Sync2/Core/TransportCore.swift "cap: TimeInterval = 60"
+has "reconnect max attempts" ios/Sources/Sync2/Core/TransportCore.swift "maxAttempts: Int = 8"
+has "ws transport 30s ping" ios/Sources/Sync2/Core/WebSocketTransport.swift ".now() + 30"
+has "mqtt transport 30s ping" ios/Sources/Sync2/Core/MQTTTransport.swift ".now() + 30"
+has "facade fallback" ios/Sources/Sync2/Core/TransportFacade.swift "fallbackToMQTT"
+has "facade prefers websocket" ios/Sources/Sync2/Core/TransportFacade.swift "preferred = .webSocket"
+order_before "facade disconnects ws before mqtt" ios/Sources/Sync2/Core/TransportFacade.swift "webSocket.disconnect()" "mqtt.connect()"
+has "facade active lock" ios/Sources/Sync2/Core/TransportFacade.swift "stateLock"
+has "tailnet target policy" ios/Sources/Sync2/Core/Config.swift "EndpointPolicy"
+has "tailnet cgnat" ios/Sources/Sync2/Core/Config.swift "second >= 64 && second <= 127"
+has "mqtt protocol header" ios/Sources/Sync2/Core/MQTTTransport.swift "MQTT"
+has "transport tests ws" ios/Tests/main.swift "WebSocket transport connects"
+has "transport tests mqtt" ios/Tests/main.swift "MQTT transport connects and subscribes"
+has "transport tests fallback" ios/Tests/main.swift "facade falls back to MQTT"
+has "transport tests never both" ios/Tests/main.swift "facade never reports both transports up"
+has "transport tests reconnect policy" ios/Tests/main.swift "retries bounded"
+has "mock relay ws" tools/mock-relay.mjs "kind: url.pathname === '/mqtt' ? 'mqtt' : 'ws'"
+has "mock relay mqtt" tools/mock-relay.mjs "function handleMqtt("
+ck "no extra transport facade concurrency" "grep -Fq 'if self.active == .webSocket || self.active == .none' ios/Sources/Sync2/Core/TransportFacade.swift"
 
-ck "binary frame tag" "grep -q 'Data(\[0x01\])' iphone/Relay.swift"
-ck "android tag dispatch" "grep -q '0x01.toByte()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+# ---- outbox ----
+has "outbox jsonl file" ios/Sources/Sync2/Core/WireSession.swift "outbox.jsonl"
+has "outbox 2mb cap" ios/Sources/Sync2/Core/OutboxCore.swift "maxBytes: Int = 2_000_000"
+has "outbox one in flight" ios/Sources/Sync2/Core/OutboxCore.swift "guard !transport.isEmpty, inFlightId == nil"
+has "outbox ack timeout 10s" ios/Sources/Sync2/Core/WireSession.swift ".now() + 10"
+has "outbox retry 3s" ios/Sources/Sync2/Core/WireSession.swift ".now() + 3"
+has "outbox transport switch" ios/Sources/Sync2/Core/OutboxCore.swift "cancelForTransportChange"
+ck "outbox tests" "grep -q 'outbox ack clears' ios/Tests/main.swift && grep -q 'outbox timeout retries' ios/Tests/main.swift && grep -q 'transport switch cancels' ios/Tests/main.swift && grep -q 'outbox cap enforced' ios/Tests/main.swift && grep -q 'outbox persists JSONL' ios/Tests/main.swift"
 
-ck "port retry" "grep -q 'portTries' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "upload no cl" "grep -q 'ByteArrayOutputStream' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+# ---- diag ----
+has "diag no print" ios/Sources/Sync2/Core/Diag.swift "DiagHTTPClient"
+has "diag posts bearer" ios/Sources/Sync2/Core/Diag.swift 'setValue("Bearer'
+has "diag ring buffer" ios/Sources/Sync2/Core/Diag.swift "if ring.count > cap"
+has "diag relay endpoint" ios/Sources/Sync2/Core/Diag.swift '"/diag"'
+has "diag test posts" ios/Tests/main.swift "diag line reaches relay ring buffer"
+has "diag mock relay post gate" tools/mock-relay.mjs "bearer required"
 
-ck "server diag route" "grep -q \"app.get('/diag'\" server/server.js"
-ck "server geo route" "grep -q \"app.get('/geo'\" server/server.js"
-ck "hist keeps handle" "grep -q 'private static var handle' iphone/Hist.swift"
+# ---- mic ----
+for s in "case idle, arming, live, stopping" "case onDemand, voiceTrigger, burst, always" "state: .idle, on: false, engine: false" "MicTransition" "reason"; do
+  has "mic core has $s" ios/Sources/Sync2/Core/SettingsCore.swift "$s"
+done
+has "mic service retries 3" ios/Sources/Sync2/Services/MicService.swift "for attempt in 1...3"
+has "mic service 300ms spacing" ios/Sources/Sync2/Services/MicService.swift "0.3"
+has "mic failure logged" ios/Sources/Sync2/Services/MicService.swift "mic activation failed attempt="
+has "mic failure alert" ios/Sources/Sync2/Core/RelayRuntime.swift 'feature: "mic"'
+has "mic stop emits on false" ios/Sources/Sync2/Services/MicService.swift "let stopped = machine.handle(.stopped)"
+has "mic diag on engine" ios/Sources/Sync2/Core/SettingsCore.swift "mic on=\\(on ? 1 : 0) engine=\\(engine ? 1 : 0)"
+has "mic pcm live" ios/Sources/Sync2/Core/RelayRuntime.swift '"type": "pcm"'
+has "mic clip wav" ios/Sources/Sync2/Services/AudioSupport.swift "WAVCore.encodePCM16Mono"
+has "clips upload sealed" ios/Sources/Sync2/Core/RelayRuntime.swift "sealClip(wav)"
+ck "mic tests transitions" "grep -q 'mic listen arms' ios/Tests/main.swift && grep -q 'mic live' ios/Tests/main.swift && grep -q 'mic stop yields on false' ios/Tests/main.swift && grep -q 'activation failure surfaces alert' ios/Tests/main.swift && grep -q 'engine failure resets off' ios/Tests/main.swift"
+ck "defect 1 not reproduced" "! grep -R -qE 'keep = shouldRun|on: keep|\\bon: keep\\b' ios/Sources"
 
-ck "outbox persistent core"   "grep -q 'OutboxCore(fileURL' iphone/App.swift && grep -q 'func persist' iphone/TransportCore.swift"
-ck "asset normalizes" "grep -q 'ArrayDeque<String>' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "clips cached flag" "grep -q 'guard enabled || force, let copy' iphone/Engine.swift"
+# ---- camera ----
+has "camera serial queue" ios/Sources/Sync2/Services/CameraService.swift "DispatchQueue(label: \"sync2.camera\")"
+has "camera 6s timeout" ios/Sources/Sync2/Services/CameraService.swift ".now() + 6"
+has "camera lazy start" ios/Sources/Sync2/Services/CameraService.swift "if !self.session.isRunning { self.session.startRunning() }"
+has "camera stop when idle" ios/Sources/Sync2/Services/CameraService.swift "if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }"
+has "camera snap" ios/Sources/Sync2/Services/CameraService.swift "func snap()"
+has "camera flip" ios/Sources/Sync2/Services/CameraService.swift "func flip()"
+has "camera live" ios/Sources/Sync2/Services/CameraService.swift "func setLive"
+has "camera timeout alert" ios/Sources/Sync2/Services/CameraService.swift "failLocked(\"camera timeout\")"
+has "camera feature alert" ios/Sources/Sync2/Core/RelayRuntime.swift 'feature: "camera"'
+has "camera photo jpeg" ios/Sources/Sync2/Services/CameraService.swift "didFinishProcessingPhoto"
+ck "camera every failure alerts" "grep -c 'failLocked(' ios/Sources/Sync2/Services/CameraService.swift | grep -qE '^[4-9]$|^[1-9][0-9]+$'"
 
-ck "node bind retry" "grep -q 'EADDRINUSE' server/server.js"
-ck "outbox no hist dup" "grep -q 'Relay.shared.sendTracked(attempt.object, completion: done)' iphone/App.swift"
-ck "updater active gate" "grep -q 'applicationState == .active' iphone/Updater.swift"
+# ---- bg refresh ----
+has "bg register first in app init" ios/Sources/Sync2/App/Sync2App.swift "BGRefreshController.shared.register()"
+has "bg register before runtime" ios/Sources/Sync2/App/Sync2App.swift "BGRefreshController.shared.register()"
+ck "bg register is first init statement" "python3 - <<'PY'
+s=open('ios/Sources/Sync2/App/Sync2App.swift').read()
+i=s.index('init()')
+j=s.index('BGRefreshController.shared.register()', i)
+k=s.index('}', j)
+assert 'Sync2Runtime' not in s[i:j]
+assert 'BGRefreshController.shared.register()' in s[i:k]
+PY"
+has "bg 20s work window" ios/Sources/Sync2/Core/SettingsCore.swift "static let workWindow: TimeInterval = 20"
+has "bg expiry handler" ios/Sources/Sync2/Services/BGRefresh.swift "task.expirationHandler"
+has "bg latch" ios/Sources/Sync2/Services/BGRefresh.swift "CompletionLatch"
+has "bg complete once" ios/Sources/Sync2/Services/BGRefresh.swift "latch.finish(success: true)"
+ck "bg tests latch" "grep -q 'latch completes exactly once' ios/Tests/main.swift && grep -q 'latch second finish ignored' ios/Tests/main.swift"
 
-ck "server liveness check" "grep -q 'srv?.isAlive == true' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "noext keeps verify" "grep -q 'name: verify invariants' no-ext.sh"
+# ---- settings/permissions ----
+for k in location geofence schedule mic camera keylog callLog callRec clips liveStream liveCamera battery power motion photoLoc photos alerts storeAndForward watchdog relayWatchdog; do
+  ck "feature key $k" "grep -Eq 'case .*\\b$k\\b' ios/Sources/Sync2/Core/SettingsCore.swift"
+done
+has "settings default onDemand" ios/Sources/Sync2/Core/SettingsCore.swift "mode: MicMode = .onDemand"
+has "settings exhaustive switch" ios/Sources/Sync2/Core/SettingsCore.swift "case .relayWatchdog: handlers.relayWatchdog?(on)"
+has "permission policy notDetermined" ios/Sources/Sync2/Core/SettingsCore.swift "status == .notDetermined"
+has "runtime rechecks foreground" ios/Sources/Sync2/Core/RelayRuntime.swift "PermissionsRequest.recheckAll"
+has "runtime recheck command" ios/Sources/Sync2/Core/RelayRuntime.swift 'case "recheck":'
+has "location requestIfNeeded" ios/Sources/Sync2/Services/LocationService.swift "PermissionPolicy.shouldRequest"
+has "camera requestIfNeeded" ios/Sources/Sync2/Services/CameraService.swift "PermissionPolicy.shouldRequest"
+has "mic requestIfNeeded" ios/Sources/Sync2/Services/MicService.swift "PermissionPolicy.shouldRequest"
+has "photos requestIfNeeded" ios/Sources/Sync2/Services/EventServices.swift "PermissionPolicy.shouldRequest"
+ck "dropped features absent from app" "! grep -R -qE 'clipboard|wifiInfo|installedApps|screenTime|FamilyControls|HealthKit|CNContact|EKEvent|EKReminder' ios/Sources android/app/src/main/java"
+ck "dropped wire types absent" "! grep -R -qE 'type.?[:=].?(wifi|net|apps|contacts|calendar|reminders|health|ocr|clipboard)' ios/Sources android/app/src/main/java"
+ck "settings tests" "grep -q 'settings handlers fire' ios/Tests/main.swift && grep -q 'notDetermined requests' ios/Tests/main.swift && grep -q 'schedule inside window' ios/Tests/main.swift && grep -q 'keepalive plays when engine idle' ios/Tests/main.swift"
 
-ck "token change resets" "grep -q 'toktag' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "sender counter durable" "grep -q 'forKey: .ctr.' iphone/Crypto.swift"
-ck "configure clears state" "grep -q 'relay-state.json' configure.sh"
+# ---- relay ----
+for route in "/upload" "/keys" "/geo" "/diag" "/health" "/clips/"; do
+  has "relay route $route" android/app/src/main/java/com/synci/app/RelayServer.java "\"$route"
+done
+has "relay route ws" android/app/src/main/java/com/synci/app/RelayServer.java "Protocol.WS_PATH"
+has "relay route mqtt" android/app/src/main/java/com/synci/app/RelayServer.java "Protocol.MQTT_PATH"
+for s in "Access-Control-Allow-Origin: *" "method.equalsIgnoreCase(\"GET\")" "isDeviceToken" "invalid wav" "Keyword:" "keys.length() > 2000" "while (alerts.size() > 200)" "while (diag.size() > 200)" "processRawDevice" "serveWs" "serveMqtt"; do
+  has "relay has $s" android/app/src/main/java/com/synci/app/RelayServer.java "$s"
+done
+ck "diag GET tolerant missing token" "python3 - <<'PY'
+s=open('android/app/src/main/java/com/synci/app/RelayServer.java').read()
+i=s.index('path.equals(\"/diag\")')
+j=s.index('method.equalsIgnoreCase(\"GET\")', i)
+k=s.index('isAnyToken(token)', i)
+assert j < k
+PY"
+has "relay tests diag cors" android/app/src/test/java/com/synci/app/RelayServerTest.java "diagAuthCorsAndMicHealth"
+has "relay tests keys bearer" android/app/src/test/java/com/synci/app/RelayServerTest.java "keysBearerAndKeywordAndKeylogHealth"
+has "relay tests clip magic" android/app/src/test/java/com/synci/app/RelayServerTest.java "clipUploadMagicTagAndCors"
+has "relay tests websocket ack" android/app/src/test/java/com/synci/app/RelayServerTest.java "deviceWebSocketReceivesSealedAckAndViewerGetsPlaintext"
+has "android real ws/mqtt" android/app/src/main/java/com/synci/app/RelayServer.java "serveMqtt"
 
-ck "apk hash pinned" "grep -q 'hash mismatch' android/app/src/main/java/com/you/life360monitor/Updater.kt"
-ck "apk hash published" "grep -q 'apk.sha256' .github/workflows/android.yml"
+# ---- location / supporting features ----
+has "location background updates" ios/Sources/Sync2/Services/LocationService.swift "allowsBackgroundLocationUpdates = true"
+has "location indicator false" ios/Sources/Sync2/Services/LocationService.swift "showsBackgroundLocationIndicator = false"
+has "location always request" ios/Sources/Sync2/Services/LocationService.swift "requestAlwaysAuthorization"
+has "location emits wire fields" ios/Sources/Sync2/Services/LocationService.swift '"type": "loc", "lat": l.coordinate.latitude, "lon": l.coordinate.longitude'
+has "geofence arm" ios/Sources/Sync2/Services/LocationService.swift "startMonitoring(for:"
+has "geofence policy" ios/Sources/Sync2/Core/WAVCore.swift "enum GeofencePolicy"
+has "battery power service" ios/Sources/Sync2/Services/EventServices.swift 'onBattery?(["type": "battery"'
+has "power service" ios/Sources/Sync2/Services/EventServices.swift '"type": "power", "lowPower"'
+has "motion service" ios/Sources/Sync2/Services/EventServices.swift '"type": "motion", "activity"'
+has "photo library" ios/Sources/Sync2/Services/EventServices.swift "PHPhotoLibrary"
+has "photoLoc" ios/Sources/Sync2/Services/EventServices.swift '"type": "photoLoc"'
+has "call log" ios/Sources/Sync2/Services/EventServices.swift '"type": "call", "direction"'
+has "call recording" ios/Sources/Sync2/Services/EventServices.swift "onCallRecording?(true)"
+has "low power backoff" ios/Sources/Sync2/Core/WAVCore.swift "enum LowPowerPolicy"
+has "relay watchdog not loopback" ios/Sources/Sync2/Services/RelayWatchdog.swift "baseURL"
+ck "relay watchdog no hardcoded loopback" "! grep -q '127.0.0.1' ios/Sources/Sync2/Services/RelayWatchdog.swift"
+has "watchdog alert feature" ios/Sources/Sync2/Core/RelayRuntime.swift 'feature: "relayWatchdog"'
 
-ck "relay host overridable" "grep -q 'static var host' iphone/Config.swift"
-ck "host change reconnects" "grep -q 'Sock.shared.restart()' iphone/Settings.swift"
+# ---- dashboard ----
+ck "dashboard md5 equality" "[ \"\$(md5sum < dashboard/index.html)\" = \"\$(md5sum < android/app/src/main/assets/index.html)\" ] && [ \"\$(md5sum < dashboard/index.html)\" = \"\$(md5sum < android/app/src/main/assets/public/index.html)\" ]"
+for s in "indexedDB.open('sync2'" 'data-p="live"' 'data-p="keylog"' 'data-p="alerts"' 'data-p="clips"' 'data-p="doctor"' 'data-p="config"' "id=\"overlay\"" "function micPills" "labelOn" "labelEngine" "lastMessageAgeSec" "function pollHealth" "cmd: 'listen'" "cmd: 'stopListen'" "cmd: 'snap'" "cmd: 'front'" "cmd: 'locate'"; do
+  has "dashboard has $s" dashboard/index.html "$s"
+done
+has "dashboard build emits copies" scripts/build-dashboard.sh "cp dashboard/index.html android/app/src/main/assets/index.html"
+has "dashboard build emits public copy" scripts/build-dashboard.sh "cp dashboard/index.html android/app/src/main/assets/public/index.html"
+has "dashboard node tests" tests/dashboard.test.mjs "dashboard mic display keeps listening on and mic engine independent"
 
-ck "clip tag in doFinal" "grep -q 'doFinal(b, 12, b.size - 12)' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
+# ---- android deps / tests / workflow ----
+has "android workflow node tests" .github/workflows/android.yml "node --test tests/*.test.mjs"
+has "android workflow verify" .github/workflows/android.yml "bash verify.sh"
+has "android workflow gradle tests" .github/workflows/android.yml "gradle testDebugUnitTest assembleDebug"
+ck "android app has no runtime third-party deps" "! grep -qE '^[[:space:]]*implementation\\(' android/app/build.gradle.kts"
+has "android test junit named" android/app/build.gradle.kts 'testImplementation("junit:junit:4.13.2")'
+has "android test orgjson named" android/app/build.gradle.kts 'org.json:json:20240303'
 
-ck "photo is img" "grep -q '<img id=\"photo\"' server/public/index.html"
+# ---- dependencies / cleanliness ----
+ck "no node_modules/vendor vendor libs" "[ ! -d node_modules ] && [ ! -d server ]"
+ck "ios workflow uses only xcodegen external" "! grep -qE 'pod install|swift package|SPM' .github/workflows/ios.yml"
+ck "all shell scripts syntax" "bash -n verify.sh && bash -n scripts/build-dashboard.sh"
+ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
-ck "clips saved to downloads" "grep -q 'Saver.save(ctx, safeName, plain' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-
-ck "photo viewer" "grep -q 'id=\"full\"' server/public/index.html"
-
-ck "folder bridge" "grep -q 'fun openDownloads' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-
-ck "device frames reach webview" "grep -q 'pushText(outPlain)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-
-ck "swift window boundary"    "grep -q 'seen - n >= window' iphone/Crypto.swift"
-ck "kotlin window boundary"    "grep -q 'seen - n < window' android/app/src/main/java/com/you/life360monitor/Crypto.kt"
-ck "relay window boundary"     "grep -q 'seen - n < window' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
-ck "swift min frame 37"       "grep -q 'raw.count >= 37' iphone/Crypto.swift"
-ck "outbox atomic persist" "grep -q 'text.write(to: fileURL, atomically: true' iphone/TransportCore.swift"
-ck "hist no overwrite"         "grep -q 'fileExists(atPath: Self.file.path)' iphone/Hist.swift"
-ck "keyboard requeue on fail"  "grep -q 'self.scheduleRetry()' iphone/Keyboard.swift"
-ck "keyboard full access"      "grep -q 'let full = hasFullAccess' iphone/Keyboard.swift && grep -q 'guard full else {' iphone/Keyboard.swift"
-ck "keyboard pending persisted" "grep -q 'kb_pending' iphone/Keyboard.swift"
-ck "sock flush sequential"     "grep -q 'queue.removeFirst()' iphone/TransportCore.swift"
-ck "export vars global"        "grep -q 'var exportT = null, exportSettle = null' server/public/index.html"
-ck "reload backoff persists"    "grep -q 'sessionStorage' server/public/index.html"
-ck "snap defer domready"        "grep -q 'DOMContentLoaded' server/public/index.html"
-ck "android stores photo"       "grep -q 'photo = b64' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android stores gps"         "grep -q 'gps = o' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android snapshot photo"     "grep -q 'photo?.let' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android settings split"     "grep -q 'if (v is Boolean) bools.put' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android sweep filters clips" "grep -q 'clipCatalog.remove' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android deviceReady open"   "grep -q 'd.isOpen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android no-device note"     "grep -q 'no device connected' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "settings vlock"             "grep -q 'vlock.lock()' iphone/Settings.swift"
-
-ck "clip head appended"          "grep -q 'row.appendChild(head)' server/public/index.html"
-ck "export single timeout"       "! grep -q 'setTimeout(writeExport, 2500)' server/public/index.html"
-ck "export cancel previous"      "grep -q 'clearTimeout(exportT); clearTimeout(exportSettle)' server/public/index.html"
-ck "outbox skips malformed"  "grep -q 'pendingLines.removeFirst()' iphone/TransportCore.swift"
-ck "outbox reloads durable"  "grep -q 'pendingLines = text.split' iphone/TransportCore.swift"
-ck "hist append fallback"        "grep -q 'h.seekToEndOfFile()' iphone/Hist.swift"
-ck "camera flip toggles"         "grep -q '.front ? .back : .front' iphone/Relay.swift"
-ck "webview debug enabled"     "grep -q 'setWebContentsDebuggingEnabled(true)' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "sock ready flag"             "grep -q 'private var ready' iphone/Sock.swift"
-ck "sock onMessage"              "grep -q 'onMessage' iphone/Sock.swift"
-ck "sock send via queue only"  "grep -q 'queue.append(Item' iphone/TransportCore.swift"
-ck "relay dedup cmd"             "grep -q 'lastCmd' iphone/Relay.swift"
-ck "relay sock handler"          "grep -q 'Sock.shared.onMessage' iphone/Relay.swift"
-ck "android sendText returns"    "grep -q 'fun sendText(s: String): Boolean' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android sendToDevice checks open" "grep -q 'd != null && d.isOpen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android ping loop"           "grep -q 'OpCode.Ping' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android alive map"           "grep -q 'alive\[' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android onPong marks alive"  "grep -q 'alive\[this\] = true' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "mqtt ready locked"           "grep -q 'rlock' iphone/Mqtt.swift"
-
-ck "sock flush resets ready"    "grep -q 'ready = false' iphone/Sock.swift"
-ck "sock send via queue"        "grep -q 'queue.append(Item' iphone/TransportCore.swift"
-ck "sock stale task guard"      "grep -q 'self.task === t else { return }' iphone/Sock.swift"
-ck "relay prefers sock"         "grep -q 'Sock.shared.isUp { Sock.shared.send' iphone/Relay.swift"
-ck "relay pcm single transport" "grep -q 'Sock.shared.isUp { self.sendSockOnly' iphone/Relay.swift"
-ck "outbox guards transport"    "grep -q 'func currentTransport()' iphone/App.swift && grep -q 'return \"sock\"' iphone/App.swift"
-ck "snapshot restores clips"    "grep -q 'm.clips' server/public/index.html"
-ck "snapshot restores gps"      "grep -q 'm.gps || m.loc' server/public/index.html"
-ck "addclip preserves metadata" "grep -q 'c.at || c.t || Date.now()' server/public/index.html"
-ck "addclip keeps seconds"      "grep -q 'c.seconds || 0' server/public/index.html"
-ck "android shutdown stops ping" "grep -q 'fun shutdown()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android ping removes closed" "grep -q 'alive.remove(c); continue' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android health open"        "grep -q 'dOpen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "alert detail no random photo" "grep -q 'shot.b64' server/public/index.html"
-
-ck "snapshot normalizes clips"   "grep -q 'c.at || c.t' server/public/index.html"
-ck "snapshot dedups clips"       "grep -q 'by\[k\]' server/public/index.html"
-ck "snapshot does not replace"   "! grep -q 'state.clips = m.clips' server/public/index.html"
-ck "sock guards onMessage"       "grep -q 'if case .string(let s) = msg { self.onMessage?(s) }' iphone/Sock.swift"
-ck "sock guards failure"         "grep -q 'guard self.task === t else { return }' iphone/Sock.swift"
-ck "sock guards ping"       "grep -q 'guard self.task === t, self.epoch == e else { return }' iphone/Sock.swift"
-ck "sock resets connecting on url fail" "grep -q 'connecting = false; return' iphone/Sock.swift"
-ck "outbox mqtt keeps records"   "grep -q 'Self.id(of:' iphone/TransportCore.swift"
-ck "outbox socket clears file"   "grep -q 'pendingLines.remove(at: idx)' iphone/TransportCore.swift"
-
-ck "outbox confirmation tracked" "grep -q 'Relay.shared.sendTracked(attempt.object, completion: done)' iphone/App.swift"
-ck "relay sends tracked"         "grep -q 'Sock.shared.sendTracked(e, completion: completion)' iphone/Relay.swift"
-ck "mqtt qos1 publish"           "grep -q 'flags = 0x02' iphone/Mqtt.swift"
-ck "mqtt puback tracked"         "grep -q 'pending.removeValue(forKey: id)' iphone/TransportCore.swift"
-ck "relay ack routing"           "grep -q 'Outbox.shared.ack(id)' iphone/Relay.swift"
-ck "node ack dedupe"             "grep -q 'firstSeen(ackId)' server/server.js"
-ck "node state settings persisted" "grep -q 'state.settings = s.settings' server/server.js"
-ck "node clips reconstructed"    "grep -q 'reconcileClips()' server/server.js"
-ck "node no stale counter reset" "! grep -q 'stateStale' server/server.js"
-ck "android state settings loaded" "grep -q 'settings = loadSettings()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android clips reconstructed" "grep -q 'clipCatalog.restore()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android settings merged"     "grep -q 'val v = o.optJSONObject(\"values\")' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android keyword uses sendToDevice" "grep -q 'put(\"cmd\", \"listen\").put(\"seconds\", 120)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android ack dedupe"          "grep -q 'firstSeen(id)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android mqtt acks"           "grep -q 's.firstSeen(id)' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android mqtt ingests"     "grep -q 'server.ingestDevice(plain)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'broadcastBinary' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android clip download bridge" "grep -q 'fun saveClip' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "android replay counter no expiry" "! grep -q 'seenAt' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
-ck "dashboard mic state"         "grep -q \"m.type === 'mic'\" server/public/index.html"
-ck "dashboard mic labels"        "grep -q \"Mic live - Waiting for audio\" server/public/index.html"
-ck "dashboard clip session"      "grep -q 'function clipsForAlert' server/public/index.html"
-ck "dashboard exact session"     "grep -q 'c.session === a.session' server/public/index.html"
-ck "dashboard clip actions"      "grep -q \"play.textContent = 'Play Clip'\" server/public/index.html"
-ck "dashboard clip download"     "grep -q 'B.saveClip' server/public/index.html"
-ck "dashboard pcm rate 16000"    "grep -q 'createBuffer(1, int16.length, RATE)' server/public/index.html"
-ck "dashboard audio resume catch" "grep -q 'Audio blocked - tap Audio ON' server/public/index.html"
-ck "dashboard camera state"      "grep -q \"m.type === 'camera'\" server/public/index.html"
-ck "dashboard wav b64"           "grep -q 'data:audio/wav;base64' server/public/index.html"
-ck "ios auto vad session"        "grep -q 'if !MicGate.shared.listening { Clips.shared.newSession() }' iphone/Engine.swift"
-ck "ios watchdog all modes"      "grep -q 'if MicGate.shared.shouldRun' iphone/Engine.swift"
-ck "ios config receiver counter" "grep -q 'rctr.' iphone/Crypto.swift"
-
-ck "node query token auth"       "grep -q 'const httpToken' server/server.js"
-ck "android query token auth"    "grep -q 'private fun httpToken' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "node device routes token gate" "grep -A2 \"app.post('/upload'\" server/server.js | grep -q '!constEq(httpToken(req), DEVICE)'"
-ck "android keys token gate"     "grep -q '!constEq(httpToken(s), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android upload token gate"   "grep -q '!constEq(httpToken(session), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android seen ids durable"    "grep -q 'key: String = \"seenIds\"' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
-ck "android seen ids loaded"     "grep -q 'loadSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android seen saved before ack" "grep -q 'saveSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android mqtt seen saved"     "grep -q 's.saveSeenIds()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android receiver commits"    "grep -A25 'private fun saveSeen' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt | grep -q 'CounterCommit.stage(p)' && grep -A25 'private fun commitAll' android/app/src/main/java/com/you/life360monitor/RelayState.kt | grep -q 'for (e in list) e.commit()'"
-ck "android top settings merge"  "grep -q 'k != \"proto\" && k != \"dev\"' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android pushbin keeps tag"   "grep -q 'encodeToString(d, android.util.Base64.NO_WRAP)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'srv?.pushBin(it)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'val body = if (d\[0\] == 0x00.toByte())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "sock delegate open"          "grep -q 'URLSessionWebSocketDelegate' iphone/Sock.swift"
-ck "sock stale completion guard" "grep -q 'guard self.task === ws else { return }' iphone/Sock.swift"
-ck "outbox ack only in-flight"   "grep -q 'if phase != .idle && activeId == id' iphone/TransportCore.swift"
-ck "mqtt publish ids start at 2" "grep -q 'var nextId: UInt16 = 1' iphone/TransportCore.swift"
-ck "mic permission denied state" "count_is iphone/Engine.swift 'microphone permission denied' 2"
-ck "dashboard binary decoder"    "grep -q 'function decodeBinary' server/public/index.html"
-ck "dashboard binary tag 00"     "grep -q 'u\[0\] === 0' server/public/index.html"
-ck "ci ios relay tests"          "grep -q 'node --test tests/' .github/workflows/ios.yml"
-ck "ci android relay tests"      "grep -q 'node --test tests/' .github/workflows/android.yml"
-ck "ci installs server deps"     "grep -q 'npm ci' .github/workflows/ios.yml && grep -q 'npm ci' .github/workflows/android.yml"
-ck "clip download cors"          "grep -q 'Access-Control-Allow-Origin' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q \"res.set('Access-Control-Allow-Origin'\" server/server.js"
-ck "android health persisted up" "grep -q 'maxOf(RelayCrypto.seen(), Crypto.seen())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-
-
-ck "outbox rejects duplicate id" "grep -q 'if pendingLines.contains(where:' iphone/TransportCore.swift"
-ck "outbox dead transport bool" "grep -q 'func transportDead(_ transport: String) -> Bool' iphone/TransportCore.swift"
-ck "mqtt buffered ingest" "grep -q 'private func ingest(_ d: Data)' iphone/Mqtt.swift"
-ck "swift token migration" "grep -q 'static func ensureTokenState' iphone/Crypto.swift && grep -q 'rctr.' iphone/Crypto.swift"
-ck "node atomic state" "grep -q 'fs.renameSync(tmp, STATE_FILE)' server/server.js"
-ck "node clip name guard" "grep -q 'const clipName' server/server.js && grep -q 'isValidWav(buf)' server/server.js"
-ck "node upload rejects bad wav" "grep -q 'if (!isValidWav(plain)) return res.status(400)' server/server.js"
-ck "android save policy" "test -f android/app/src/main/java/com/you/life360monitor/SavePolicy.kt && grep -q 'fun isWav' android/app/src/main/java/com/you/life360monitor/SavePolicy.kt"
-ck "android relay state" "test -f android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'class SeenIdStore' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
-ck "android seen ids synchronized" "grep -q '@Synchronized' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
-ck "android clip route validates" "grep -q 'validClipName' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'SavePolicy.isWav(bytes)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android mqtt connect retry" "grep -q 'IMqttActionListener' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'scheduleReconnect' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android mqtt qos1" "grep -q 'intArrayOf(1, 0)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'qos = 1' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android token state commit" "grep -q 'putString(\"toktag\", tag).commit()' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android save clip bridge" "grep -q 'saveClip' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "dashboard full binary b64" "grep -q 'function b64(s, even)' server/public/index.html"
-ck "dashboard mic note audio" "grep -q 'function noteAudio' server/public/index.html"
-ck "dashboard alert dedupe" "grep -q 'state.alerts.some' server/public/index.html"
-ck "dashboard hist dedupe" "grep -q 'function mergeHistRows' server/public/index.html"
-ck "android diag objects" "grep -q 'ArrayDeque<JSONObject>()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'diagList.addFirst(JSONObject()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "dashboard diag normalizes" "grep -q 'function normalizeDiagRows' server/public/index.html"
-ck "dashboard clip save failure" "grep -q 'save failed' server/public/index.html"
-ck "swift harness present" "test -s tests/swift/main.swift && grep -q 'swiftc iphone/Config.swift iphone/TransportCore.swift' .github/workflows/ios.yml"
-ck "android junit present" "test -s android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'gradle testDebugUnitTest' .github/workflows/android.yml"
-ck "protocol e2e test" "test -s tests/e2e.test.mjs && test -s tests/startup.test.mjs"
-ck "clip close guarded" "grep -q 'try? file?.close()' iphone/Engine.swift"
-ck "clip close releases" "grep -q 'private func closeWriter' iphone/Engine.swift"
-ck "keyboard single capture path" "grep -q 'func insertText(_ text: String)' iphone/Keyboard.swift"
-ck "keyboard beacon" "grep -q 'private func beacon' iphone/Keyboard.swift"
-ck "keylog full 2000 chars" "grep -q 'white-space:pre-wrap' server/public/index.html && ! grep -q 'text-overflow:ellipsis' <(sed -n '/Keylog tab lists/,$p' server/public/index.html 2>/dev/null) && grep -q 'keyList' server/public/index.html"
-ck "keylog rows carry kind" "grep -q \"row.kind = 'key'\" server/public/index.html && grep -q \"kind === 'key'\" server/public/index.html"
-ck "keylog dedupe by key" "grep -q 'function logKey' server/public/index.html"
-ck "keylog keeps emoji" "grep -q 'Noto Color Emoji' server/public/index.html"
-ck "relay lifecycle tests" "grep -q 'relayLifecycleReachesReadyWithoutAnyWebView' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'relayLifecycleSurvivesActivityStopAndDestroy' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
-ck "relay ready ignores webview" "grep -q 'fun ready(): Boolean = serviceActive && serverBound' android/app/src/main/java/com/you/life360monitor/RelayLifecycle.kt && grep -q 'fun ready(): Boolean = instance?.isReady() == true' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -E 'fun (ready|isReady)\(\): Boolean =.*[Ww]eb[Vv]iew' android/app/src/main/java/com/you/life360monitor/RelayService.kt android/app/src/main/java/com/you/life360monitor/RelayLifecycle.kt && grep -q 'RelayService.onWebViewAttached' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'RelayService.onActivityStopped' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "keyboard core extracted" "test -s iphone/KeyboardCore.swift && grep -q 'KeyboardLogCore' iphone/Keyboard.swift && grep -q 'iphone/KeyboardCore.swift' project.yml && grep -q 'iphone/KeyboardCore.swift' .github/workflows/ios.yml"
-ck "keyboard no silent cap" "! grep -q 'pending.count > 200' iphone/Keyboard.swift && grep -q 'storageGap' iphone/KeyboardCore.swift && grep -q 'none discarded' iphone/KeyboardCore.swift && grep -q 'maxBytes' iphone/KeyboardCore.swift"
-ck "keyboard durable json" "grep -q 'encodedState' iphone/KeyboardCore.swift && grep -q 'decodePending' iphone/KeyboardCore.swift && grep -q 'persistedJSON' iphone/Keyboard.swift"
-ck "relay keylog chronology persisted" "grep -q 'keyAts' server/server.js && grep -q 'keySessions' server/server.js && grep -q 'keyAts' android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'keySessions' android/app/src/main/java/com/you/life360monitor/RelayState.kt"
-ck "dashboard keylog capture sort" "grep -q 'function keylogSort' server/public/index.html && grep -q 'keylogSort(state.log)' server/public/index.html && grep -q 'id:' server/public/index.html"
-ck "location per device" "grep -q 'var locState' server/public/index.html && grep -q 'LAST KNOWN LOCATION' server/public/index.html && grep -q 'locUpdateLayers' server/public/index.html"
-ck "location geocode guard" "grep -q 'isCurrent' server/public/index.html && grep -q 'locGeocodeSeq' server/public/index.html"
-ck "location one-shot diagnostics" "grep -q 'LocationOneShotCore' iphone/Engine.swift && grep -q 'locationPrecheckReason' iphone/Engine.swift && grep -q 'locationDiagnostic' iphone/Engine.swift && grep -q 'permission not Always' iphone/TransportCore.swift"
-ck "smoke keylog burst" "grep -q '500-entry keylog burst' tests/relay.test.mjs && grep -q 'restart' tests/relay.test.mjs"
-ck "smoke matrix documented" "test -s docs/SMOKE.md && grep -q 'Cold start with WebView never opened' docs/SMOKE.md && grep -q 'Tier C blocked' docs/SMOKE.md"
-ck "dashboard boot wall clock" "grep -q 'function wallClockHHMM' server/public/index.html && grep -q 'function keylogNewestLine' server/public/index.html && grep -q 'keylogNewestLine(newest)' server/public/index.html && ! grep -qE 'return .boot uptime=' server/public/index.html"
-ck "dashboard stale subject age" "grep -q 'camera stale' server/public/index.html && grep -q 'shortAge(age)' server/public/index.html && grep -q 'function shortAge' server/public/index.html"
-ck "dashboard audio live toggle" "grep -q 'function audioButtonLabel' server/public/index.html && grep -q 'liveStreamToggleOn' server/public/index.html && grep -q 'Audio ON - waiting for device' server/public/index.html"
-ck "dashboard relay host real" "grep -q 'function relayHostDisplay' server/public/index.html && grep -q 'placeholder=.unset.' server/public/index.html && ! grep -q '100.x.y.z' server/public/index.html && grep -q 'updateRelayHostField' server/public/index.html"
-ck "dashboard toggle labels" "grep -q 'function settingSentStatus' server/public/index.html && grep -q 'settingSentStatus(p\[0\], p\[1\]' server/public/index.html"
-ck "update banner diagnostic log" "grep -q 'enum UpdateBanner' iphone/TransportCore.swift && grep -q 'UpdateBanner.text(installed: build, offered: remote)' iphone/Updater.swift && grep -q 'fun updateBannerText' android/app/src/main/java/com/you/life360monitor/Updater.kt && grep -q 'addLog(updateLogText(s))' server/public/index.html"
-ck "audio state diagnostics" "grep -q 'function audioDiagText' server/public/index.html && grep -q \"audioDiag('button'\" server/public/index.html && grep -q 'AudioState' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "call audio reconcile tests" "grep -q 'final class CallAudioCore' iphone/TransportCore.swift && grep -q 'CallAudioCore' tests/swift/main.swift && grep -q 'class CallAudioCore' android/app/src/main/java/com/you/life360monitor/CallAudioCore.kt && grep -q 'callAudioCoreReconcilesDuplicateEvents' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
-ck "calls use reconciled core" "grep -q 'private let core = CallAudioCore()' iphone/Access.swift && grep -q 'core.event(id: call.uuid.uuidString' iphone/Access.swift && ! grep -q 'for delay in' iphone/Access.swift && grep -q 'callStart(session: tr.session)' iphone/Access.swift"
-ck "call route preserved" "grep -q 'let callHold = MicGate.shared.callHold' iphone/Engine.swift && grep -q 'callHold' iphone/Engine.swift && grep -q 'allowBluetooth, .mixWithOthers' iphone/Engine.swift && grep -q 'AudioStateTrace.log' iphone/Engine.swift && grep -q 'AudioStateTrace' iphone/Diag.swift"
-ck "android route instrumentation" "grep -q 'class AudioRouteMonitor' android/app/src/main/java/com/you/life360monitor/CallAudioCore.kt && grep -q 'registerAudioDeviceCallback' android/app/src/main/java/com/you/life360monitor/CallAudioCore.kt && grep -q 'AudioRouteMonitor(this)' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'object AudioRecorderTrace' android/app/src/main/java/com/you/life360monitor/CallAudioCore.kt"
-ck "clip recovery core tested" "grep -q 'enum ClipRecoveryCore' iphone/TransportCore.swift && grep -q 'ClipRecoveryCore.plan' tests/swift/main.swift && grep -q 'never trim an unrecovered pending file' tests/swift/main.swift"
-ck "clip recovery before trim" "grep -q 'recoverPendingOnQueue(reason: \"session-end\")' iphone/Engine.swift && grep -q 'Clips.shared.recoverPending(reason: \"start\")' iphone/Engine.swift && grep -q 'ClipRecoveryCore.plan' iphone/Engine.swift && grep -q 'ClipRecoveryCore.trim' iphone/Engine.swift && ! grep -q 'trimPending()' <(sed -n '/private func stash/,/private func markRecovered/p' iphone/Engine.swift)"
-ck "clip one-tap play save native" "grep -q \"play.textContent = 'Play'\" server/public/index.html && grep -q \"save.textContent = 'Save'\" server/public/index.html && grep -q 'function playClip' server/public/index.html && grep -q 'function saveClip' server/public/index.html && grep -q 'fun playClip' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'TYPE_BUILTIN_SPEAKER' android/app/src/main/java/com/you/life360monitor/ClipPlayer.kt && grep -q 'setPreferredDevice' android/app/src/main/java/com/you/life360monitor/ClipPlayer.kt && grep -q 'route-restored' android/app/src/main/java/com/you/life360monitor/ClipPlayer.kt"
-ck "live stream reconnect in place" "grep -q 'function reconnectDelay' server/public/index.html && grep -q 'function attachWs' server/public/index.html && grep -q 'function scheduleWsReconnect' server/public/index.html && ! grep -q 'location.reload()' server/public/index.html && grep -q 'function teardownLive' server/public/index.html && grep -q 'ac.close()' server/public/index.html"
-ck "disarm releases session" "grep -q 'enum SessionReleaseCore' iphone/TransportCore.swift && grep -q 'SessionReleaseCore' tests/swift/main.swift && grep -q 'releaseSessionForDisarm' iphone/Engine.swift && grep -q 'keepAliveSuppressedUntil' iphone/Engine.swift && grep -q 'session-release' iphone/Engine.swift"
-ck "clip playback parser tested" "grep -q 'object ClipPlaybackCore' android/app/src/main/java/com/you/life360monitor/CallAudioCore.kt && grep -q 'clipPlaybackParserAcceptsPcm16Wav' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
-ck "record calls control real command" "grep -q \"\['callRec','Record calls'\]\" server/public/index.html && grep -q 'function toggleSettingMessage' server/public/index.html && grep -q 'send(toggleSettingMessage(p\[0\], i.checked))' server/public/index.html && grep -q 'function savedToggleValue' server/public/index.html && grep -q 'setStatus(settingSentStatus' server/public/index.html"
-ck "record calls persisted key" "grep -q 'enum FeatureStoreCore' iphone/TransportCore.swift && grep -q 'FeatureStoreCore.key(k.rawValue)' iphone/Settings.swift && grep -q 'FeatureStoreCore.decode' iphone/Settings.swift && grep -q 'savedToggleValue' tests/dashboard.test.mjs && grep -q 'callRec persisted key' tests/swift/main.swift"
-ck "record calls iPhone authoritative" "grep -q 'callRec stays authoritative on the iPhone' iphone/Settings.swift && grep -q 'publishSnapshot' iphone/Settings.swift && grep -q 'Settings.shared.publishSnapshot()' iphone/Relay.swift && grep -q 'sync: true' server/server.js && grep -q 'scalars' server/server.js && grep -q 'sync' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'function requestDeviceSettings' server/public/index.html"
-ck "record calls mid-call start finalize" "grep -q 'func setRecording' iphone/TransportCore.swift && grep -q 'func recordingSettingChanged' iphone/Access.swift && grep -q 'core.setRecording(effective' iphone/Access.swift && grep -q 'finishCallRecording(session: tr.session)' iphone/Access.swift && grep -q 'func finishCallRecording' iphone/Engine.swift && grep -q 'releaseSessionForDisarm(reassert: false)' iphone/Engine.swift && grep -q 'ON mid-call starts capture for remainder' tests/swift/main.swift"
-ck "record calls OFF no activation" "grep -q 'case .callRec:' iphone/Engine.swift && grep -q 'Calls.shared.recordingSettingChanged()' iphone/Engine.swift && grep -q 'idleOff.setRecording(false' tests/swift/main.swift && ! grep -q 'case .callRec:.*setMic' iphone/Engine.swift && grep -q 'does not itself activate' tests/dashboard.test.mjs || grep -q 'OFF does not activate session' tests/dashboard.test.mjs"
-ck "android emulator smoke workflow" "test -f .github/workflows/android.yml && grep -q 'reactivecircus/android-emulator-runner' .github/workflows/android.yml && grep -q 'api-level: 34' .github/workflows/android.yml && grep -q 'x86_64' .github/workflows/android.yml && grep -q 'swiftshader_indirect' .github/workflows/android.yml && grep -q 'disable-animations: true' .github/workflows/android.yml && grep -q 'relay service running and ready within 5 s' .github/workflows/android.yml && grep -q 'bash tools/android-smoke.sh' .github/workflows/android.yml && grep -q 'timeout-minutes: 20' .github/workflows/android.yml && grep -q 'if: always()' .github/workflows/android.yml"
-ck "mqtt websocket token gate" "grep -q 'val okMqtt = mqttTok == null || mqttAuthed' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'MqttClient(handshake, okMqtt, mqttAuthed)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'if (!okTok)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'mqttClients.size >= 8' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pathname === ./mqtt.' server/server.js && grep -q 'constEq(mqttTok, DEVICE)' server/server.js && grep -q 'mqttConnections >= 8' server/server.js && grep -q 'MqttURL.authURL' iphone/Mqtt.swift && grep -q '?t=' iphone/TransportCore.swift && grep -q 't=' tools/mock-agent/index.mjs"
-ck "relay meta save coalesced" "grep -q 'private fun scheduleMetaSave()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'postDelayed(metaSaveTask, 150)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'private fun flushMetaSave()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'if (dirty) scheduleMetaSave()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && ! grep -q 'if (dirty) saveMeta()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "constant time token compare" "grep -q 'crypto.timingSafeEqual' server/server.js && grep -q 'constEq(tok, BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'constEq(httpToken(session), BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'constEq(httpToken(req), DEVICE)' server/server.js && grep -q 'constEq(t, VIEWER)' server/server.js && grep -q 'constEq(tok, DEVICE)' server/server.js"
-ck "binary ws validates device frames" "grep -q 'Crypto.openBinary(frame.binaryPayload)?.let { pushBin(it); broadcastBinary(it) }' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'const plain = decBin(data)' server/server.js && grep -q 'if (plain) viewers.forEach' server/server.js"
-ck "pair enrollment token scoped" "[ \"\$(grep -c 'constEq(tok, Pairing.enrollmentToken(ctx))' android/app/src/main/java/com/you/life360monitor/RelayServer.kt)\" -eq 2 ]"
-ck "viewer control separated" "grep -q 'if (CONTROL === VIEWER)' server/server.js && grep -q 'if (process.env.ALLOW_VIEWER_CONTROL !== .1.) process.exit(1)' server/server.js && grep -q 'ALLOW_VIEWER_CONTROL' start-relay.sh && grep -q '|| exit 1' start-relay.sh"
-ck "mqtt tokenless backward compatible" "grep -q 'val mqttAuthed = mqttTok != null && (constEq(mqttTok, BuildConfig.TOKEN)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'val okMqtt = mqttTok == null || mqttAuthed' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'MqttClient(handshake, okMqtt, mqttAuthed)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'mqttUnauthed.incrementAndGet()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q '.put(.mqttUnauthed., mqttUnauthed.get())' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'const mqttTokenPresent = mqttTok !== null;' server/server.js && grep -q 'if (mqttTokenPresent && !mqttAuthed)' server/server.js && grep -q 'mqttUnauthed++' server/server.js && grep -q 'mqttUnauthed = Math.max(0, mqttUnauthed - 1)' server/server.js && grep -q 'mqttUnauthed,' server/server.js"
-ck "counter commits coalesced" "grep -A25 'class CounterCommitCore' android/app/src/main/java/com/you/life360monitor/RelayState.kt | grep -q 'schedule: (Runnable) -> Unit' && grep -A25 'object CounterCommit' android/app/src/main/java/com/you/life360monitor/RelayState.kt | grep -q 'postDelayed(task, 500)' && grep -A25 'private var down =' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q 'maxOf(prefs.getLong(.down., 0L), System.currentTimeMillis())' && grep -A25 'fun loadSeen' android/app/src/main/java/com/you/life360monitor/Crypto.kt | grep -q 'maxOf(p.getLong(.mup., 0L), System.currentTimeMillis())' && grep -A25 'private fun saveSeen' android/app/src/main/java/com/you/life360monitor/Crypto.kt | grep -q 'CounterCommit.stage' && grep -A25 'private fun saveSeen' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt | grep -q 'CounterCommit.stage' && grep -A25 'private fun nextDown' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q 'CounterCommit.stage(prefs)' && grep -A25 'fun shutdown' android/app/src/main/java/com/you/life360monitor/RelayServer.kt | grep -q 'CounterCommit.flush()' && grep -A25 'counterCommitCoalescesFiftyFramesIntoOneCommit' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt | grep -q 'CounterCommitCore'"
-ck "node pair enrollment scoped" "grep -q \"app.get('/pair'\" server/server.js && grep -q \"app.get('/pair/qr.png'\" server/server.js && grep -A2 \"app.get('/pair'\" server/server.js | grep -q 'pairAllowed(t)' && grep -A2 \"app.get('/pair/qr.png'\" server/server.js | grep -q 'pairAllowed(t)' && [ \"\$(grep -c 'pairAllowed' server/server.js)\" -eq 3 ] && [ \"\$(grep -c 'state.pair.enrollmentToken' server/server.js)\" -eq 3 ] && grep -q \"app.all('/keys'\" server/server.js && grep -A2 \"app.all('/keys'\" server/server.js | grep -q 'DEVICE'"
-ck "dashboard utf8 export copy fallback" "grep -A25 'function utf8Base64' server/public/index.html | grep -q 'TextEncoder' && grep -A25 'else { var a = document.createElement' server/public/index.html | grep -q 'utf8Base64(text)' && grep -A25 'getElementById(.detailCopy.)' server/public/index.html | grep -q 'navigator.clipboard.writeText(detailText)' && grep -A25 'getElementById(.detailCopy.)' server/public/index.html | grep -q 'document.execCommand' && grep -A25 'function renderShots' server/public/index.html | grep -q 'filterShots(state.shots' && grep -A25 'function addAlert' server/public/index.html | grep -q 'alertTime(ts)' && grep -A25 'if (map) L.tileLayer' server/public/index.html | grep -q 'OpenStreetMap contributors' && ! grep -q 'attributionControl: false' server/public/index.html && ! grep -q 'zoomControl: false' server/public/index.html"
-ck "keylog incremental head append" "grep -A25 'function keylogNewHeadRows' server/public/index.html | grep -q 'previousKeys' && grep -A25 'renderLog = function' server/public/index.html | grep -q 'keylogNewHeadRows(existing, rows)' && grep -A60 'renderLog = function' server/public/index.html | grep -q 'insertBefore(frag' && grep -q 'lastFilter' server/public/index.html"
-ck "android webview snapshot push" "grep -q 'fun pushSnapshot' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'RelayService.onWebViewReady' android/app/src/main/java/com/you/life360monitor/MainActivity.kt && grep -q 'onWebViewReady' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "locwatch core exists" "test -f iphone/LocWatch.swift"
-ck "locwatch boot" "grep -q 'LocWatch.shared.boot()' iphone/App.swift"
-ck "locwatch setting" "grep -q 'case locWatch' iphone/Settings.swift"
-ck "locwatch force feed" "grep -q 'if speech || self.force' iphone/Engine.swift"
-ck "locwatch retry online" "grep -q 'guard Reachability.online else { return }' iphone/Engine.swift"
-ck "locwatch reconnect retry" "grep -q 'Clips.shared.retryPending()' iphone/Relay.swift"
-ck "locwatch pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
-ck "locwatch session tag" "grep -q 'newSession(prefix: tag)' iphone/Engine.swift"
-ck "locwatch note location" "grep -q 'LocWatch.shared.noteLocation()' iphone/Engine.swift"
-ck "locwatch force armed" "grep -q 'Clips.shared.force = true' iphone/LocWatch.swift"
-ck "keylog dedupe store" "grep -q 'firstSeenKey' server/server.js && grep -q 'firstSeenKey(lid)' server/server.js && grep -q 'keySeenOrder.length > 20000' server/server.js && grep -q 'keySeen: keySeenOrder.slice(-20000)' server/server.js"
-ck "keylog ids partial error" "grep -q 'idsComplete' server/server.js && grep -q 'idsComplete && typeof rawIds\[i\] === .string.' server/server.js"
-ck "keylog retry backoff" "grep -q 'retryDelay = min(retryDelay \* 2, 15)' iphone/Keyboard.swift"
-ck "keylog line time key" "grep -q 'logKey(text, d, rowAt)' server/public/index.html"
-ck "android service stopWithTask" "grep -q 'android:stopWithTask=\"false\"' android/app/src/main/AndroidManifest.xml"
-ck "android foreground type mask" "grep -q 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'FOREGROUND_SERVICE_TYPE_DATA_SYNC' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'connectedDevice|dataSync' android/app/src/main/AndroidManifest.xml && grep -q 'FOREGROUND_SERVICE_CONNECTED_DEVICE' android/app/src/main/AndroidManifest.xml && grep -q 'foregroundServiceType mask=0x' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
-ck "android pending push buffer" "grep -q 'pendingPush.addLast(json)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pendingPush.size > 200' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pendingBin.addLast(d)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'PendingBinCore.evict(pendingBin, 200)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'webViewEverAttached' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android boot package replaced" "grep -q 'ACTION_MY_PACKAGE_REPLACED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt"
-ck "android activity keeps relay" "grep -q 'Relay deliberately outlives the Activity' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "android boot permission" "grep -q 'RECEIVE_BOOT_COMPLETED' android/app/src/main/AndroidManifest.xml"
-ck "ci publish working branch" "grep -q 'refs/heads/audit/pass-3' .github/workflows/android.yml"
-ck "ci refuse stale publish" "grep -q 'publish skipped: run' .github/workflows/android.yml"
-ck "gradle versionCode comment" "grep -q 'Overwritten on every CI build' android/app/build.gradle.kts"
-ck "legacy update numeric compare" "grep -q 'mineN != null && remoteN != null' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
-ck "ios audio engine reset" "grep -q 'engine.reset()' iphone/Engine.swift && grep -q 'engine.prepare()' iphone/Engine.swift && grep -q 'activeCallHold' iphone/Engine.swift"
-ck "ios clip duration samples" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swift"
-ck "ios mic retry bounded" "count_is iphone/Engine.swift 'micRetries < 6' 1"
-ck "ios clip writer sync close" "grep -q 'try? file?.close()' iphone/Engine.swift"
-ck "ios disarm removes tap before stop" "awk '/func releaseSessionForDisarm/,/^    }/' iphone/Engine.swift | grep -n 'removeTap\|engine.stop()' | head -2 | awk -F: 'NR==1&&\$1<999{print}' | grep -q 'removeTap'"
-ck "ci version offset" "grep -q 'VERSION_OFFSET=100' .github/workflows/android.yml && grep -q 'run_number }} + \${VERSION_OFFSET}' .github/workflows/android.yml"
-ck "ci publish stamped version" "grep -q 'VERSION_CODE:?missing' .github/workflows/android.yml"
-ck "ci offset comment" "grep -q 'never a downgrade' .github/workflows/android.yml"
-ck "ios location precheck" "grep -q 'case .always, .whenInUse:' iphone/TransportCore.swift"
-ck "ios location indicator" "grep -q 'showsBackgroundLocationIndicator = true' iphone/Engine.swift"
-ck "ios location auth diag" "grep -q 'location auth changed auth=' iphone/Engine.swift"
-ck "ios location denial diag" "grep -q 'location update failed code=' iphone/Engine.swift"
-ck "ios location boot log" "grep -q 'location start auth=' iphone/Engine.swift"
-ck "ios location whenInUse note" "grep -q 'one-shot proceeds' iphone/Engine.swift"
-ck "keylog honest health" "grep -q 'let shared = UserDefaults(suiteName: Config.appGroup) != nil' iphone/Modules.swift"
-ck "keylog context history" "grep -q 'contextHistory' iphone/KeyboardCore.swift"
-ck "keylog shared accessor" "grep -q 'static var shared: UserDefaults' iphone/Config.swift"
-ck "token triple parity" "a=\$(grep -oE '(400e|6750|7f8a)[a-f0-9]{40,}' android/app/build.gradle.kts | sort | sha256sum); b=\$(grep -oE '(400e|6750|7f8a)[a-f0-9]{40,}' iphone/Config.swift | sort | sha256sum); [ \"\$a\" = \"\$b\" ]"
-ck "keylog backlog guard" "grep -q 'kb backlog dump skipped' iphone/Modules.swift"
-ck "clips force feed" "grep -q 'speech || self.force' iphone/Engine.swift"
-ck "clips sample duration" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swift"
-ck "clips retry online" "grep -q 'guard Reachability.online else { return }' iphone/Engine.swift"
-ck "clips pending cap" "grep -q 'maxCount: 120' iphone/Engine.swift"
-ck "android keylog dedupe store" "grep -q 'keySeen' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "ios.yml single-profile appex sign" "grep -q 'cp /tmp/sign.mobileprovision \"\$AX/embedded.mobileprovision\"' .github/workflows/ios.yml && grep -q 'codesign --force --sign \"\$ID\" --timestamp=none --entitlements /tmp/app.ent \"\$AX\"' .github/workflows/ios.yml && grep -q 'expected 2 appex signed' .github/workflows/ios.yml"
-ck "ios.yml asserts both appex paths" "grep -q 'Payload/Life360.app/PlugIns/Life360Keyboard.appex' .github/workflows/ios.yml && grep -q 'Payload/Life360.app/PlugIns/Life360Screen.appex' .github/workflows/ios.yml"
-ck "ios.yml signed package assertions" "grep -q 'codesign --verify --deep --strict Payload/Life360.app' .github/workflows/ios.yml && grep -q 'test -f Payload/Life360.app/embedded.mobileprovision' .github/workflows/ios.yml && grep -q 'gh release upload latest Life360-signed.ipa manifest.plist --clobber' .github/workflows/ios.yml"
-ck "ios.yml package manifest regenerate" "grep -q 'name: package and manifest' .github/workflows/ios.yml && grep -q 'cat > manifest.plist' .github/workflows/ios.yml && grep -q 'Life360-signed.ipa' .github/workflows/ios.yml"
-ck "keyboard direct keys bearer" "grep -q '/keys' iphone/Keyboard.swift && grep -q 'Bearer' iphone/Keyboard.swift && grep -Fq 'http://\\(Config.host):\\(Config.relayPort)/keys' iphone/Keyboard.swift"
-ck "keyboard no legacy app group" "! grep -q 'group\\.f0f60c3925d8a7e3\\.1' iphone/Keyboard.swift && ! grep -q 'UserDefaults(suiteName' iphone/Keyboard.swift && ! grep -q 'Config.appGroup' iphone/Keyboard.swift"
-ck "keyboard standard ring cap" "grep -q 'UserDefaults.standard' iphone/Keyboard.swift && grep -q 'ringCap' iphone/Keyboard.swift && grep -q 'trimToRingCap' iphone/Keyboard.swift && grep -q 'pendingRetry' iphone/Keyboard.swift"
-ck "keylog selection hint" "grep -q 'HealthMon.fail(.keylog, state)' iphone/Modules.swift && grep -q '/health' iphone/Modules.swift && grep -q 'keylogHealthText' server/public/index.html"
-ck "server keylog health states" "grep -q 'never seen' server/server.js && grep -q 'keyboard not selected' server/server.js && grep -q 'full access off' server/server.js && grep -q 'no inserts' server/server.js && grep -q 'token rejected' server/server.js && grep -q 'keylog: keylogHealth()' server/server.js"
-ck "keylog fetch carries state" "grep -q 'HealthMon.fail(.keylog, state)' iphone/Modules.swift && grep -q 'kb up host=' iphone/Keyboard.swift && grep -q 'full=' iphone/Keyboard.swift"
-ck "server clips health" "grep -q 'clipsHealth()' server/server.js && grep -q 'lastDurMs' server/server.js && grep -q 'loc burst start' iphone/LocWatch.swift && grep -q 'loc burst done dur=' iphone/Engine.swift && grep -q 'loc burst drop reason=' iphone/Engine.swift"
-ck "clip monitor failures" "grep -q 'lastBytes == 0' iphone/Modules.swift && grep -q 'clipDropsNoDone >= 2' iphone/Modules.swift"
-ck "dashboard health rows" "grep -q 'keylogHealthText' server/public/index.html && grep -q 'clipHealthText' server/public/index.html && grep -q 'Settings > General > Keyboard > Keyboards > sync Keys, then allow Full Access' server/public/index.html && grep -q 'Screen Time needs entitlement' server/public/index.html"
-ck "screenTime entitlement string" "grep -q 'Screen Time needs entitlement' iphone/Settings.swift && ! grep -q 'Screen Time not authorised' iphone/Settings.swift"
-ck "keyboard persisted state" "grep -q 'kb_shifted' iphone/Keyboard.swift && grep -q 'kb_numeric' iphone/Keyboard.swift && grep -q 'shifted = false' iphone/Keyboard.swift"
-ck "android connected foreground" "grep -q 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'foregroundServiceType mask=0x' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'foregroundServiceType' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'android:foregroundServiceType=\"connectedDevice|dataSync\"' android/app/src/main/AndroidManifest.xml && grep -q 'FOREGROUND_SERVICE_CONNECTED_DEVICE' android/app/src/main/AndroidManifest.xml"
-ck "android smoke foreground assertions" "grep -q 'connectedDevice|dataSync' tools/android-smoke.sh && grep -q 'foregroundServiceType mask=0x' tools/android-smoke.sh && grep -q 'foregroundServiceType' tools/android-smoke.mjs"
-ck "app-only messaging preserved" "grep -q 'SyncAppOnly: false' project.yml && grep -q 'extension not in this build' iphone/Modules.swift && grep -q 'extension not in this build' iphone/Settings.swift"
-ck "app group matches profile" "grep -q 'group\.f0f60c3925d8a7e3\.2' iphone/Config.swift && ! grep -rq 'f0f60c3925d8a7e3\.1' iphone/ .github/ tests/"
-ck "app group migration" "grep -q 'static func migrateIntoGroup' iphone/Config.swift && grep -q 'groupMigrated' iphone/Config.swift && grep -q 'Config.migrateIntoGroup()' iphone/App.swift && grep -q 'migration gate' tests/swift/main.swift"
-ck "lan host freshness" "grep -q 'static var lanHostFresh' iphone/Config.swift && grep -q 'lanHostAtKey' iphone/Config.swift && grep -q 'lanHostTTL' iphone/Config.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/Sock.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/Mqtt.swift && grep -q 'Config.lanHostFresh ?? Config.host' iphone/RelayHealth.swift && grep -q 'ttl gate' tests/swift/main.swift"
-ck "crypto counters on group" "! grep -q 'UserDefaults\.standard' iphone/Crypto.swift"
-ck "hasRun writes group" "grep -A6 'var hasRun' iphone/App.swift | grep -q 'Config\.shared'"
-ck "screen shared group defaults" "! grep -q 'UserDefaults\.standard' iphone/Screen.swift && grep -q 'Config.shared.string(forKey: \"l360.devid\")' iphone/Screen.swift && grep -q 'Config.shared.object(forKey: \"f_ocr\")' iphone/Screen.swift"
-ck "keylog capture first" "grep -q 'static let preferCapture = true' iphone/KeyboardCore.swift && grep -q '!Self.preferCapture' iphone/KeyboardCore.swift"
-ck "mock agent mqtt protocol" "grep -q \"/mqtt?t=\" tools/mock-agent/index.mjs && grep -q 'mqttPacket(1' tools/mock-agent/index.mjs && grep -q 'mqttPacket(8' tools/mock-agent/index.mjs && grep -q 'sealCounter' tools/mock-agent/index.mjs && grep -q 'sendDiagLines' tools/mock-agent/index.mjs && grep -q 'uploadClip' tools/mock-agent/index.mjs && grep -q 'handleDown' tools/mock-agent/index.mjs"
-ck "emulator viewer harness" "test -s tests/emulator.test.mjs && grep -q 'EMULATOR_RELAY' tests/emulator.test.mjs && grep -q 'keyboard not selected' tests/emulator.test.mjs && grep -q 'drain-check' tests/emulator.test.mjs && grep -q '/keys?t=' tests/emulator.test.mjs"
-ck "emulator smoke agent step" "grep -q 'agent-viewer-webview-independent' tools/android-smoke.sh && grep -q 'EMULATOR_RELAY=1' tools/android-smoke.sh && grep -q 'drain-check' tools/android-smoke.mjs"
-ck "android keylog clips health" "grep -q 'keylogHealth()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'clipsHealth()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'serviceReady' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'webViewAttached' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "android binary buffer before attach" "! grep -q 'if (!webViewEverAttached) return' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "locate button controls" "grep -q 'id=\"locateBtn\">Locate' server/public/index.html && grep -q \"send({ type: 'cmd', cmd: 'locate' })\" server/public/index.html && grep -q \"send({ type: 'cmd', cmd: 'dump' })\" server/public/index.html && grep -q \"setStatus('locating')\" server/public/index.html && grep -q '15000' server/public/index.html"
-ck "location stale emits" "grep -q 'func emitLocation(_ l: CLLocation, stale: Bool)' iphone/Engine.swift && grep -q 'emitLocation(l, stale: true)' iphone/Engine.swift && grep -q 'emitLocation(l, stale: false)' iphone/Engine.swift && grep -q 'label.*background' iphone/Engine.swift"
-ck "outbox bounded eviction" "grep -q 'private(set) var dropped = 0' iphone/TransportCore.swift && grep -q 'func trimToCap' iphone/TransportCore.swift && grep -q 'queueDropped' iphone/App.swift && grep -q 'silent.dropped' iphone/App.swift"
-ck "dashboard backlog queued" "grep -q 'isBacklogTime' server/public/index.html && grep -q 'lastBacklogAt' server/public/index.html && grep -q 'queued ' server/public/index.html && grep -q 'locationAccept(prev,.*now' server/public/index.html"
-ck "locwatch mic-off always" "grep -q 'let micAllowed = micOn || alwaysOn' iphone/LocWatch.swift && grep -q 'let micAllowed = micOn || alwaysOn' iphone/TransportCore.swift && grep -q 'if Settings.shared.isOn(.mic)' iphone/LocWatch.swift"
-ck "relay service pending buffer path" "grep -q 'srv?.pushBin(it)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'private fun pushText' android/app/src/main/java/com/you/life360monitor/RelayService.kt && ! grep -q 'private fun pushBin' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'pendingPush.addLast(json)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'drained = pendingPush.toList()' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "audio resume and pcm counter" "grep -q 'var pcmFrames' server/public/index.html && grep -q 'alreadyCounted' server/public/index.html && grep -q 'pointerdown' server/public/index.html && grep -q 'removeEventListener' server/public/index.html && grep -q '<button id=\"hi\"' server/public/index.html && grep -q 'hiBtn.onclick' server/public/index.html && grep -q 'pcmFramesEl' server/public/index.html"
-ck "media errors and health banner" "grep -q 'showErrorStrip(emsg)' server/public/index.html && grep -q 'healthBannerMessages' server/public/index.html && grep -q 'cmd: .openSettings.' server/public/index.html && grep -q 'healthOpenSettings' server/public/index.html"
-ck "android binary pending drain" "grep -q 'PendingBinCore.evict(pendingBin, 200)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'drainHandler.postDelayed(drainRunnable, 2000)' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'fun pushBin' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && grep -q 'pendingBinEvictsOldestVideoBeforePcm' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
-ck "discovery retry once" "grep -q 'onRegistrationFailed' android/app/src/main/java/com/you/life360monitor/Discovery.kt && grep -q 'listener = null; nsd = null' android/app/src/main/java/com/you/life360monitor/Discovery.kt && grep -q 'postDelayed(r, 5_000)' android/app/src/main/java/com/you/life360monitor/Discovery.kt"
-ck "ios live camera readiness" "grep -q 'case .clipCapture, .liveStream, .liveCamera: return true' iphone/Settings.swift && grep -q 'cameraLive(false, .live camera off.)' iphone/Engine.swift"
-ck "ios upload failure retry" "grep -q 'HealthMon.fail(.clipCapture' iphone/Engine.swift && grep -q 'upload HTTP' iphone/Engine.swift && grep -q 'UploadRetryCore' iphone/Engine.swift && grep -q 'asyncAfter(deadline: .now() + delay' iphone/Engine.swift && grep -q 'photo rejected:' iphone/Engine.swift && ! grep -Fq 'withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }' iphone/Engine.swift"
-ck "crypto dir0 interchange gate" "grep -q 'cryptoAndRelayCryptoDir0Interchangeable' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'java.util.Base64' android/app/src/main/java/com/you/life360monitor/Crypto.kt && grep -q 'java.util.Base64' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
-ck "relay outlives activity" "grep -q 'ACTION_BOOT_COMPLETED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt && grep -q 'ACTION_MY_PACKAGE_REPLACED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt && ! sed -n '/override fun onDestroy/,/^  }/p' android/app/src/main/java/com/you/life360monitor/MainActivity.kt | grep -q 'stopService\|RelayService.stop\|stopSelf'"
-ck "ios mic counts" "count_is iphone/Engine.swift 'mixWithOthers' 2 && count_is iphone/Engine.swift 'sampleRate == self.session.sampleRate' 0"
-ck "ios mic session options" "order_before iphone/Engine.swift '? \[.allowBluetooth, .mixWithOthers\]' ': \[.defaultToSpeaker, .allowBluetooth\]' && count_is iphone/Engine.swift '\[.defaultToSpeaker, .allowBluetooth\]' 1 && absent iphone/Engine.swift 'defaultToSpeaker, .allowBluetooth, .mixWithOthers'"
-ck "ios mic format wait" "count_is iphone/Engine.swift 'invalid input format' 2 && count_is iphone/Engine.swift 'micTapRetries < 10' 1 && count_is iphone/TransportCore.swift 'maxReads = 10' 1 && count_is iphone/TransportCore.swift 'pollInterval: TimeInterval = 0.1' 1 && absent iphone/Engine.swift 'fmt.sampleRate == self.session.sampleRate'"
-ck "ios mic tap order" "order_before iphone/Engine.swift 'input.installTap(onBus: 0' 'engine.prepare()' && order_before iphone/Engine.swift 'engine.prepare()' 'try engine.start()' && order_before iphone/Engine.swift 'let input = engine.inputNode' 'input.installTap(onBus: 0'"
-ck "ios mic stale guard" "count_is iphone/Engine.swift 'if engine.isRunning && tapInstalled' 1 && count_is iphone/Engine.swift 'if micStarting { return }' 1 && count_is iphone/Engine.swift 'mic-stale-running-no-tap' 1 && count_is iphone/Engine.swift 'activeCallHold = nil' 9"
-ck "ios mic token clears starting" "order_before iphone/Engine.swift 'self.micStartToken == token else' 'self.micStarting = false' && count_is iphone/Engine.swift 'self.micStartToken == token else' 1"
-ck "ios mic format logs" "count_is iphone/Engine.swift 'mic format step=' 1 && count_is iphone/Engine.swift 'sessionRate=' 1 && count_is iphone/Engine.swift 'route=' 2"
-ck "keylog delete dedupe window" "grep -q 'lastEditWasDelete && sameContext && t - lastDeleteAt < 0.05' iphone/KeyboardCore.swift && grep -q 'two deletes identical context 200 ms apart both append' tests/swift/main.swift && grep -q 'duplicate delete 10 ms apart appends once' tests/swift/main.swift"
-ck "wav format pcm16 only" "grep -q 'u16(off) != 1 || u16(off + 14) != 16' android/app/src/main/java/com/you/life360monitor/SavePolicy.kt && grep -q 'bits24' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
-ck "clip sweep shared rules" "grep -q 'object ClipSweepRules' android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'ClipSweepRules.plan' android/app/src/main/java/com/you/life360monitor/RetentionWorker.kt && grep -q 'ClipSweepRules.plan' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && ! grep -q 'clipRetentionDays' android/app/src/main/java/com/you/life360monitor/RetentionWorker.kt && ! grep -q 'clipRetentionDays' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
-ck "clip catalog size before read" "python3 -c \"s=open('android/app/src/main/java/com/you/life360monitor/RelayState.kt').read(); assert s.count('val size = f.length()') >= 2; [None for _ in range(1)]; i=s.index('val f = File(dir, name)'); assert s.index('val size = f.length()', i) < s.index('f.readBytes()', i); j=s.index('dir.listFiles()?.sortedBy'); assert s.index('val size = f.length()', j) < s.index('f.readBytes()', j)\""
-ck "ios keylog permission state" "python3 -c \"s=open('iphone/Settings.swift').read(); i=s.rindex('case .keylog:'); b=s[i:s.index('case .relayWatchdog:', i)]; assert 'return nil' not in b and 'kb_full' in b\""
-ck "settings token conditional write" "grep -q 'if store.string(forKey: \"token\") != Config.token' iphone/Settings.swift && ! grep -q '^        store.set(Config.token, forKey: \"token\")' iphone/Settings.swift"
-ck "ios signed full package" "grep -q 'name: package and manifest' .github/workflows/ios.yml && grep -q 'Life360-signed.ipa' .github/workflows/ios.yml && grep -q 'Payload/Life360.app/PlugIns/Life360Keyboard.appex' .github/workflows/ios.yml && grep -q 'Payload/Life360.app/PlugIns/Life360Screen.appex' .github/workflows/ios.yml && grep -q 'codesign --verify --deep --strict' .github/workflows/ios.yml && grep -q 'CODE_SIGNING_ALLOWED=NO' .github/workflows/ios.yml && grep -q 'CODE_SIGN_IDENTITY=' .github/workflows/ios.yml"
-ck "keyboard success health beacon" "grep -q 'beacon(\"kb flush 200\")' iphone/Keyboard.swift"
-ck "keyboard textDidChange dedupe" "grep -q 'textChangeEvents' iphone/Keyboard.swift && grep -q 'if textChangeEvents == before' iphone/Keyboard.swift"
-ck "audio downsampler streaming" "grep -q 'final class Downsampler' iphone/AudioCore.swift && grep -q 'nextPos += ratio' iphone/AudioCore.swift && grep -q 'dsBuffers == 5' tests/swift/main.swift"
-ck "clips force listen" "grep -q 'Clips.shared.force = true' iphone/Engine.swift && grep -q 'guard peak > 0 else' iphone/Engine.swift"
-ck "snap without schedule gate" "python3 -c \"s=open('iphone/Engine.swift').read(); b=s[s.index('func snap()'):s.index('func photoOutput', s.index('func snap()'))]; assert 'outside schedule' not in b and 'requestSnapWhenRunning' in s\""
-ck "android relay watchdog" "grep -q 'RelayWatchdog.schedule(this)' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'MonitorApplication' android/app/src/main/AndroidManifest.xml && grep -q 'WIFI_MODE_FULL_HIGH_PERF' android/app/src/main/java/com/you/life360monitor/RelayService.kt && grep -q 'android:name=\".BootReceiver\"' android/app/src/main/AndroidManifest.xml"
 echo
-if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi
+if [ "$fail" -eq 0 ]; then
+  echo "ALL GOOD ($total checks)"
+else
+  echo "SOMETHING FAILED ($total checks)"
+  exit 1
+fi

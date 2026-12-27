@@ -1,0 +1,232 @@
+import Foundation
+import AVFoundation
+
+final class MicService {
+    var onState: ((MicSnapshot) -> Void)?
+    var onPCM: (([Int16]) -> Void)?
+    var onClip: ((Data, Double) -> Void)?
+    var onAlert: ((String, String, Bool) -> Void)?
+
+    private let q = DispatchQueue(label: "sync2.mic")
+    private let audioLock = NSLock()
+    private let engine = AVAudioEngine()
+    private let session = AVAudioSession.sharedInstance()
+    private let downsampler = PCMDownsampler()
+    private let recorder = ClipRecorder()
+    private var machine = MicStateMachine(mode: .onDemand)
+    private let lock = NSLock()
+    private var _snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: .onDemand)
+    private var tapInstalled = false
+    private var captureClips = true
+    private var disarmToken = 0
+    private var disarmWork: DispatchWorkItem?
+    private var authStatus: PermissionStatus {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .notDetermined: return .notDetermined
+        case .denied: return .denied
+        case .restricted: return .restricted
+        case .authorized: return .authorized
+        @unknown default: return .denied
+        }
+    }
+
+    var snapshot: MicSnapshot {
+        lock.lock(); defer { lock.unlock() }
+        return _snapshot
+    }
+
+    func requestIfNeeded() {
+        guard PermissionPolicy.shouldRequest(authStatus) else { return }
+        AVCaptureDevice.requestAccess(for: .audio) { _ in }
+    }
+
+    func apply(enabled: Bool, mode: MicMode, captureClips: Bool) {
+        q.async {
+            self.captureClips = captureClips
+            self.machine.setMode(mode)
+            self.updateSnapshot(self.machine.snapshot)
+            if !enabled || mode == .onDemand {
+                self.stopLocked()
+            } else if self.machine.snapshot.state == .idle {
+                self.startLocked(seconds: nil)
+            }
+        }
+    }
+
+    func startListening(seconds: Double?) {
+        q.async { self.startLocked(seconds: seconds) }
+    }
+
+    func stopListening() {
+        q.async { self.stopLocked() }
+    }
+
+    func updateMode(_ mode: MicMode) {
+        q.async { self.machine.setMode(mode); self.updateSnapshot(self.machine.snapshot) }
+    }
+
+    private func updateSnapshot(_ s: MicSnapshot) {
+        lock.lock(); _snapshot = s; lock.unlock()
+        onState?(s)
+    }
+
+    private func emit(_ transition: MicTransition) {
+        updateSnapshot(transition.snapshot)
+        Diag.shared.log(transition.snapshot.diagLine)
+        if let reason = transition.alert {
+            Diag.shared.log("mic activation failed: \(reason)")
+            onAlert?("Microphone unavailable", reason, false)
+        }
+    }
+
+    private func startLocked(seconds: Double?) {
+        guard machine.snapshot.state == .idle else { return }
+        let tr = machine.handle(.listen)
+        emit(tr)
+        if let s = seconds, s > 0, machine.snapshot.mode != .always {
+            disarmToken += 1
+            let token = disarmToken
+            disarmWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.q.async {
+                    guard self.disarmToken == token else { return }
+                    self.stopLocked()
+                }
+            }
+            disarmWork = work
+            q.asyncAfter(deadline: .now() + s, execute: work)
+        }
+        beginActivationLocked()
+    }
+
+    private func beginActivationLocked() {
+        if PermissionPolicy.shouldRequest(authStatus) {
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
+                guard let self else { return }
+                self.q.async {
+                    if ok { self.activateLocked() }
+                    else { self.activationFailedLocked("microphone permission denied") }
+                }
+            }
+            return
+        }
+        guard authStatus == .authorized else {
+            activationFailedLocked("microphone permission denied")
+            return
+        }
+        activateLocked()
+    }
+
+    private func activateLocked() {
+        var lastReason = "session activation failed"
+        var activated = false
+        for attempt in 1...3 {
+            do {
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+                try session.setActive(true)
+                activated = true
+                break
+            } catch {
+                lastReason = error.localizedDescription
+                Diag.shared.log("mic activation failed attempt=\(attempt) reason=\(lastReason)")
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                if attempt < 3 { Thread.sleep(forTimeInterval: 0.3) }
+            }
+        }
+        guard activated else {
+            activationFailedLocked(lastReason)
+            return
+        }
+        startEngineLocked()
+    }
+
+    private func startEngineLocked() {
+        engine.stop()
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        engine.reset()
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            activationFailedLocked("invalid input format")
+            return
+        }
+        audioLock.lock()
+        downsampler.reset(sampleRate: fmt.sampleRate)
+        if captureClips { recorder.begin() } else { recorder.cancel() }
+        audioLock.unlock()
+        engine.prepare()
+        input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
+            self?.handleBuffer(buffer)
+        }
+        tapInstalled = true
+        do {
+            try engine.start()
+        } catch {
+            if tapInstalled {
+                input.removeTap(onBus: 0)
+                tapInstalled = false
+            }
+            engine.reset()
+            activationFailedLocked("engine start failed: \(error.localizedDescription)")
+            return
+        }
+        let tr = machine.handle(.activated)
+        emit(tr)
+    }
+
+    private func activationFailedLocked() {
+        activationFailedLocked("session activation failed")
+    }
+
+    private func activationFailedLocked(_ reason: String) {
+        let tr = machine.handle(.activationFailed(reason: reason))
+        emit(tr)
+    }
+
+    private func stopLocked() {
+        disarmToken += 1
+        disarmWork?.cancel(); disarmWork = nil
+        let before = machine.snapshot
+        if before.state != .idle {
+            _ = machine.handle(.stop)
+            emit(MicTransition(snapshot: machine.snapshot, alert: nil))
+        } else {
+            Diag.shared.log(before.diagLine)
+        }
+        teardownEngineLocked()
+        let clip: (data: Data, seconds: Double, peak: Int)?
+        audioLock.lock()
+        clip = recorder.finish()
+        audioLock.unlock()
+        let stopped = machine.handle(.stopped)
+        emit(stopped)
+        if let clip, clip.peak > 0 {
+            Diag.shared.log("clip ready seconds=\(String(format: "%.2f", clip.seconds)) bytes=\(clip.data.count) peak=\(clip.peak)")
+            onClip?(clip.data, clip.seconds)
+        }
+    }
+
+    private func teardownEngineLocked() {
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if engine.isRunning { engine.stop() }
+        engine.reset()
+        try? session.setActive(false, options: .notifyOthersOnDeactivation)
+    }
+
+    private func handleBuffer(_ buffer: AVAudioPCMBuffer) {
+        guard snapshot.engine else { return }
+        audioLock.lock()
+        let samples = downsampler.process(buffer)
+        if !samples.isEmpty, snapshot.on { recorder.append(samples) }
+        audioLock.unlock()
+        guard !samples.isEmpty else { return }
+        onPCM?(samples)
+    }
+}

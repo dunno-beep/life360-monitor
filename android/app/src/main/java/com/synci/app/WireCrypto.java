@@ -1,0 +1,149 @@
+package com.synci.app;
+
+import org.json.JSONObject;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayDeque;
+import java.util.Arrays;
+import java.util.Base64;
+
+import javax.crypto.Cipher;
+import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+public final class WireCrypto {
+    public static final byte[] CLIP_MAGIC = "S2CL".getBytes(StandardCharsets.US_ASCII);
+    public static final int SEEN_LIMIT = 64;
+    private final byte[] key;
+    private final long[] next = new long[2];
+    private final long[] high = new long[2];
+    private final ArrayDeque<String> seen = new ArrayDeque<>();
+    private final SecureRandom rng = new SecureRandom();
+
+    public static class CryptoException extends Exception {
+        public final String reason;
+        public CryptoException(String reason) {
+            super(reason);
+            this.reason = reason;
+        }
+    }
+
+    public WireCrypto(String token) {
+        this.key = hkdf(token.getBytes(StandardCharsets.UTF_8), "sync2".getBytes(StandardCharsets.UTF_8), "wire");
+    }
+
+    private static byte[] hkdf(byte[] ikm, byte[] salt, String info) {
+        try {
+            Mac extract = Mac.getInstance("HmacSHA256");
+            extract.init(new SecretKeySpec(salt, "HmacSHA256"));
+            byte[] prk = extract.doFinal(ikm);
+            Mac expand = Mac.getInstance("HmacSHA256");
+            expand.init(new SecretKeySpec(prk, "HmacSHA256"));
+            expand.update(info.getBytes(StandardCharsets.UTF_8));
+            expand.update((byte) 1);
+            return Arrays.copyOf(expand.doFinal(), 32);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static byte[] nonce(int direction, long counter) {
+        long tagged = ((long) (direction & 1) << 63) | (counter & 0x7fffffffffffffffL);
+        return ByteBuffer.allocate(12).putLong(tagged).putInt(0).array();
+    }
+
+    public byte[] sealMessage(JSONObject object, int direction) throws CryptoException {
+        try {
+            int dir = direction & 1;
+            long counter;
+            synchronized (this) {
+                counter = next[dir] == Long.MAX_VALUE ? Long.MAX_VALUE : next[dir] + 1;
+                next[dir] = counter;
+            }
+            byte[] nonce = nonce(dir, counter);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            byte[] ct = c.doFinal(object.toString().getBytes(StandardCharsets.UTF_8));
+            ByteBuffer out = ByteBuffer.allocate(12 + ct.length);
+            out.put(nonce).put(ct);
+            return out.array();
+        } catch (Exception e) {
+            throw new CryptoException("seal failed");
+        }
+    }
+
+    public JSONObject openMessage(byte[] frame, int expectedDirection) throws CryptoException {
+        if (frame == null || frame.length < 12 + 16) throw new CryptoException("malformed");
+        try {
+            byte[] nonce = Arrays.copyOfRange(frame, 0, 12);
+            ByteBuffer nb = ByteBuffer.wrap(nonce);
+            long tagged = nb.getLong();
+            int dir = (int) ((tagged >>> 63) & 1);
+            long counter = tagged & 0x7fffffffffffffffL;
+            int zero = nb.getInt();
+            if (zero != 0) throw new CryptoException("malformed");
+            if (dir != (expectedDirection & 1)) throw new CryptoException("badDirection");
+            synchronized (this) {
+                if (counter <= high[dir]) throw new CryptoException("counterRegression");
+            }
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            byte[] plain;
+            try {
+                plain = c.doFinal(frame, 12, frame.length - 12);
+            } catch (Exception e) {
+                throw new CryptoException("decryptFailed");
+            }
+            JSONObject obj = new JSONObject(new String(plain, StandardCharsets.UTF_8));
+            synchronized (this) {
+                if (counter > high[dir]) high[dir] = counter;
+                String id = obj.optString("id", "");
+                if (!id.isEmpty()) {
+                    if (seen.contains(id)) throw new CryptoException("duplicateId");
+                    seen.addLast(id);
+                    while (seen.size() > SEEN_LIMIT) seen.removeFirst();
+                }
+            }
+            return obj;
+        } catch (CryptoException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new CryptoException("decryptFailed");
+        }
+    }
+
+    public byte[] sealClip(byte[] wav) throws CryptoException {
+        try {
+            byte[] nonce = new byte[12];
+            rng.nextBytes(nonce);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            byte[] ct = c.doFinal(wav);
+            ByteBuffer out = ByteBuffer.allocate(4 + 12 + ct.length);
+            out.put(CLIP_MAGIC).put(nonce).put(ct);
+            return out.array();
+        } catch (Exception e) {
+            throw new CryptoException("clip seal failed");
+        }
+    }
+
+    public byte[] openClip(byte[] blob) throws CryptoException {
+        if (blob == null || blob.length < 4 + 12 + 16) throw new CryptoException("malformed");
+        if (!Arrays.equals(Arrays.copyOfRange(blob, 0, 4), CLIP_MAGIC)) throw new CryptoException("badMagic");
+        try {
+            byte[] nonce = Arrays.copyOfRange(blob, 4, 16);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            return c.doFinal(blob, 16, blob.length - 16);
+        } catch (Exception e) {
+            throw new CryptoException("decryptFailed");
+        }
+    }
+
+    public static String base64(byte[] d) { return Base64.getEncoder().encodeToString(d); }
+    public static byte[] unbase64(String s) { return Base64.getDecoder().decode(s); }
+}

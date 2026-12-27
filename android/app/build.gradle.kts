@@ -1,50 +1,30 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
-    namespace = "com.you.life360monitor"
+    namespace = "com.synci.app"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.you.life360monitor"
+        applicationId = "com.synci.app"
         minSdk = 26
-        targetSdk = 33
-        // Overwritten on every CI build from github.run_number. Local value only.
-        versionCode = 300
-        versionName = "1.0"
-        buildConfigField("String", "RELAY", "\"100.94.117.23:8080\"")
-        buildConfigField("String", "TOKEN", "\"400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367\"")
-        buildConfigField("String", "VIEWER", "\"675025e1ac34f0e5ef360aaa6c2f7b6d959287e34c005eae\"")
-        buildConfigField("String", "CONTROL", "\"7f8ae455d8ea36a31a4c0ffbda0011aa954b779c1b088a5d\"")
+        targetSdk = 34
+        versionCode = 1
+        versionName = "2.0.0"
     }
-
-    signingConfigs {
-        getByName("debug") {
-            storeFile = rootProject.file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
-    }
-
-    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+
+    buildFeatures {
+        buildConfig = true
+    }
 }
 
 dependencies {
-    implementation("org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5")
-    implementation("androidx.core:core-ktx:1.12.0")
-    implementation("org.nanohttpd:nanohttpd:2.3.1")
-    implementation("org.nanohttpd:nanohttpd-websocket:2.3.1")
-    implementation("com.google.zxing:core:3.5.3")
-    implementation("androidx.work:work-runtime-ktx:2.9.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

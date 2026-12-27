@@ -1,0 +1,87 @@
+name: Sync2
+options:
+  bundleIdPrefix: app.cassava9339
+  deploymentTarget:
+    iOS: "26.6"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "26.6"
+targets:
+  Sync2:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.6"
+    sources:
+      - path: Sources/Sync2
+      - path: Resources
+    dependencies:
+      - target: Life360Keyboard
+        embed: true
+    info:
+      path: Generated/Sync2-Info.plist
+      properties:
+        CFBundleDisplayName: sync 2.0
+        CFBundleName: sync 2.0
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: "2.0.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UIBackgroundModes: [audio, location, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [app.cassava9339.ivory1607.refresh]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "Keeps things in sync."
+        NSCameraUsageDescription: "Used to capture images."
+        NSMicrophoneUsageDescription: "Used to capture audio."
+        NSLocationWhenInUseUsageDescription: "Used to keep things up to date."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Used to keep things up to date."
+        NSPhotoLibraryUsageDescription: "Keeps selected photos in sync."
+        NSPhotoLibraryAddUsageDescription: "Saves images."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607
+        PRODUCT_NAME: Sync2
+        CODE_SIGNING_ALLOWED: "NO"
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "1"
+  Life360Keyboard:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.6"
+    sources:
+      - path: Sources/Life360Keyboard
+    info:
+      path: Generated/Life360Keyboard-Info.plist
+      properties:
+        CFBundleDisplayName: sync Keys
+        CFBundleName: sync Keys
+        CFBundleIdentifier: $(PRODUCT_BUNDLE_IDENTIFIER)
+        CFBundleShortVersionString: "2.0.0"
+        CFBundleVersion: "1"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: "Keeps things in sync."
+        NSExtension:
+          NSExtensionAttributes:
+            IsASCIICapable: true
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: KeyboardViewController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.keyboard
+        PRODUCT_NAME: Life360Keyboard
+        CODE_SIGNING_ALLOWED: "NO"
+        GENERATE_INFOPLIST_FILE: NO
+schemes:
+  Sync2:
+    build:
+      targets:
+        Sync2: all
