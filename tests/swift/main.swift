@@ -171,6 +171,24 @@ check(upRetry.record(status: 500) == 27 && upRetry.record(status: 500) == 60, "u
 check(upRetry.record(status: 200) == nil && upRetry.failures == 0 && upRetry.delay == nil, "upload 200 clears failure")
 print("upload retry gate: failures=\(upRetry.failures) delay=\(String(describing: upRetry.delay))")
 
+// Microphone input format wait and stale-running guard.
+var micReads = 0
+let micPoll = MicInputFormatCore.poll(read: { () -> (Double, Int) in
+    micReads += 1
+    return micReads <= 3 ? (0.0, 0) : (48000.0, 1)
+}, valid: { $0.0 > 0 && $0.1 > 0 }, sleep: { _ in })
+check(micPoll.value != nil && micPoll.reads == 4 && micPoll.value?.0 == 48000, "mic format succeeds on fourth non-zero read")
+var zeroReads = 0
+let micZero = MicInputFormatCore.poll(read: { () -> (Double, Int) in
+    zeroReads += 1
+    return (0.0, 0)
+}, valid: { $0.0 > 0 && $0.1 > 0 }, sleep: { _ in })
+check(micZero.value == nil && micZero.reads == 10 && zeroReads == 10, "mic all-zero format waits ten reads then fails")
+check(MicInputFormatCore.maxReads == 10 && MicInputFormatCore.pollInterval == 0.1, "mic format poll is ten reads at 100 ms")
+check(MicStartGuardCore.action(engineRunning: true, tapInstalled: false) == "reinstall", "running engine with no tap reinstalls")
+check(MicStartGuardCore.action(engineRunning: true, tapInstalled: true) == "already", "running engine with tap skips")
+print("mic format gate: fourth=\(micPoll.reads) zeroReads=\(micZero.reads) guard=\(MicStartGuardCore.action(engineRunning: true, tapInstalled: false))")
+
 // Duplicate relay delivery simulation: retries reuse id; receiver stores seen ids durably once.
 let seenFile = tmp.appendingPathComponent("seen.json")
 var seen = Set<String>()

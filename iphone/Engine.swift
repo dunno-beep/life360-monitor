@@ -645,9 +645,25 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         }
     }
 
+    private func logMicFormat(_ step: String, _ fmt: AVAudioFormat? = nil) {
+        let route = session.currentRoute.outputs.map { "\($0.portType.rawValue):\($0.portName)" }.joined(separator: ",")
+        Diag.log("mic format step=\(step) rate=\(fmt?.sampleRate ?? 0) ch=\(fmt?.channelCount ?? 0) sessionRate=\(session.sampleRate) route=\(route)")
+    }
+
     func setMic(_ on: Bool) {
         if on {
-            guard !engine.isRunning else { return }
+            switch MicStartGuardCore.action(engineRunning: engine.isRunning, tapInstalled: tapInstalled) {
+            case "already":
+                return
+            case "reinstall":
+                AudioStateTrace.log("mic-stale-running-no-tap", "reinstall=true")
+                engine.inputNode.removeTap(onBus: 0)
+                engine.stop()
+                engine.reset()
+                tapInstalled = false
+            default:
+                break
+            }
             let auth = AVCaptureDevice.authorizationStatus(for: .audio)
             if auth == .notDetermined {
                 AVCaptureDevice.requestAccess(for: .audio) { [weak self] ok in
@@ -679,7 +695,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                 // During calls keep capture without changing the output route or forcing speaker.
                 let options: AVAudioSession.CategoryOptions = callHold
                     ? [.allowBluetooth, .mixWithOthers]
-                    : [.defaultToSpeaker, .allowBluetooth, .mixWithOthers]
+                    : [.defaultToSpeaker, .allowBluetooth]
                 AudioStateTrace.log("session-activate-request", "callHold=\(callHold) options=\(options.rawValue)")
                 var activated = false
                 for attempt in 1...3 {
@@ -700,9 +716,11 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         if attempt < 3 { Thread.sleep(forTimeInterval: 0.3) }
                     }
                 }
-                if activated { Thread.sleep(forTimeInterval: 0.2) }
                 DispatchQueue.main.async {
-                    guard self.micStartToken == token else { return }
+                    guard self.micStartToken == token else {
+                        self.micStarting = false
+                        return
+                    }
                     self.micStarting = false
                     guard activated else {
                         HealthMon.fail(.mic, "Microphone unavailable: session activation failed")
@@ -719,26 +737,28 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     Diag.log("mic step input")
                     let input = self.engine.inputNode
                     if !self.tapInstalled {
-                        let fmt = input.outputFormat(forBus: 0)
-                        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
-                            HealthMon.fail(.mic, "Microphone unavailable: invalid input format")
-                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                            return
-                        }
-                        guard fmt.sampleRate == self.session.sampleRate else {
-                            HealthMon.fail(.mic, "Microphone format mismatch \(fmt.sampleRate) vs \(self.session.sampleRate)")
-                            if self.micRetries < 6 {
-                                self.micRetries += 1
-                                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                                    guard let self, self.micStartToken == token, !self.engine.isRunning else { return }
-                                    self.setMic(true)
-                                }
-                            }
+                        self.engine.reset()
+                        self.logMicFormat("wait", input.outputFormat(forBus: 0))
+                        let polled = MicInputFormatCore.poll(read: {
+                            let f = input.outputFormat(forBus: 0)
+                            self.logMicFormat("poll", f)
+                            return f
+                        }, valid: { fmt in
+                            fmt.sampleRate > 0 && fmt.channelCount > 0
+                        }, sleep: { delay in
+                            Thread.sleep(forTimeInterval: delay)
+                        })
+                        guard let fmt = polled.value else {
+                            self.tapInstalled = false
+                            self.micStarting = false
+                            HealthMon.fail(.mic, "invalid input format")
+                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "invalid input format"])
                             return
                         }
                         Clips.shared.prepare(fmt)
                         Relay.shared.prepare(fmt)
                         self.noiseFloor = 0.010; self.calibCount = 0
+                        self.logMicFormat("install", fmt)
                         Diag.log("mic step tap")
                         do {
                             input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] b, _ in
@@ -757,8 +777,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         return
                     }
                     Diag.log("mic step start")
+                    self.logMicFormat("start", input.outputFormat(forBus: 0))
                     AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
-                    self.engine.reset()
                     self.engine.prepare()
                     do { try self.engine.start() } catch {
                         if self.tapInstalled {

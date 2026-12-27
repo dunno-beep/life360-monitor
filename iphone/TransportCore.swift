@@ -262,6 +262,29 @@ struct UploadRetryCore {
     }
 }
 
+struct MicInputFormatCore {
+    static let maxReads = 10
+    static let pollInterval: TimeInterval = 0.1
+    struct Poll<T> { let value: T?; let reads: Int }
+
+    static func poll<T>(read: () -> T, valid: (T) -> Bool, sleep: (TimeInterval) -> Void) -> Poll<T> {
+        for i in 1...maxReads {
+            let v = read()
+            if valid(v) { return Poll(value: v, reads: i) }
+            if i < maxReads { sleep(pollInterval) }
+        }
+        return Poll(value: nil, reads: maxReads)
+    }
+}
+
+enum MicStartGuardCore {
+    static func action(engineRunning: Bool, tapInstalled: Bool) -> String {
+        if engineRunning && tapInstalled { return "already" }
+        if engineRunning && !tapInstalled { return "reinstall" }
+        return "start"
+    }
+}
+
 enum LocationEmitCore {
     static func stale(locationEnabled: Bool, inWindow: Bool) -> Bool {
         !locationEnabled || !inWindow
