@@ -109,7 +109,7 @@ jobs:
                 p.get('Name'), e.get('application-identifier'), len(devices), groups, exp))
           PY
           test "$DEVICE_UDID" = "00008110-0004058C1410E01E"
-          test "$(security cms -D -i /tmp/sync2.mobileprovision | /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier')" = "LJ2439J8P7.app.cassava9339.ivory1607"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sync2.profile.plist)" = "LJ2439J8P7.app.cassava9339.ivory1607"
 
           curl -fsSL --retry 3 https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o /tmp/AppleWWDRCAG3.cer
           security import /tmp/AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
