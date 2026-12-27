@@ -36,6 +36,16 @@ function seal(dir, n, obj) {
   return Buffer.concat([head, iv, ct, c.getAuthTag()]).toString('base64');
 }
 
+function sealBinary(dir, n, bytes) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', derive(dir, n), iv);
+  const ct = Buffer.concat([c.update(bytes), c.final()]);
+  const head = Buffer.alloc(9);
+  head[0] = dir;
+  head.writeBigUInt64BE(BigInt(n), 1);
+  return Buffer.concat([head, iv, ct, c.getAuthTag()]);
+}
+
 function open(b64) {
   const b = Buffer.from(b64, 'base64');
   const dir = b[0];
@@ -365,14 +375,15 @@ test('tagged binary camera/audio frames broadcast once and a new device supersed
     const viewer = await connect(relay.port, VIEWER);
     await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
 
+    let binaryN = BigInt(Date.now()) * 1000n;
     const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
     const taggedJpeg = Buffer.concat([Buffer.from([0x01]), jpeg]);
-    device.ws.send(taggedJpeg);
+    device.ws.send(sealBinary(2, ++binaryN, taggedJpeg));
     const gotJpeg = await waitFor(() => viewer.messages.find(m => m.binary && m.binary[0] === 1), 'tagged jpeg');
     assert.deepEqual(gotJpeg.binary.subarray(1), jpeg);
 
-    const pcm = Buffer.from([0x00, 0x00, 0x80, 0x00, 0x40, 0x00]);
-    device.ws.send(pcm);
+    const pcm = Buffer.from([0x00, 0x00, 0x80, 0x00, 0x40, 0x00, 0x00]);
+    device.ws.send(sealBinary(2, ++binaryN, pcm));
     const gotPcm = await waitFor(() => viewer.messages.find(m => m.binary && m.binary[0] === 0), 'tagged pcm');
     assert.deepEqual(gotPcm.binary, pcm);
 
@@ -389,7 +400,7 @@ test('tagged binary camera/audio frames broadcast once and a new device supersed
     await waitFor(() => viewer.messages.find(m => m.type === 'alert' && m.id === 'socket2'), 'alert from new socket');
     await waitFor(() => device.messages.find(m => m.type === 'ack' && m.id === 'socket2'), 'ack on new socket');
 
-    device.ws.send(Buffer.concat([Buffer.from([0x01]), jpeg]));
+    device.ws.send(sealBinary(2, ++binaryN, Buffer.concat([Buffer.from([0x01]), jpeg])));
     await waitFor(() => viewer.messages.filter(m => m.binary && m.binary[0] === 1).length === 2, 'jpeg after supersede');
     device.ws.close(); viewer.ws.close();
   } finally {
@@ -483,4 +494,281 @@ test('outbox lost-ack retries and repeated flushes are confirmed without duplica
     await relay.stop();
     fs.rmSync(dirs.base, { recursive: true, force: true });
   }
+});
+
+
+test('ordinary keylog lines are delivered once, keep ids and capture times, and create no keyword alert', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const lines = ['ordinary hello world, no trigger here', 'similar line alpha', 'similar line alpha', 'emoji 😀\nsecond line'];
+    const ids = ['ord-1', 'ord-2', 'ord-3', 'ord-4'];
+    const ats = [1000, 2000, 3000, 4000];
+    const sessions = ['s1', 's1', 's2', 's3'];
+    const body = JSON.stringify({ id: 'ord-batch', lines, lineIds: ids, ats, sessions });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+      });
+      assert.equal(r.status, 200);
+    }
+    const keyMsg = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines && m.lines.includes(lines[0])), 'ordinary keylog');
+    assert.deepEqual(keyMsg.lineIds, ids);
+    assert.deepEqual(keyMsg.ats, ats.map(x => x * 1000));
+    assert.deepEqual(keyMsg.sessions, sessions);
+    await new Promise(r => setTimeout(r, 120));
+    assert.equal(viewer.messages.filter(m => m.type === 'keys').length, 1, 'retry delivered once');
+    assert.equal(viewer.messages.filter(m => m.type === 'alert' && m.feature === 'keywordTriggers').length, 0, 'ordinary lines create no keyword alert');
+    assert.equal(device.messages.filter(m => m.type === 'cmd' && m.cmd === 'listen').length, 0, 'ordinary lines do not trigger listen');
+    const exp = await (await fetch(`http://127.0.0.1:${relay.port}/export?t=${VIEWER}`)).json();
+    assert.ok(exp.includes(lines[0]));
+    assert.equal(exp.filter(x => x === 'similar line alpha').length, 2, 'distinct identical edits both persisted');
+
+    device.ws.close(); viewer.ws.close();
+    await relay.stop();
+    relay = await startRelay(dirs);
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after restart');
+    assert.deepEqual(snap.keys, lines.slice().reverse());
+    assert.deepEqual(snap.keyIds, ids.slice().reverse());
+    assert.deepEqual(snap.keyAts, ats.slice().reverse().map(x => x * 1000));
+    assert.deepEqual(snap.keySessions, sessions.slice().reverse());
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+
+test('smoke: 500-entry keylog burst survives relay restart without loss or duplicates', async () => {
+  const dirs = tmpDirs();
+  let relay = await startRelay(dirs);
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    const lines = [], ids = [];
+    for (let i = 0; i < 500; i++) { lines.push('burst-' + i + (i % 9 === 0 ? ' 😀' : '')); ids.push('burst-id-' + i); }
+    for (let i = 0; i < 500; i += 50) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lines: lines.slice(i, i + 50), lineIds: ids.slice(i, i + 50) })
+      });
+      assert.equal(r.status, 200);
+      if (i === 200) { viewer.ws.close(); await relay.stop(); relay = await startRelay(dirs); }
+    }
+    const v2 = await connect(relay.port, VIEWER);
+    const snap = await waitFor(() => v2.messages.find(m => m.type === 'snapshot'), 'snapshot after mid-burst restart');
+    assert.equal(snap.keys.length, 500);
+    assert.equal(snap.keyIds.length, 500);
+    assert.deepEqual(snap.keys.slice().sort(), lines.slice().sort());
+    assert.equal(new Set(snap.keyIds).size, 500);
+    v2.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+
+test('device connect settings sync is marked non-authoritative for iPhone callRec', async () => {
+  const dirs = tmpDirs();
+  fs.writeFileSync(dirs.state, JSON.stringify({ settings: { callRec: false, mic: true }, downCount: '1' }));
+  const relay = await startRelay(dirs);
+  try {
+    const device = await connect(relay.port, DEVICE);
+    const sync = await waitFor(() => device.messages.find(m => m.type === 'settings'), 'device settings sync');
+    assert.equal(sync.sync, true);
+    assert.equal(sync.values.callRec, false);
+    const viewer = await connect(relay.port, VIEWER);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'viewer snapshot');
+    let n = BigInt(Date.now()) * 1000n + 10n;
+    device.ws.send(seal(0, n, { type: 'settings', values: { callRec: true }, proto: 2, dev: 'iphone-test' }));
+    const got = await waitFor(() => viewer.messages.find(m => m.type === 'settings' && m.values && m.values.callRec === true), 'authoritative phone callRec');
+    assert.equal(got.values.callRec, true);
+    assert.equal((await health(relay.port)).settings.callRec, true);
+    device.ws.close(); viewer.ws.close();
+  } finally {
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+test('mock agent responds to cmd dump with loc, keys, and clip within 5 s', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  let agent;
+  try {
+    const viewer = await connect(relay.port, VIEWER);
+    const control = await connect(relay.port, CONTROL);
+    await waitFor(() => viewer.messages.find(m => m.type === 'snapshot'), 'initial snapshot');
+    agent = spawn(process.execPath, [
+      path.join(ROOT, 'tools/mock-agent/index.mjs'), '--host', '127.0.0.1', '--port', String(relay.port),
+      '--token', DEVICE, '--duration', '4', '--rate', '1500', '--state', path.join(dirs.base, 'mock-state.json')
+    ], { cwd: ROOT, env: { ...process.env, DEVICE_TOKEN: DEVICE }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    agent.stdout.on('data', d => { out += d.toString(); });
+    agent.stderr.on('data', d => { err += d.toString(); });
+    const exited = new Promise(resolve => agent.once('exit', resolve));
+    const deadline = Date.now() + 3000;
+    let connected = false;
+    while (Date.now() < deadline) {
+      const h = await (await fetch(`http://127.0.0.1:${relay.port}/health?t=${VIEWER}`)).json();
+      if (h.device) { connected = true; break; }
+      await new Promise(r => setTimeout(r, 25));
+    }
+    assert.equal(connected, true, 'mock agent connected');
+    control.ws.send(JSON.stringify({ type: 'cmd', cmd: 'dump' }));
+    await waitFor(() => viewer.messages.find(m => m.type === 'loc' && m.dev === 'mock-agent'), 'dump loc', 5000);
+    const keys = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.dev === 'mock-agent'), 'dump keys', 5000);
+    const clip = await waitFor(() => viewer.messages.find(m => m.type === 'clip' && m.name === 'mock-dump.wav'), 'dump clip', 5000);
+    assert.ok(keys.lineIds.includes('dump-key-1'));
+    assert.equal(clip.session, 'mock-dump');
+    const code = await exited;
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal(code, 0, err);
+    const summary = JSON.parse(out);
+    assert.equal(summary.ok, true);
+    assert.deepEqual(summary.protocolViolations, []);
+    viewer.ws.close(); control.ws.close();
+  } finally {
+    if (agent && agent.exitCode === null) agent.kill('SIGKILL');
+    await relay.stop();
+    fs.rmSync(dirs.base, { recursive: true, force: true });
+  }
+});
+
+async function postKeys(relay, body) {
+  return fetch(`http://127.0.0.1:${relay.port}/keys?t=${DEVICE}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  });
+}
+async function exportKeys(relay) {
+  const r = await fetch(`http://127.0.0.1:${relay.port}/export?t=${VIEWER}`);
+  assert.equal(r.status, 200);
+  return r.json();
+}
+
+test('keylog id dedupe: same lineIds batch stores once and persists keySeen separately', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { id: 'batch-1', lines: ['same-a', 'same-b'], lineIds: ['same-1', 'same-2'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x === 'same-a').length, 1);
+    assert.equal(keys.filter(x => x === 'same-b').length, 1);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog id dedupe handles more than 500 lineIds', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const lines = Array.from({ length: 501 }, (_, i) => 'long-' + i);
+    const lineIds = lines.map((_, i) => 'longid-' + i);
+    assert.equal((await postKeys(relay, { lines, lineIds })).status, 200);
+    assert.equal((await postKeys(relay, { lines, lineIds })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x.startsWith('long-')).length, 500);
+    assert.equal(new Set(keys.filter(x => x.startsWith('long-'))).size, 500);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('no lineIds retries dedupe deterministically', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    assert.equal((await postKeys(relay, { lines: ['legacy-dup'] })).status, 200);
+    assert.equal((await postKeys(relay, { lines: ['legacy-dup'] })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 1);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog partial lineIds array deterministically dedupes retries', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { lines: ['partial-a', 'partial-b', 'partial-c'], lineIds: ['only-one'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x.startsWith('partial-')).length, 3);
+    assert.equal(new Set(keys.filter(x => x.startsWith('partial-'))).size, 3);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog dedupe survives 2500 later ids and does not resurrect batch 1', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const make = (prefix, from) => ({ lines: Array.from({ length: 500 }, (_, i) => prefix + '-' + (from + i)),
+      lineIds: Array.from({ length: 500 }, (_, i) => prefix + '-id-' + (from + i)) });
+    const first = make('old', 0);
+    assert.equal((await postKeys(relay, first)).status, 200);
+    for (let b = 1; b < 5; b++) assert.equal((await postKeys(relay, make('new', b * 500))).status, 200);
+    assert.equal((await postKeys(relay, first)).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 2000);
+    assert.equal(keys.filter(x => x.startsWith('old-')).length, 0);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog deterministic mint index keeps identical no-ats lines distinct and retry-stable', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { lines: ['a', 'a', 'a', 'a', 'a'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    let keys = await exportKeys(relay);
+    assert.equal(keys.length, 5);
+    assert.equal(keys.filter(x => x === 'a').length, 5);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    keys = await exportKeys(relay);
+    assert.equal(keys.length, 5);
+    const withAts = { lines: ['b', 'b', 'b'], ats: [1, 2, 3] };
+    assert.equal((await postKeys(relay, withAts)).status, 200);
+    keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x === 'b').length, 3);
+    assert.equal((await postKeys(relay, withAts)).status, 200);
+    keys = await exportKeys(relay);
+    assert.equal(keys.filter(x => x === 'b').length, 3);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+test('no-id no-ats batches collapse across batches by design', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    assert.equal((await postKeys(relay, { lines: ['a'] })).status, 200);
+    assert.equal((await postKeys(relay, { lines: ['a'] })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 1);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog five identical no-ats lines store five entries', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    assert.equal((await postKeys(relay, { lines: ['a', 'a', 'a', 'a', 'a'] })).status, 200);
+    const keys = await exportKeys(relay);
+    assert.equal(keys.length, 5);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
+});
+
+test('keylog no-ats repeat batch dedupe stores zero more', async () => {
+  const dirs = tmpDirs();
+  const relay = await startRelay(dirs);
+  try {
+    const body = { lines: ['a', 'a', 'a', 'a', 'a'] };
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await exportKeys(relay)).length, 5);
+    assert.equal((await postKeys(relay, body)).status, 200);
+    assert.equal((await exportKeys(relay)).length, 5);
+  } finally { await relay.stop(); fs.rmSync(dirs.base, { recursive: true, force: true }); }
 });

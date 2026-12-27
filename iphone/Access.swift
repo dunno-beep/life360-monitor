@@ -6,41 +6,54 @@ import CoreTelephony
 final class Calls: NSObject, CXCallObserverDelegate {
     static let shared = Calls()
     private let obs = CXCallObserver()
-    private var open: [UUID: (String, Date)] = [:]
+    private let core = CallAudioCore()
     private var started = false
 
     func boot() {
         guard !started else { return }
         started = true
         obs.setDelegate(self, queue: .main)
+        for call in obs.calls where !call.hasEnded { callObserver(obs, callChanged: call) }
     }
 
     func callObserver(_ o: CXCallObserver, callChanged call: CXCall) {
         let logOn = Settings.shared.isOn(.calls)
-        guard logOn || Settings.shared.isOn(.callRec) else { return }
-        if !call.hasEnded {
-            guard open[call.uuid] == nil else { return }
-            let dir = call.isOutgoing ? "outgoing" : "incoming"
-            open[call.uuid] = (dir, Date())
-            if logOn {
-                Outbox.shared.send(["type": "call", "dir": dir, "state": "start",
-                                    "t": Date().timeIntervalSince1970])
+        let record = Settings.shared.isOn(.mic) && Settings.shared.isOn(.callRec)
+        let now = Date().timeIntervalSince1970
+        let dir = call.isOutgoing ? "outgoing" : "incoming"
+        let tr = core.event(id: call.uuid.uuidString, direction: dir,
+                            phase: call.hasEnded ? "end" : "start",
+                            at: now, recordCalls: record)
+        if logOn && !tr.duplicate {
+            if !call.hasEnded {
+                Outbox.shared.send(["type": "call", "dir": dir, "state": "start", "t": now])
+            } else {
+                Outbox.shared.send(["type": "call", "dir": tr.direction, "state": "end",
+                                    "seconds": Int(tr.seconds), "t": now])
             }
-            if Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) {
-                for delay in [1.5, 5.0, 12.0] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        guard Settings.shared.isOn(.mic), Settings.shared.isOn(.callRec) else { return }
-                        MicGate.shared.callStart()
-                    }
-                }
+        }
+        if tr.action == "start" {
+            AudioStateTrace.log("call-start", "session=\(tr.session) dir=\(tr.direction) record=1")
+            MicGate.shared.callStart(session: tr.session)
+        } else if tr.action == "stop" {
+            AudioStateTrace.log("call-stop", "session=\(tr.session) seconds=\(Int(tr.seconds))")
+            MicGate.shared.callEnd(session: tr.session)
+        } else if tr.duplicate {
+            AudioStateTrace.log("call-duplicate", "phase=\(call.hasEnded ? "end" : "start")")
+        }
+    }
+
+    func recordingSettingChanged() {
+        let effective = Settings.shared.isOn(.mic) && Settings.shared.isOn(.callRec)
+        let transitions = core.setRecording(effective, at: Date().timeIntervalSince1970)
+        for tr in transitions {
+            if tr.action == "start" {
+                AudioStateTrace.log("call-record-on-midcall", "session=\(tr.session) dir=\(tr.direction)")
+                MicGate.shared.callStart(session: tr.session)
+            } else if tr.action == "stop" {
+                AudioStateTrace.log("call-record-off-midcall", "session=\(tr.session) seconds=\(Int(tr.seconds))")
+                MicGate.shared.finishCallRecording(session: tr.session)
             }
-        } else if let (dir, at) = open.removeValue(forKey: call.uuid) {
-            if logOn {
-                Outbox.shared.send(["type": "call", "dir": dir, "state": "end",
-                                    "seconds": Int(Date().timeIntervalSince(at)),
-                                    "t": Date().timeIntervalSince1970])
-            }
-            MicGate.shared.callEnd()
         }
     }
 }

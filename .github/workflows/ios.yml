@@ -26,7 +26,7 @@ jobs:
         run: node --test tests/*.test.mjs
       - name: Swift transport/state tests
         run: |
-          swiftc iphone/TransportCore.swift tests/swift/main.swift -o /tmp/l360-swift-tests
+          swiftc iphone/Config.swift iphone/TransportCore.swift iphone/KeyboardCore.swift iphone/AudioCore.swift tests/swift/main.swift -o /tmp/l360-swift-tests
           /tmp/l360-swift-tests
       - run: brew install xcodegen
       - name: stamp build number
@@ -41,11 +41,118 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
-      - name: Upload unsigned app artifact
+      - name: import identity
+        env:
+          SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
+          SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
+          SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          DEVICE_UDID: ${{ secrets.DEVICE_UDID }}
+        run: |
+          set -euxo pipefail
+          exec > >(tee sign.log) 2>&1
+          security delete-keychain sign.keychain 2>/dev/null || true
+          security create-keychain -p actions sign.keychain
+          security default-keychain -s sign.keychain
+          security unlock-keychain -p actions sign.keychain
+          security list-keychains -d user -s sign.keychain
+          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.p12 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.p12
+          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sign.mobileprovision 2>/dev/null \
+            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sign.mobileprovision
+          test -s /tmp/sign.p12
+          test -s /tmp/sign.mobileprovision
+          security cms -D -i /tmp/sign.mobileprovision > /tmp/sign.profile.plist
+          /usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sign.profile.plist | grep -q 'app.cassava9339.ivory1607'
+          /usr/libexec/PlistBuddy -c 'Print :ProvisionedDevices' /tmp/sign.profile.plist | grep -q "$DEVICE_UDID"
+          security import AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
+          security import /tmp/sign.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
+          security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
+          ID=$(security find-identity -v -p codesigning sign.keychain | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          test -n "$ID" || { echo "NO IDENTITY"; exit 1; }
+          echo "$ID" > identity.txt
+          echo "SIGNING_IDENTITY=$ID"
+      - name: sign
+        run: |
+          set -euo pipefail
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP" || { echo "NO APP FOUND"; exit 1; }
+          ID=$(cat identity.txt)
+          security cms -D -i /tmp/sign.mobileprovision > /tmp/p.plist
+          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/p.plist > /tmp/app.ent
+          test -s /tmp/app.ent || { echo "EMPTY ENTITLEMENTS"; exit 1; }
+          test -d "$APP/PlugIns/Life360Keyboard.appex"
+          test -d "$APP/PlugIns/Life360Screen.appex"
+          cp /tmp/sign.mobileprovision "$APP/embedded.mobileprovision"
+          COUNT=0
+          for AX in $(find "$APP" -name '*.appex'); do
+            cp /tmp/sign.mobileprovision "$AX/embedded.mobileprovision"
+            codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$AX"
+            codesign --verify --deep --strict "$AX"
+            COUNT=$((COUNT + 1))
+          done
+          test "$COUNT" -eq 2 || { echo "expected 2 appex signed, got $COUNT"; exit 1; }
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/app.ent "$APP"
+          codesign -d --entitlements - "$APP" 2>&1
+          codesign --verify --deep --strict "$APP"
+          echo "signed app and $COUNT appex with single-profile entitlements"
+      - name: package and manifest
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP" || { echo "NO APP FOUND"; exit 1; }
+          rm -rf Payload Life360-signed.ipa manifest.plist package.log
+          mkdir -p Payload
+          cp -R "$APP" Payload/Life360.app
+          test -d Payload/Life360.app/PlugIns/Life360Keyboard.appex
+          test -d Payload/Life360.app/PlugIns/Life360Screen.appex
+          test -f Payload/Life360.app/embedded.mobileprovision
+          test -f Payload/Life360.app/PlugIns/Life360Keyboard.appex/embedded.mobileprovision
+          test -f Payload/Life360.app/PlugIns/Life360Screen.appex/embedded.mobileprovision
+          codesign --verify --deep --strict Payload/Life360.app
+          zip -qr Life360-signed.ipa Payload
+          BID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" Payload/Life360.app/Info.plist)
+          BVER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" Payload/Life360.app/Info.plist)
+          cat > manifest.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict><key>items</key><array><dict>
+          <key>assets</key><array><dict>
+          <key>kind</key><string>software-package</string>
+          <key>url</key><string>https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/Life360-signed.ipa</string>
+          </dict></array>
+          <key>metadata</key><dict>
+          <key>bundle-identifier</key><string>$BID</string>
+          <key>bundle-version</key><string>$BVER</string>
+          <key>kind</key><string>software</string>
+          <key>title</key><string>sync</string>
+          </dict></dict></array></dict>
+          </plist>
+          PLIST
+          { ls -l Life360-signed.ipa manifest.plist; echo "bundle=$BID version=$BVER"; } | tee package.log
+      - name: Upload signed IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sync-unsigned-app
-          path: build/Build/Products/Release-iphoneos/*.app
+          name: sync-signed-adhoc-ipa
+          path: |
+            Life360-signed.ipa
+            manifest.plist
+      - name: publish
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
+          gh release upload latest Life360-signed.ipa manifest.plist --clobber
+      - name: upload log
+        if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
+          touch sign.log
+          gh release upload latest sign.log --clobber || true
   simulator-smoke:
     name: simulator-smoke (no background/relaunch)
     needs: build

@@ -4,6 +4,8 @@ import java.io.File
 import java.io.IOException
 
 object SavePolicy {
+    const val MAX_WAV_BYTES = 8 * 1024 * 1024
+
     fun safeName(name: String, fallback: String): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
         val cleaned = base.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.')
@@ -33,6 +35,7 @@ object SavePolicy {
     fun isWav(b: ByteArray): Boolean {
         if (b.size <= 44) return false
         fun ascii(off: Int) = String(b, off, 4, Charsets.US_ASCII)
+        fun u16(off: Int): Int = (b[off].toInt() and 0xFF) or ((b[off + 1].toInt() and 0xFF) shl 8)
         fun u32(off: Int): Long =
             (b[off].toLong() and 0xFF) or
                 ((b[off + 1].toLong() and 0xFF) shl 8) or
@@ -48,6 +51,7 @@ object SavePolicy {
             if (len < 0 || off + len > b.size) return false
             if (id == "fmt ") {
                 if (len < 16) return false
+                if (u16(off) != 1 || u16(off + 14) != 16) return false
                 fmtOk = true
             }
             if (id == "data") return fmtOk && len > 0 && off + len <= b.size

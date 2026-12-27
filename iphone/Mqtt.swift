@@ -61,13 +61,15 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
         sentConnect = false
         awaitingSub = false
         let external = Settings.shared.isOn(.externalBroker)
-        let embeddedHost = Tailnet.up ? Config.host : (Config.lanHost ?? Config.host)
-        var c = URLComponents()
-        c.scheme = external ? "wss" : "ws"
-        c.host = external ? Config.brokerHost : embeddedHost
-        c.port = external ? Config.brokerPort : Config.relayPort
-        c.path = external ? Config.brokerPath : "/mqtt"
-        guard let u = c.url else { connecting = false; return }
+        let embeddedHost = Tailnet.up ? Config.host : (Config.lanHostFresh ?? Config.host)
+        let scheme = external ? "wss" : "ws"
+        let host = external ? Config.brokerHost : embeddedHost
+        let port = external ? Config.brokerPort : Config.relayPort
+        let path = external ? Config.brokerPath : "/mqtt"
+        let base = "\(scheme)://\(host):\(port)\(path)"
+        let urlString = external ? base : MqttURL.authURL(base, token: Config.viewer)
+        guard let u = URL(string: urlString) else { connecting = false; return }
+        Diag.log("mqtt connect \(host):\(port)\(path)")
         let t = session.webSocketTask(with: u, protocols: ["mqtt"])
         task = t
         t.resume()
@@ -78,6 +80,7 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
     private func sendConnect(_ t: URLSessionWebSocketTask) {
         guard task === t, !sentConnect else { return }
         sentConnect = true
+        Diag.log("mqtt open")
         let e = epoch
         t.send(.data(connectPacket())) { [weak self] err in
             guard let self, err != nil else { return }
@@ -121,6 +124,7 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
         sentConnect = false
         awaitingSub = false
         rx.removeAll(keepingCapacity: true)
+        Diag.log("mqtt down")
         Outbox.shared.transportDead("mqtt")
         guard reconnect else { return }
         let wait = backoff
@@ -221,6 +225,7 @@ final class Mqtt: NSObject, URLSessionWebSocketDelegate {
             ready = state.isReady
             if ready {
                 backoff = 3
+                Diag.log("mqtt ready")
                 onUp?()
             } else {
                 teardown(reconnect: true)

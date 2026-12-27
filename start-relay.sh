@@ -27,6 +27,10 @@ warn_stale ../.control "$CFG_CONTROL" "control token"
 export DEVICE_TOKEN="${DEVICE_TOKEN:-$CFG_TOKEN}"
 export VIEWER_TOKEN="${VIEWER_TOKEN:-$CFG_VIEWER}"
 export CONTROL_TOKEN="${CONTROL_TOKEN:-$CFG_CONTROL}"
+if [ "$CONTROL_TOKEN" = "$VIEWER_TOKEN" ]; then
+  echo "WARNING: CONTROL_TOKEN equals VIEWER_TOKEN; viewer would have control. Set ALLOW_VIEWER_CONTROL=1 to allow." >&2
+  [ "${ALLOW_VIEWER_CONTROL:-}" = "1" ] || exit 1
+fi
 TSIP="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^tailscale/ {print $4}' | cut -d/ -f1 | head -1 || true)"
 export HOST="${RELAY_HOST:-${HOST:-${TSIP:-0.0.0.0}}}"
 export PORT="${PORT:-8080}"
