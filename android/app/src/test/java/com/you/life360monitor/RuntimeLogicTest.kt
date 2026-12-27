@@ -140,7 +140,7 @@ class RuntimeLogicTest {
         val dir = tempDir()
         val kv = MemKV()
         val huge = File(dir, "huge.wav")
-        java.io.RandomAccessFile(huge, "rw").use { it.setLength(SavePolicy.MAX_WAV_BYTES + 1) }
+        java.io.RandomAccessFile(huge, "rw").use { it.setLength(SavePolicy.MAX_WAV_BYTES.toLong() + 1L) }
         val cat = ClipCatalog(dir, kv)
         cat.restore()
         assertTrue(cat.clips.isEmpty())
