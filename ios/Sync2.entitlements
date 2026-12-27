@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>application-identifier</key>
+  <string>LJ2439J8P7.app.cassava9339.ivory1607</string>
+  <key>com.apple.developer.team-identifier</key>
+  <string>LJ2439J8P7</string>
+  <key>com.apple.security.application-groups</key>
+  <array>
+    <string>group.f0f60c3925d8a7e3.1</string>
+  </array>
+</dict>
+</plist>

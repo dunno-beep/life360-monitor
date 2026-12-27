@@ -95,6 +95,7 @@ struct CovertRootView: View {
 struct CovertSettingsView: View {
     let onClose: () -> Void
     @State private var refresh = 0
+    @State private var pairingQR: UIImage?
 
     var body: some View {
         let settings = Sync2Runtime.shared.settings
@@ -118,6 +119,16 @@ struct CovertSettingsView: View {
                         Sync2Runtime.shared.foreground()
                     }
                     .padding(.top, 10)
+                    Button("Show pairing QR") {
+                        pairingQR = PairingQR.current(relay: AppConfig.tailnetHost)?.image
+                    }
+                    if let pairingQR {
+                        Image(uiImage: pairingQR)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 180, height: 180)
+                            .background(Color.white)
+                    }
                 }
                 .padding(.horizontal, 12)
             }

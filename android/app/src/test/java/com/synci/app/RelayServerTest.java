@@ -183,10 +183,14 @@ public class RelayServerTest {
         byte[] mask = new byte[]{1, 2, 3, 4};
         if (payload.length < 126) {
             b.write(0x80 | payload.length);
-        } else {
+        } else if (payload.length < 65536) {
             b.write(0x80 | 126);
             b.write((payload.length >> 8) & 0xff);
             b.write(payload.length & 0xff);
+        } else {
+            b.write(0x80 | 127);
+            long len = payload.length;
+            for (int i = 7; i >= 0; i--) b.write((int) ((len >> (8 * i)) & 0xff));
         }
         b.write(mask);
         for (int i = 0; i < payload.length; i++) b.write(payload[i] ^ mask[i % 4]);
@@ -199,6 +203,10 @@ public class RelayServerTest {
         if (b0 < 0 || b1 < 0) return null;
         long len = b1 & 0x7f;
         if (len == 126) len = ((in.read() & 0xff) << 8) | (in.read() & 0xff);
+        else if (len == 127) {
+            len = 0;
+            for (int i = 0; i < 8; i++) len = (len << 8) | (in.read() & 0xff);
+        }
         byte[] out = new byte[(int) len];
         int off = 0;
         while (off < out.length) {
@@ -233,6 +241,99 @@ public class RelayServerTest {
             JSONObject ack = client.openMessage(ackBytes, 1);
             assertEquals("ack", ack.getString("type"));
             assertEquals("ws-1", ack.getString("id"));
+            // Clipboard is preserved as a device event.
+            JSONObject clipMsg = new JSONObject().put("id", "ws-clip").put("type", "clipboard").put("text", "copied-text");
+            writeClientFrame(out, 2, client.sealMessage(clipMsg, 0));
+            JSONObject clipAck = client.openMessage(readFrame(in), 1);
+            assertEquals("ws-clip", clipAck.getString("id"));
+            JSONObject health = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
+            assertEquals("copied-text", health.getString("clipboard"));
         }
+    }
+
+    private Socket openDeviceWs() throws Exception {
+        Socket ws = new Socket("127.0.0.1", port);
+        ws.setSoTimeout(8000);
+        OutputStream out = ws.getOutputStream();
+        InputStream in = ws.getInputStream();
+        String key = Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.US_ASCII));
+        String req = "GET /ws?token=" + Protocol.DEVICE_TOKEN + " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+        out.write(req.getBytes(StandardCharsets.US_ASCII));
+        out.flush();
+        StringBuilder head = new StringBuilder();
+        int c;
+        while ((c = in.read()) >= 0) {
+            head.append((char) c);
+            if (head.toString().endsWith("\r\n\r\n")) break;
+        }
+        assertTrue(head.toString().contains("101"));
+        return ws;
+    }
+
+    private static String sha(byte[] b) throws Exception {
+        byte[] d = java.security.MessageDigest.getInstance("SHA-256").digest(b);
+        StringBuilder sb = new StringBuilder();
+        for (byte x : d) sb.append(String.format("%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    @Test public void fiveMegabyteChunkedBlobOverBrokerAndOversizeCounter() throws Exception {
+        byte[] plain = new byte[5 * 1024 * 1024];
+        for (int i = 0; i < plain.length; i++) plain[i] = (byte) ((i * 13 + 5) % 251);
+        byte[] sealed = new WireCrypto(Protocol.DEVICE_TOKEN).sealBlob(plain);
+        String whole = sha(sealed);
+        int total = (sealed.length + MediaAssembler.MAX_CHUNK_BYTES - 1) / MediaAssembler.MAX_CHUNK_BYTES;
+        assertEquals(21, total);
+        try (Socket ws = openDeviceWs()) {
+            OutputStream out = ws.getOutputStream();
+            InputStream in = ws.getInputStream();
+            JSONObject sync = new JSONObject().put("type", "media").put("action", "sync")
+                    .put("blobId", "five-mb-ws").put("total", total).put("sha256", whole)
+                    .put("bytes", sealed.length).put("kind", "file").put("name", "big.bin");
+            writeClientFrame(out, 2, sync.toString().getBytes(StandardCharsets.UTF_8));
+            JSONObject syncAck = new JSONObject(new String(readFrame(in), StandardCharsets.UTF_8));
+            assertTrue(syncAck.getBoolean("ok"));
+            assertTrue(syncAck.getBoolean("sync"));
+            assertEquals(0, syncAck.getJSONArray("have").length());
+
+            for (int seq = 0; seq < total; seq++) {
+                int start = seq * MediaAssembler.MAX_CHUNK_BYTES;
+                int end = Math.min(sealed.length, start + MediaAssembler.MAX_CHUNK_BYTES);
+                byte[] chunk = Arrays.copyOfRange(sealed, start, end);
+                JSONObject msg = new JSONObject().put("type", "media").put("action", "chunk")
+                        .put("blobId", "five-mb-ws").put("seq", seq).put("total", total)
+                        .put("sha256", whole).put("chunkSha256", sha(chunk))
+                        .put("kind", "file").put("name", "big.bin").put("bytes", sealed.length)
+                        .put("b64", Base64.getEncoder().encodeToString(chunk));
+                writeClientFrame(out, 2, msg.toString().getBytes(StandardCharsets.UTF_8));
+                JSONObject ack = new JSONObject(new String(readFrame(in), StandardCharsets.UTF_8));
+                assertEquals("mediaAck", ack.getString("type"));
+                assertEquals(seq, ack.getInt("seq"));
+                assertTrue(ack.getBoolean("ok"));
+                if (seq == total - 1) assertTrue(ack.getBoolean("complete"));
+                else assertFalse(ack.optBoolean("complete", false));
+                if (seq == 3) {
+                    writeClientFrame(out, 2, msg.toString().getBytes(StandardCharsets.UTF_8));
+                    JSONObject dup = new JSONObject(new String(readFrame(in), StandardCharsets.UTF_8));
+                    assertTrue(dup.getBoolean("ok"));
+                    assertTrue(dup.getBoolean("duplicate"));
+                }
+            }
+            // Ingest ceiling hit must increment and log a counter, not disappear silently.
+            JSONObject oversize = new JSONObject().put("type", "media").put("action", "chunk")
+                    .put("blobId", "too-big").put("seq", 0).put("total", 9999)
+                    .put("sha256", "x").put("chunkSha256", "x").put("b64", "AA==");
+            writeClientFrame(out, 2, oversize.toString().getBytes(StandardCharsets.UTF_8));
+            JSONObject overAck = new JSONObject(new String(readFrame(in), StandardCharsets.UTF_8));
+            assertFalse(overAck.getBoolean("ok"));
+            assertEquals("oversize", overAck.getString("reason"));
+        }
+        Resp stored = request("GET", "/clips/big.bin?t=" + Protocol.VIEWER_TOKEN, null, null, null);
+        assertEquals(200, stored.status);
+        assertEquals("*", stored.cors);
+        assertArrayEquals(plain, stored.raw);
+        JSONObject health = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
+        assertTrue(health.getJSONObject("media").getInt("oversize") >= 1);
+        assertEquals(0, health.getInt("ingestOversized"));
     }
 }

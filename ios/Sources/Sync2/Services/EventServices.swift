@@ -144,7 +144,7 @@ final class PhotoLibraryService {
             guard let self else { return }
             defer { self.busy = false }
             if let cancelled = info?[PHImageCancelledKey] as? Bool, cancelled { return }
-            guard let data, let image = UIImage(data: data), let jpeg = image.jpegData(compressionQuality: 0.55) else {
+            guard let data, let image = UIImage(data: data), let jpeg = ImageCapping.jpeg(image) else {
                 self.onAlert?("Photos unavailable", "could not decode latest photo", false)
                 return
             }

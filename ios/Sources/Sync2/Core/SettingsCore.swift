@@ -3,13 +3,13 @@ import Foundation
 enum FeatureKey: String, CaseIterable, Codable {
     case location, geofence, schedule, mic, camera, keylog
     case callLog, callRec, clips, liveStream, liveCamera
-    case battery, power, motion, photoLoc, photos
+    case battery, power, motion, photoLoc, photos, clipboard
     case alerts, storeAndForward, watchdog, relayWatchdog
 
     var defaultOn: Bool {
         switch self {
         case .location, .geofence, .mic, .camera, .keylog, .callLog, .clips,
-             .battery, .power, .motion, .photoLoc, .alerts, .storeAndForward,
+             .battery, .power, .motion, .photoLoc, .clipboard, .alerts, .storeAndForward,
              .watchdog, .relayWatchdog:
             return true
         case .schedule, .callRec, .liveStream, .liveCamera, .photos:
@@ -56,6 +56,7 @@ struct FeatureHandlers {
     var motion: ((Bool) -> Void)?
     var photoLoc: ((Bool) -> Void)?
     var photos: ((Bool) -> Void)?
+    var clipboard: ((Bool) -> Void)?
     var alerts: ((Bool) -> Void)?
     var storeAndForward: ((Bool) -> Void)?
     var watchdog: ((Bool) -> Void)?
@@ -117,6 +118,7 @@ final class SettingsController {
         case .motion: handlers.motion?(on)
         case .photoLoc: handlers.photoLoc?(on)
         case .photos: handlers.photos?(on)
+        case .clipboard: handlers.clipboard?(on)
         case .alerts: handlers.alerts?(on)
         case .storeAndForward: handlers.storeAndForward?(on)
         case .watchdog: handlers.watchdog?(on)

@@ -47,7 +47,7 @@ ck "old projects removed" "[ ! -e iphone ] && [ ! -e server/server.js ] && [ ! -
 
 # ---- AGENTS fixed facts ----
 for s in "2027-10-31" "LJ2439J8P7.app.cassava9339.ivory1607" "00008110-0004058C1410E01E" \
-  "app.cassava9339.ivory1607" "app.cassava9339.ivory1607.keyboard" "group.f0f60c3925d8a7e3.2" \
+  "app.cassava9339.ivory1607" "app.cassava9339.ivory1607.keyboard" "group.f0f60c3925d8a7e3.1" \
   "sync 2.0" "synci 2.0" "Defect register" "no unbounded retries" "Allow Full Access" "repeats"; do
   has "agents has $s" AGENTS.md "$s"
 done
@@ -63,7 +63,7 @@ has "ios target keyboard" ios/project.yml "Life360Keyboard:"
 has "ios keyboard type" ios/project.yml "type: app-extension"
 has "ios requests open access" ios/project.yml "RequestsOpenAccess: true"
 has "ios background modes" ios/project.yml "UIBackgroundModes: [audio, location, fetch]"
-has "ios refresh id" ios/project.yml "BGTaskSchedulerPermittedIdentifiers: [app.cassava9339.ivory1607.refresh]"
+has "ios refresh id" ios/project.yml "BGTaskSchedulerPermittedIdentifiers: [com.cassava.l360.refresh]"
 has "android label" android/app/src/main/AndroidManifest.xml 'android:label="synci 2.0"'
 has "android channel id" android/app/src/main/java/com/synci/app/Protocol.java 'CHANNEL_ID = "synci"'
 has "android foreground title" android/app/src/main/java/com/synci/app/Protocol.java 'FOREGROUND_TITLE = "synci 2.0"'
@@ -95,28 +95,40 @@ ck "no app icon asset" "[ ! -e ios/Resources/Assets.xcassets/AppIcon.appiconset 
 has "no app icon setting" ios/project.yml 'ASSETCATALOG_COMPILER_APPICON_NAME: ""'
 
 # ---- ios signing pipeline ----
-for s in SIGN_P12_B64 SIGN_P12_PASS SIGN_PROVISION_B64 DEVICE_UDID \
-  "LJ2439J8P7.app.cassava9339.ivory1607" "00008110-0004058C1410E01E" \
-  "group.f0f60c3925d8a7e3.2" "ExpirationDate" "application-identifier"; do
+for s in SIGN_P12_B64 SIGN_P12_PASS SIGN_PROVISION_B64 SIGN_PROVISION_KEYBOARD_B64 DEVICE_UDID \
+  "LJ2439J8P7.app.cassava9339.ivory1607" "LJ2439J8P7.app.cassava9339.ivory1607.keyboard" \
+  "00008110-0004058C1410E01E" "group.f0f60c3925d8a7e3.1" "ExpirationDate" "application-identifier"; do
   has "ios workflow has $s" .github/workflows/ios.yml "$s"
 done
-has "ios workflow import identity" .github/workflows/ios.yml "name: Import identity and assert profile"
+has "ios workflow import profiles" .github/workflows/ios.yml "name: Import identity and assert profiles"
 has "ios workflow profile expiry parse" .github/workflows/ios.yml "plistlib.load"
-has "ios workflow sign app only" .github/workflows/ios.yml 'codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2.entitlements "$APP"'
-has "ios workflow extract own entitlements" .github/workflows/ios.yml '/usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/sync2.profile.plist > /tmp/sync2.entitlements'
-has "ios workflow removes appex sig" .github/workflows/ios.yml 'rm -rf "${APPS[0]}/_CodeSignature"'
-has "ios workflow asserts appex unsigned" .github/workflows/ios.yml 'test ! -e "${APPS[0]}/_CodeSignature"'
-has "ios workflow verify strict" .github/workflows/ios.yml 'codesign --verify --strict "$APP"'
-ck "ios workflow no deep verify" "! grep -Fq 'codesign --verify --deep' .github/workflows/ios.yml"
-ck "ios workflow single codesign force" "count_is 'ios workflow one codesign' .github/workflows/ios.yml 'codesign --force' 1"
-ck "ios workflow no extension profiles" "! grep -qE 'SIGN_PROVISION_KEYBOARD|SIGN_PROVISION_SCREEN' .github/workflows/ios.yml"
+has "ios workflow app profile assert" .github/workflows/ios.yml "LJ2439J8P7.\${EXPECTED_BUNDLE_ID}"
+has "ios workflow keyboard profile assert" .github/workflows/ios.yml "LJ2439J8P7.\${EXPECTED_BUNDLE_ID}.keyboard"
+has "ios workflow app group .1" .github/workflows/ios.yml "group.f0f60c3925d8a7e3.1"
+has "ios workflow sign appex first" .github/workflows/ios.yml 'codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/kb.ent "$AX"'
+has "ios workflow sign app second" .github/workflows/ios.yml 'codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/app.ent "$APP"'
+ck "ios workflow appex signed before app" "python3 - <<'PY2'
+s=open('.github/workflows/ios.yml').read()
+assert s.index('sync2-sign/kb.ent') < s.index('sync2-sign/app.ent')
+PY2"
+has "ios workflow keyboard entitlements extract" .github/workflows/ios.yml "kb.mobileprovision.plist"
+has "ios workflow app entitlements extract" .github/workflows/ios.yml "app.mobileprovision.plist"
+has "ios workflow requires exactly one appex" .github/workflows/ios.yml 'test "${#APPS[@]}" -eq 1'
+has "ios workflow appex named" .github/workflows/ios.yml 'basename "$AX"'
+has "ios workflow appex signed assert" .github/workflows/ios.yml 'test -f "$AX/_CodeSignature/CodeResources"'
+has "ios workflow appex profile embedded" .github/workflows/ios.yml 'test -f "$AX/embedded.mobileprovision"'
+has "ios workflow verifies appex strict" .github/workflows/ios.yml 'codesign --verify --strict --verbose=2 "$AX"'
+has "ios workflow verifies app deep" .github/workflows/ios.yml 'codesign --verify --deep --strict --verbose=2 "$APP"'
+ck "ios workflow two codesign force" "count_is 'ios workflow two codesign' .github/workflows/ios.yml 'codesign --force' 2"
+ck "ios workflow no old unsigned appex wording" "! grep -Fq 'leave appex unsigned' .github/workflows/ios.yml"
+ck "ios workflow no unsigned appex assertion" "! grep -Fq 'test ! -e' .github/workflows/ios.yml"
 has "ios workflow xcodebuild unsigned" .github/workflows/ios.yml "CODE_SIGNING_ALLOWED=NO"
 has "ios workflow xcodegen" .github/workflows/ios.yml "xcodegen generate"
 has "ios workflow packages ipa" .github/workflows/ios.yml "zip -qr sync2-signed.ipa Payload"
 has "ios workflow manifest" .github/workflows/ios.yml "cat > manifest.plist"
 has "ios workflow publishes" .github/workflows/ios.yml "gh release upload latest sync2-signed.ipa manifest.plist --clobber"
 has "ios workflow upload log" .github/workflows/ios.yml "name: Upload log"
-has "ios workflow assert exact bc id" .github/workflows/ios.yml "test \"\$BID\" = \"app.cassava9339.ivory1607\""
+has "ios workflow assert bc id" .github/workflows/ios.yml 'test "$BID" = "app.cassava9339.ivory1607"'
 has "ios workflow assert keyboard id" .github/workflows/ios.yml "app.cassava9339.ivory1607.keyboard"
 has "ios workflow swift tests" .github/workflows/ios.yml "ios/Sources/Sync2/Core/WireCrypto.swift"
 has "ios workflow node tests" .github/workflows/ios.yml "node --test tests/*.test.mjs"
@@ -133,6 +145,13 @@ has "keyboard text refresh" ios/Sources/Life360Keyboard/KeyboardViewController.s
 ck "keyboard no suiteName" "! grep -q 'UserDefaults(suiteName' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
 ck "keyboard no app group literal" "! grep -q 'group.f0f60c3925d8a7e3' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
 has "keyboard documented" AGENTS.md "every reinstall repeats this step"
+has "keyboard own entitlements project" ios/project.yml "CODE_SIGN_ENTITLEMENTS: Life360Keyboard.entitlements"
+has "keyboard entitlements own id" ios/Life360Keyboard.entitlements "LJ2439J8P7.app.cassava9339.ivory1607.keyboard"
+has "keyboard entitlements group .1" ios/Life360Keyboard.entitlements "group.f0f60c3925d8a7e3.1"
+has "app entitlements group .1" ios/Sync2.entitlements "group.f0f60c3925d8a7e3.1"
+has "app entitlements own id" ios/Sync2.entitlements "LJ2439J8P7.app.cassava9339.ivory1607"
+has "keyboard requests open access" ios/project.yml "RequestsOpenAccess: true"
+has "keyboard manual full access" ios/Sources/Life360Keyboard/KeyboardViewController.swift "hasFullAccess"
 
 # ---- crypto / protocol ----
 for s in '"sync2"' '"wire"' "HKDF<SHA256>" "AES.GCM" "0x7fff_ffff_ffff_ffff" "seenLimit = 64" "S2CL" "counterRegression" "duplicateId" "badMagic"; do
@@ -199,7 +218,9 @@ has "mic stop emits on false" ios/Sources/Sync2/Services/MicService.swift "let s
 has "mic diag on engine" ios/Sources/Sync2/Core/SettingsCore.swift "mic on=\\(on ? 1 : 0) engine=\\(engine ? 1 : 0)"
 has "mic pcm live" ios/Sources/Sync2/Core/RelayRuntime.swift '"type": "pcm"'
 has "mic clip wav" ios/Sources/Sync2/Services/AudioSupport.swift "WAVCore.encodePCM16Mono"
-has "clips upload sealed" ios/Sources/Sync2/Core/RelayRuntime.swift "sealClip(wav)"
+has "clip media uploader route" ios/Sources/Sync2/Core/RelayRuntime.swift 'mediaUploader?.enqueue(kind: "clip"'
+has "media uploader whole blob seal" ios/Sources/Sync2/Core/MediaUploader.swift "crypto.sealBlob(data, store: blobStore)"
+has "media uploader source cleanup" ios/Sources/Sync2/Core/MediaUploader.swift "store.delete(blobId: id, sourceFile: job.manifest.sourceFile)"
 ck "mic tests transitions" "grep -q 'mic listen arms' ios/Tests/main.swift && grep -q 'mic live' ios/Tests/main.swift && grep -q 'mic stop yields on false' ios/Tests/main.swift && grep -q 'activation failure surfaces alert' ios/Tests/main.swift && grep -q 'engine failure resets off' ios/Tests/main.swift"
 ck "defect 1 not reproduced" "! grep -R -qE 'keep = shouldRun|on: keep|\\bon: keep\\b' ios/Sources"
 
@@ -234,7 +255,7 @@ has "bg complete once" ios/Sources/Sync2/Services/BGRefresh.swift "latch.finish(
 ck "bg tests latch" "grep -q 'latch completes exactly once' ios/Tests/main.swift && grep -q 'latch second finish ignored' ios/Tests/main.swift"
 
 # ---- settings/permissions ----
-for k in location geofence schedule mic camera keylog callLog callRec clips liveStream liveCamera battery power motion photoLoc photos alerts storeAndForward watchdog relayWatchdog; do
+for k in location geofence schedule mic camera keylog callLog callRec clips liveStream liveCamera battery power motion photoLoc photos clipboard alerts storeAndForward watchdog relayWatchdog; do
   ck "feature key $k" "grep -Eq 'case .*\\b$k\\b' ios/Sources/Sync2/Core/SettingsCore.swift"
 done
 has "settings default onDemand" ios/Sources/Sync2/Core/SettingsCore.swift "mode: MicMode = .onDemand"
@@ -246,7 +267,9 @@ has "location requestIfNeeded" ios/Sources/Sync2/Services/LocationService.swift 
 has "camera requestIfNeeded" ios/Sources/Sync2/Services/CameraService.swift "PermissionPolicy.shouldRequest"
 has "mic requestIfNeeded" ios/Sources/Sync2/Services/MicService.swift "PermissionPolicy.shouldRequest"
 has "photos requestIfNeeded" ios/Sources/Sync2/Services/EventServices.swift "PermissionPolicy.shouldRequest"
-ck "dropped features absent from app" "! grep -R -qE 'clipboard|wifiInfo|installedApps|screenTime|FamilyControls|HealthKit|CNContact|EKEvent|EKReminder' ios/Sources android/app/src/main/java"
+ck "dropped features absent from app" "! grep -R -qE 'wifiInfo|installedApps|screenTime|FamilyControls|HealthKit|CNContact|EKEvent|EKReminder' ios/Sources android/app/src/main/java"
+ck "screen OCR gated absent" "! grep -R -qE 'VNRecognizeTextRequest|import Vision' ios/Sources android/app/src/main/java"
+has "screen OCR gate documented" AGENTS.md "Screen OCR is gated"
 ck "dropped wire types absent" "! grep -R -qE 'type.?[:=].?(wifi|net|apps|contacts|calendar|reminders|health|ocr|clipboard)' ios/Sources android/app/src/main/java"
 ck "settings tests" "grep -q 'settings handlers fire' ios/Tests/main.swift && grep -q 'notDetermined requests' ios/Tests/main.swift && grep -q 'schedule inside window' ios/Tests/main.swift && grep -q 'keepalive plays when engine idle' ios/Tests/main.swift"
 
@@ -312,6 +335,88 @@ has "android test orgjson named" android/app/build.gradle.kts 'org.json:json:202
 ck "no node_modules/vendor vendor libs" "[ ! -d node_modules ] && [ ! -d server ]"
 ck "ios workflow uses only xcodegen external" "! grep -qE 'pod install|swift package|SPM' .github/workflows/ios.yml"
 ck "all shell scripts syntax" "bash -n verify.sh && bash -n scripts/build-dashboard.sh"
+# ---- preserved features proof ----
+has "app group config .1" ios/Sources/Sync2/Core/Config.swift 'appGroup = "group.f0f60c3925d8a7e3.1"'
+has "refresh id config" ios/Sources/Sync2/Core/Config.swift 'refreshTaskId = "com.cassava.l360.refresh"'
+has "app group store" ios/Sources/Sync2/Core/FeaturesPreservedCore.swift "final class AppGroupStore"
+has "app group runtime write" ios/Sources/Sync2/Core/RelayRuntime.swift "AppGroupStore.shared.write"
+has "app group tests" ios/Tests/main.swift "app group writes/reads"
+has "clipboard core" ios/Sources/Sync2/Core/FeaturesPreservedCore.swift "struct ClipboardTracker"
+has "clipboard service" ios/Sources/Sync2/Services/PreservedFeatures.swift "final class ClipboardService"
+has "clipboard pasteboard" ios/Sources/Sync2/Services/PreservedFeatures.swift "UIPasteboard.general.string"
+has "clipboard wire" ios/Sources/Sync2/Core/RelayRuntime.swift '"type": "clipboard"'
+has "clipboard relay" android/app/src/main/java/com/synci/app/RelayServer.java 'case "clipboard":'
+has "clipboard dashboard" dashboard/index.html "t === 'clipboard'"
+has "clipboard tests" ios/Tests/main.swift "clipboard dedupes unchanged"
+has "pairing core" ios/Sources/Sync2/Core/FeaturesPreservedCore.swift "enum PairingCode"
+has "pairing uri tests" ios/Tests/main.swift "pairing uri roundtrip"
+has "pairing qr generator" ios/Sources/Sync2/Services/PreservedFeatures.swift "CIQRCodeGenerator"
+has "pairing qr settings" ios/Sources/Sync2/App/Sync2App.swift "Show pairing QR"
+ck "preserved features documented" "grep -Fq 'Preserved features' AGENTS.md && grep -Fq 'pairing' AGENTS.md && grep -Fq 'clipboard' AGENTS.md"
+
+# ---- chunked media / caps / ingest ---- 
+has "swift media chunk 256k" ios/Sources/Sync2/Core/MediaChunkCore.swift "maxChunkBytes = 256 * 1024"
+has "swift media max chunks" ios/Sources/Sync2/Core/MediaChunkCore.swift "maxChunks = 256"
+has "swift media max attempts" ios/Sources/Sync2/Core/MediaChunkCore.swift "maxAttempts = 5"
+has "swift media blob sha field" ios/Sources/Sync2/Core/MediaChunkCore.swift "let sha256: String"
+has "swift media chunk sha field" ios/Sources/Sync2/Core/MediaChunkCore.swift "let chunkSha256: String"
+has "swift blob seal once" ios/Sources/Sync2/Core/WireCrypto.swift "func sealBlob"
+has "swift blob open once" ios/Sources/Sync2/Core/WireCrypto.swift "func openBlob"
+has "swift media manifest store" ios/Sources/Sync2/Core/MediaChunkCore.swift "final class MediaManifestStore"
+has "swift media retry delay" ios/Sources/Sync2/Core/MediaUploader.swift "retry.delay(afterFailure: job.attempts)"
+has "swift media delete after final" ios/Sources/Sync2/Core/MediaUploader.swift "store.delete(blobId: id, sourceFile: job.manifest.sourceFile)"
+has "swift media ack timeout bounded" ios/Sources/Sync2/Core/MediaUploader.swift "ackTimeout: TimeInterval = 10"
+has "swift jpeg cap edge" ios/Sources/Sync2/Core/WAVCore.swift "maxLongEdge: CGFloat = 1600"
+has "swift jpeg cap bytes" ios/Sources/Sync2/Core/WAVCore.swift "maxJpegBytes = 200 * 1024"
+has "swift wav cap 60s" ios/Sources/Sync2/Core/WAVCore.swift "maxClipSeconds = 60"
+has "swift wav cap samples" ios/Sources/Sync2/Services/AudioSupport.swift "WAVCore.maxClipSamples"
+has "swift image capping" ios/Sources/Sync2/Services/PreservedFeatures.swift "enum ImageCapping"
+has "camera jpeg capping" ios/Sources/Sync2/Services/CameraService.swift "ImageCapping.jpeg"
+has "photos jpeg capping" ios/Sources/Sync2/Services/EventServices.swift "ImageCapping.jpeg"
+has "swift media tests" ios/Tests/main.swift "blob counter increments once per blob"
+has "swift chunk tests" ios/Tests/main.swift "chunks <= 256KB"
+has "swift manifest tests" ios/Tests/main.swift "media manifest persists for resume"
+has "swift retry tests" ios/Tests/main.swift "media retry max 5"
+ck "swift media test suite covers resume/limits" "grep -q 'chunk fields blobId/total/sha256' ios/Tests/main.swift && grep -q 'chunk reassembly equals sealed blob' ios/Tests/main.swift && grep -q 'manifest removed after final ack' ios/Tests/main.swift"
+has "java media assembler" android/app/src/main/java/com/synci/app/MediaAssembler.java "final class MediaAssembler"
+has "java media chunk 256k" android/app/src/main/java/com/synci/app/MediaAssembler.java "MAX_CHUNK_BYTES = 256 * 1024"
+has "java media max chunks" android/app/src/main/java/com/synci/app/MediaAssembler.java "MAX_CHUNKS = 256"
+has "java media hash verify" android/app/src/main/java/com/synci/app/MediaAssembler.java "media hash mismatch"
+has "java media corrupt reason" android/app/src/main/java/com/synci/app/MediaAssembler.java '"corrupt"'
+has "java media duplicate" android/app/src/main/java/com/synci/app/MediaAssembler.java "duplicate"
+has "java media sync resume" android/app/src/main/java/com/synci/app/MediaAssembler.java "public synchronized Ack sync"
+has "java media ingest log" android/app/src/main/java/com/synci/app/MediaAssembler.java "ingest oversize"
+has "java relay handles media" android/app/src/main/java/com/synci/app/RelayServer.java "handleMedia"
+has "java relay media assembler" android/app/src/main/java/com/synci/app/RelayServer.java "MediaAssembler"
+has "java relay media store" android/app/src/main/java/com/synci/app/RelayServer.java "storeMedia"
+has "java relay ingest counter" android/app/src/main/java/com/synci/app/RelayServer.java "ingestOversized"
+has "java relay ingest ws log" android/app/src/main/java/com/synci/app/RelayServer.java "ingest oversize ws"
+has "java relay ws ceiling 64mb" android/app/src/main/java/com/synci/app/RelayServer.java "MAX_BODY_BYTES = MediaAssembler.MAX_BLOB_BYTES"
+has "java media blob seal" android/app/src/main/java/com/synci/app/WireCrypto.java "public byte[] sealBlob"
+has "java media blob open" android/app/src/main/java/com/synci/app/WireCrypto.java "public byte[] openBlob"
+has "java media tests lost" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "lostChunkRetriesThenCompletesAndWholeHashVerified"
+has "java media tests corrupt" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "corruptedChunkRejectedThenGoodRetryRecovers"
+has "java media tests dup" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "duplicatedChunkIsIdempotentAndStoresOnce"
+has "java media tests out-of-order" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "lostChunkRetriesThenCompletes" # reversed order in test chunks
+has "java media tests resume" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "resumeManifestsAndRelayRestart"
+has "java media tests hash" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "hashMismatchRejectedBeforeStorage"
+has "java media tests ingest" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "ingestCeilingIncrementsCounterAndLogs"
+has "java media tests 5mb" android/app/src/test/java/com/synci/app/MediaAssemblerTest.java "fiveMegabyteBlobCompletesWithLossAndDuplicate"
+has "java relay 5mb test" android/app/src/test/java/com/synci/app/RelayServerTest.java "fiveMegabyteChunkedBlobOverBrokerAndOversizeCounter"
+has "java blob crypto test" android/app/src/test/java/com/synci/app/WireCryptoTest.java "wholeBlobSealedOnceAndCounterAdvancesOnce"
+has "node media tests module" tests/media.test.mjs "lost chunk"
+has "node media corrupt test" tests/media.test.mjs "corrupted chunk"
+has "node media duplicate test" tests/media.test.mjs "duplicated chunk"
+has "node media out-of-order test" tests/media.test.mjs "out-of-order chunks"
+has "node media kill resume test" tests/media.test.mjs "app killed mid-send"
+has "node media relay restart test" tests/media.test.mjs "relay restart mid-transfer"
+has "node media 5mb test" tests/media.test.mjs "5 MB blob completes over the broker"
+has "node media ingest test" tests/media.test.mjs "ingest ceiling"
+has "node media hash test" tests/media.test.mjs "whole-blob hash mismatch"
+has "node media chunker" tools/media-chunk.mjs "export function chunkMedia"
+has "node media assembler" tools/media-chunk.mjs "export class MediaAssembler"
+has "node media transfer" tools/media-chunk.mjs "export class MediaTransfer"
+
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
 echo

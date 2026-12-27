@@ -19,6 +19,8 @@ final class Sync2Runtime {
     private let motion = MotionService()
     private let photos = PhotoLibraryService()
     private let calls = CallService()
+    private let clipboardService = ClipboardService()
+    private var mediaUploader: MediaUploader?
 
     private init() {}
 
@@ -39,20 +41,40 @@ final class Sync2Runtime {
         let session = WireSession(transport: transport)
         facade = transport
         wire = session
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
+        let uploader = MediaUploader(wire: session, crypto: WireCrypto(),
+                                     blobStore: UserDefaultsCryptoStore(prefix: "sync2.media."),
+                                     directory: docs.appendingPathComponent("media-uploads"))
+        mediaUploader = uploader
+        uploader.onAlert = { [weak self] title, reason, ok in
+            self?.emitAlert(feature: "media", title: title, reason: reason, ok: ok)
+        }
 
         wire?.onCommand = { [weak self] msg in self?.handleCommand(msg) }
         wire?.onTransport = { [weak self] kind, up in
             Diag.shared.log("transport active=\(kind.rawValue) up=\(up)")
-            if up { self?.wire?.flush() }
+            if up {
+                self?.mediaUploader?.resume()
+                self?.wire?.flush()
+            }
         }
 
-        location.onLocation = { [weak self] obj in self?.wire?.enqueue(obj) }
+        if let pair = PairingCode.encode(PairingCode.current(relay: endpoint)) {
+            AppGroupStore.shared.write("sync2.pairing", pair)
+        }
+        AppGroupStore.shared.write("sync2.lastBoot", Date().timeIntervalSince1970)
+
+        location.onLocation = { [weak self] obj in
+            if let lat = obj["lat"] as? Double, let lon = obj["lon"] as? Double {
+                AppGroupStore.shared.write("sync2.lastLoc", "\(lat),\(lon)")
+            }
+            self?.wire?.enqueue(obj)
+        }
         location.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "location", title: title, reason: reason, ok: ok) }
 
-        camera.onPhoto = { [weak self] data, live in
-            guard let self else { return }
-            let obj: [String: Any] = ["type": "photo", "b64": data.base64EncodedString()]
-            if live { self.wire?.sendEphemeral(obj) } else { self.wire?.enqueue(obj) }
+        camera.onPhoto = { [weak self] data, _ in
+            let name = "photo-\(Int(Date().timeIntervalSince1970)).jpg"
+            self?.mediaUploader?.enqueue(kind: "photo", name: name, data: data, seconds: 0)
         }
         camera.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "camera", title: title, reason: reason, ok: ok) }
 
@@ -66,15 +88,22 @@ final class Sync2Runtime {
                                       "on": snap.on ? 1 : 0, "engine": snap.engine ? 1 : 0])
         }
         mic.onClip = { [weak self] data, seconds in
-            self?.uploadClip(wav: data, seconds: seconds)
+            let name = "clip-\(Int(Date().timeIntervalSince1970))-\(String(UUID().uuidString.prefix(4)).lowercased()).wav"
+            self?.mediaUploader?.enqueue(kind: "clip", name: name, data: data, seconds: seconds)
         }
         mic.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "mic", title: title, reason: reason, ok: ok) }
 
         battery.onBattery = { [weak self] obj in if self?.inSchedule() == true { self?.wire?.enqueue(obj) } }
         battery.onPower = { [weak self] obj in if self?.inSchedule() == true { self?.wire?.enqueue(obj) } }
         motion.onMotion = { [weak self] obj in if self?.inSchedule() == true { self?.wire?.enqueue(obj) } }
-        photos.onPhoto = { [weak self] obj in if self?.inSchedule() == true { self?.wire?.enqueue(obj) } }
+        photos.onPhoto = { [weak self] obj in
+            guard self?.inSchedule() == true, let b64 = obj["b64"] as? String,
+                  let data = Data(base64Encoded: b64) else { return }
+            let name = "photo-\(Int(Date().timeIntervalSince1970)).jpg"
+            self?.mediaUploader?.enqueue(kind: "photo", name: name, data: data, seconds: 0)
+        }
         photos.onPhotoLoc = { [weak self] obj in if self?.inSchedule() == true { self?.wire?.enqueue(obj) } }
+        clipboardService.onText = { [weak self] text in self?.wire?.enqueue(["type": "clipboard", "text": text]) }
         photos.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "photos", title: title, reason: reason, ok: ok) }
         calls.onEvent = { [weak self] obj in if self?.inSchedule() == true { self?.wire?.enqueue(obj) } }
         calls.onCallRecording = { [weak self] start in
@@ -88,17 +117,21 @@ final class Sync2Runtime {
         wire?.start()
         wire?.enqueue(["type": "boot", "uptime": Int(ProcessInfo.processInfo.systemUptime),
                        "rebooted": ProcessInfo.processInfo.systemUptime < 180])
+        uploader.resume()
     }
 
     func foreground() {
         PermissionsRequest.recheckAll(location: location, camera: camera, mic: mic, photos: photos)
         keepAlive.update(enabled: true, micEngineRunning: mic.snapshot.engine)
+        clipboardService.foreground()
+        mediaUploader?.resume()
         wire?.flush()
     }
 
     func refreshWork() {
         PermissionsRequest.recheckAll(location: location, camera: camera, mic: mic, photos: photos)
         wire?.flush()
+        mediaUploader?.resume()
         keepAlive.update(enabled: true, micEngineRunning: mic.snapshot.engine)
     }
 
@@ -119,6 +152,7 @@ final class Sync2Runtime {
         settings.handlers.motion = { [weak self] on in self?.motion.apply(enabled: on) }
         settings.handlers.photoLoc = { [weak self] _ in self?.applyPhotos() }
         settings.handlers.photos = { [weak self] _ in self?.applyPhotos() }
+        settings.handlers.clipboard = { [weak self] on in self?.clipboardService.apply(enabled: on) }
         settings.handlers.alerts = { _ in }
         settings.handlers.storeAndForward = { _ in }
         settings.handlers.watchdog = { _ in }
@@ -186,35 +220,6 @@ final class Sync2Runtime {
         wire?.enqueue(["type": "alert", "title": title, "reason": reason,
                        "feature": feature, "ok": ok, "at": now])
         Diag.shared.log("alert feature=\(feature) ok=\(ok) reason=\(reason)")
-    }
-
-    private func uploadClip(wav: Data, seconds: Double) {
-        guard let baseURL, let crypto = wire?.crypto else { return }
-        guard let sealed = try? crypto.sealClip(wav) else {
-            emitAlert(feature: "clips", title: "Clip upload failed", reason: "seal failed", ok: false)
-            return
-        }
-        let name = "clip-\(Int(Date().timeIntervalSince1970))-\(String(UUID().uuidString.prefix(4)).lowercased()).wav"
-        guard var comps = URLComponents(url: baseURL.appendingPathComponent("upload"), resolvingAgainstBaseURL: false) else { return }
-        comps.queryItems = [URLQueryItem(name: "name", value: name),
-                            URLQueryItem(name: "seconds", value: String(format: "%.1f", seconds))]
-        guard let url = comps.url else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.timeoutInterval = 20
-        req.setValue("Bearer \(AppConfig.deviceToken)", forHTTPHeaderField: "Authorization")
-        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-        URLSession.shared.uploadTask(with: req, from: sealed) { [weak self] _, resp, err in
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? -1
-            if err == nil, status == 200 {
-                Diag.shared.log("clip upload ok name=\(name) bytes=\(wav.count)")
-            } else {
-                Diag.shared.log("clip upload failed status=\(status) err=\(err?.localizedDescription ?? "")")
-                DispatchQueue.main.async {
-                    self?.emitAlert(feature: "clips", title: "Clip upload failed", reason: "HTTP \(status)", ok: false)
-                }
-            }
-        }.resume()
     }
 
     private static func pcmData(_ samples: [Int16]) -> Data? {

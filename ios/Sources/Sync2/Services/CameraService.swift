@@ -160,13 +160,14 @@ final class CameraService: NSObject, AVCapturePhotoCaptureDelegate, AVCaptureVid
                 return
             }
             guard let data = photo.fileDataRepresentation(), data.count >= 5,
-                  data[0] == 0xFF, data[1] == 0xD8, data[data.count - 2] == 0xFF, data[data.count - 1] == 0xD9 else {
+                  data[0] == 0xFF, data[1] == 0xD8, data[data.count - 2] == 0xFF, data[data.count - 1] == 0xD9,
+                  let image = UIImage(data: data), let capped = ImageCapping.jpeg(image) else {
                 if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }
                 self.failLocked("invalid JPEG")
                 return
             }
             if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }
-            self.onPhoto?(data, false)
+            self.onPhoto?(capped, false)
         }
     }
 
@@ -182,7 +183,7 @@ final class CameraService: NSObject, AVCapturePhotoCaptureDelegate, AVCaptureVid
             }
             let ci = CIImage(cvPixelBuffer: pb)
             guard let cg = self.ciContext.createCGImage(ci, from: ci.extent),
-                  let jpeg = UIImage(cgImage: cg).jpegData(compressionQuality: 0.55) else {
+                  let jpeg = ImageCapping.jpeg(UIImage(cgImage: cg)) else {
                 self.failLocked("camera encode failed")
                 return
             }

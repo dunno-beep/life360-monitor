@@ -59,8 +59,8 @@ final class PCMDownsampler {
 }
 
 final class ClipRecorder {
-    static let sampleRate = 16_000
-    static let maxSamples = sampleRate * 60
+    static let sampleRate = WAVCore.captureSampleRate
+    static let maxSamples = WAVCore.maxClipSamples
     private var samples: [Int16] = []
     private(set) var recording = false
     private var peak: Int16 = 0

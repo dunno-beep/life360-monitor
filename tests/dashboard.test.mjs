@@ -40,7 +40,7 @@ test('dashboard alert merge dedupes sorts newest first and caps at 200', () => {
 });
 
 test('dashboard source has tabs, IndexedDB, alert overlay, doctor and mic controls', () => {
-  for (const needle of ["indexedDB.open('sync2'", 'data-p="live"', 'data-p="keylog"', 'data-p="alerts"', 'data-p="clips"', 'data-p="doctor"', 'data-p="config"', 'overlay', 'doctorBox', 'micEngine', 'micOn', "'/health'", "'/ws" ]) {
+  for (const needle of ["indexedDB.open('sync2'", 'data-p="live"', 'data-p="keylog"', 'data-p="alerts"', 'data-p="clips"', 'data-p="doctor"', 'data-p="config"', 'overlay', 'doctorBox', 'micEngine', 'micOn', 'clipboardBox', "t === 'clipboard'", "t === 'mediaStored'", "'/health'", "'/ws" ]) {
     assert.ok(src.includes(needle), 'dashboard missing ' + needle);
   }
   assert.ok(src.includes("send({ id: 'ui-listen-'"), 'listen command');

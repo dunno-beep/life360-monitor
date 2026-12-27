@@ -110,6 +110,78 @@ var badTag = sealedClip
 badTag[badTag.count - 1] ^= 0x01
 expectThrows(WireCryptoError.decryptFailed, "clip tag rejected") { _ = try crypto.openClip(badTag) }
 
+// MARK: preserved features: app group store, clipboard, pairing/QR core, media blob crypto/config
+let groupSuite = "sync2.test.\(UUID().uuidString)"
+let groupStore = AppGroupStore(suiteName: groupSuite)
+expect(AppConfig.appGroup == "group.f0f60c3925d8a7e3.1", "app group is .1")
+expect(AppConfig.refreshTaskId == "com.cassava.l360.refresh", "refresh id matches com.cassava.l360.refresh")
+groupStore.write("sync2.lastLoc", "1.5,2.5")
+expect(groupStore.readString("sync2.lastLoc") == "1.5,2.5", "app group writes/reads")
+groupStore.write("sync2.count", 7)
+expect(groupStore.readDouble("sync2.count") == 7, "app group numeric writes")
+UserDefaults(suiteName: groupSuite)?.removePersistentDomain(forName: groupSuite)
+
+var clipboard = ClipboardTracker(maxChars: 16)
+expect(clipboard.consider(nil) == nil, "clipboard ignores nil")
+expect(clipboard.consider("hello") == "hello", "clipboard first value")
+expect(clipboard.consider("hello") == nil, "clipboard dedupes unchanged")
+expect(clipboard.consider("hello world 123456789") == "hello world 1234", "clipboard caps length")
+expect(clipboard.consider("other") == "other", "clipboard emits changed")
+clipboard.reset()
+expect(clipboard.consider("other") == "other", "clipboard reset allows re-emit")
+
+let pairing = PairingCode.current(relay: "100.94.117.23")
+let pairingURI = PairingCode.encode(pairing)!
+expect(pairingURI.hasPrefix("sync2://pair/?v=1"), "pairing uri")
+expect(pairingURI.contains("group=group.f0f60c3925d8a7e3.1"), "pairing uri group .1")
+expect(PairingCode.decode(pairingURI) == pairing, "pairing uri roundtrip")
+expect(PairingCode.decode("sync2://pair/?v=2&relay=x&port=1&device=a&viewer=b&group=g") == nil, "pairing rejects version")
+expect(PairingCode.decode("https://pair/?v=1") == nil, "pairing rejects scheme")
+expect(PairingCode.encode(PairingPayload(relay: "", port: 8080, device: "d", viewer: "v", group: "g")) == nil, "pairing rejects empty relay")
+expect(ImageCapPolicy.maxLongEdge == 1600 && ImageCapPolicy.maxJpegBytes == 200 * 1024, "jpeg caps 1600px/200KB")
+expect(WAVCore.captureSampleRate == 16000 && WAVCore.maxClipSeconds == 60 && WAVCore.maxClipSamples == 960000, "wav caps 16k mono 60s")
+expect(MediaChunkCore.maxChunkBytes == 256 * 1024 && MediaChunkCore.maxBlobBytes == 64 * 1024 * 1024, "media chunk/ingest caps")
+expect(MediaChunkCore.maxAttempts == 5, "media max attempts 5")
+
+let blobCryptoStore = MemoryCryptoStore()
+let rawBlob = Data(repeating: 0x5a, count: 600 * 1024)
+let sealedBlob = try crypto.sealBlob(rawBlob, store: blobCryptoStore)
+expect(blobCryptoStore.highWater(direction: 0) == 0, "blob seal advances sender counter once, receiver high-water untouched")
+let openedBlob = try crypto.openBlob(sealedBlob, store: blobCryptoStore)
+expect(openedBlob == rawBlob, "blob whole-roundtrip")
+expect(blobCryptoStore.highWater(direction: 0) == 1, "blob counter increments once per blob")
+var badBlob = sealedBlob
+badBlob[badBlob.count - 1] ^= 1
+expectThrows(WireCryptoError.counterRegression, "blob replay rejected") { _ = try crypto.openBlob(sealedBlob, store: blobCryptoStore) }
+expectThrows(WireCryptoError.decryptFailed, "blob tamper rejected") { _ = try crypto.openBlob(badBlob, store: MemoryCryptoStore()) }
+
+let media = try MediaChunkCore.chunks(sealed: sealedBlob, blobId: "blob-1", kind: "clip", name: "a.wav", seconds: 30)
+expect(media.total == 3 && media.bytes == sealedBlob.count, "blob split into chunks")
+expect(media.sha256 == MediaChunkCore.sha256Hex(sealedBlob), "chunk set carries whole-blob sha256")
+expect(media.chunks.allSatisfy { $0.data.count <= MediaChunkCore.maxChunkBytes }, "chunks <= 256KB")
+expect(media.chunks.map { $0.seq } == [0, 1, 2], "chunk seq order")
+expect(media.chunks.allSatisfy { $0.total == 3 && $0.sha256 == media.sha256 && $0.blobId == "blob-1" }, "chunk fields blobId/total/sha256")
+expect(media.chunks.allSatisfy { $0.chunkSha256 == MediaChunkCore.sha256Hex($0.data) }, "chunk per-chunk hash")
+expect(media.chunks.reduce(Data()) { $0 + $1.data } == sealedBlob, "chunk reassembly equals sealed blob")
+expect(blobCryptoStore.highWater(direction: 0) == 1, "chunking does not increment blob counter")
+let retryPolicy = MediaRetryPolicy()
+expect(retryPolicy.delay(afterFailure: 1) == 0.5 && retryPolicy.delay(afterFailure: 4) == 8, "media retry backoff")
+expect(retryPolicy.delay(afterFailure: 5) == nil, "media retry max 5")
+let mediaDir = FileManager.default.temporaryDirectory.appendingPathComponent("sync2-media-test-\(UUID().uuidString)")
+let manifestStore = MediaManifestStore(dir: mediaDir)
+let manifest = MediaManifest(blobId: "blob-1", kind: "clip", name: "a.wav", seconds: 30,
+                             sha256: media.sha256, total: media.total, bytes: media.bytes,
+                             acked: [0, 1], sourceFile: mediaDir.appendingPathComponent("src.bin").path)
+try manifestStore.save(manifest)
+try manifestStore.saveSealed(sealedBlob, blobId: "blob-1")
+let loaded = MediaManifestStore(dir: mediaDir)
+expect(loaded.load() == [manifest], "media manifest persists for resume")
+expect(loaded.loadSealed(blobId: "blob-1") == sealedBlob, "sealed blob persists for resume")
+expect(loaded.load()[0].acked == [0, 1], "partial ack manifest resumes")
+loaded.delete(blobId: "blob-1", sourceFile: nil)
+expect(loaded.load().isEmpty, "manifest removed after final ack")
+try? FileManager.default.removeItem(at: mediaDir)
+
 // MARK: transport policy and endpoint selection
 let policy = ReconnectPolicy()
 expect(policy.delay(forAttempt: 1) == 3, "backoff starts 3s")

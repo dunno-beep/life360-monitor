@@ -1,6 +1,16 @@
 import Foundation
+import CoreGraphics
+
+enum ImageCapPolicy {
+    static let maxLongEdge: CGFloat = 1600
+    static let maxJpegBytes = 200 * 1024
+}
 
 enum WAVCore {
+    static let captureSampleRate = 16_000
+    static let maxClipSeconds = 60
+    static let maxClipSamples = captureSampleRate * maxClipSeconds
+
     static func encodePCM16Mono(_ samples: [Int16], sampleRate: Int = 16_000) -> Data {
         let dataBytes = samples.count * 2
         var out = Data()

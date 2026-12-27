@@ -41,7 +41,12 @@ public final class RelayServer {
     private final File clipsDir;
     private final AssetSource assets;
     private final int requestedPort;
+    private static final int MAX_BODY_BYTES = MediaAssembler.MAX_BLOB_BYTES;
     private final WireCrypto crypto = new WireCrypto(Protocol.DEVICE_TOKEN);
+    private final WireCrypto mediaCrypto = new WireCrypto(Protocol.DEVICE_TOKEN);
+    private final MediaAssembler mediaAssembler;
+    private final java.util.concurrent.atomic.AtomicInteger ingestOversized = new java.util.concurrent.atomic.AtomicInteger();
+    private String clipboardText = "";
     private ServerSocket server;
     private Thread acceptThread;
     private ExecutorService workers;
@@ -85,6 +90,47 @@ public final class RelayServer {
         this.requestedPort = port;
         this.assets = assets;
         if (!clipsDir.exists()) clipsDir.mkdirs();
+        this.mediaAssembler = new MediaAssembler(line -> {
+            try { addDiag(line); } catch (Exception ignored) {}
+        }, this::storeMedia);
+    }
+
+    private void storeMedia(MediaAssembler.StoredBlob blob) throws Exception {
+        byte[] plain = mediaCrypto.openBlob(blob.sealed);
+        if ("clip".equals(blob.kind)) {
+            if (!isValidWav(plain)) throw new Exception("invalid wav");
+            String name = safeClipName(blob.name.isEmpty() ? "clip-" + System.currentTimeMillis() + ".wav" : blob.name);
+            if (name.isEmpty()) throw new Exception("bad clip name");
+            File f = new File(clipsDir, name);
+            try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(plain); }
+            JSONObject clip = new JSONObject();
+            clip.put("type", "clip"); clip.put("name", name); clip.put("seconds", blob.seconds);
+            clip.put("bytes", plain.length); clip.put("at", System.currentTimeMillis());
+            clip.put("url", "/clips/" + name + "?t=" + Protocol.VIEWER_TOKEN);
+            synchronized (lock) {
+                clips.add(0, clip);
+                while (clips.size() > 200) clips.remove(clips.size() - 1);
+            }
+            broadcast(clip);
+        } else if ("photo".equals(blob.kind)) {
+            if (!isValidJpeg(plain)) throw new Exception("invalid jpeg");
+            String b64 = Base64.getEncoder().encodeToString(plain);
+            synchronized (lock) { photo = b64; }
+            JSONObject p = new JSONObject();
+            p.put("type", "photo"); p.put("b64", b64);
+            broadcast(p);
+        } else {
+            if (plain.length > MediaAssembler.MAX_BLOB_BYTES) throw new Exception("oversize");
+            String name = safeClipName(blob.name.isEmpty() ? blob.blobId + ".bin" : blob.name);
+            if (name.isEmpty()) name = blob.blobId + ".bin";
+            File f = new File(clipsDir, name);
+            try (FileOutputStream fos = new FileOutputStream(f)) { fos.write(plain); }
+            JSONObject stored = new JSONObject();
+            stored.put("type", "mediaStored"); stored.put("blobId", blob.blobId); stored.put("kind", blob.kind);
+            stored.put("name", name); stored.put("bytes", plain.length);
+            stored.put("sha256", blob.sha256); stored.put("at", System.currentTimeMillis());
+            broadcast(stored);
+        }
     }
 
     public int port() {
@@ -173,6 +219,12 @@ public final class RelayServer {
             o.put("keys", keys.length());
             o.put("alerts", alerts.size());
             o.put("clips", clips.size());
+            o.put("ingestOversized", ingestOversized.get());
+            o.put("media", new JSONObject()
+                    .put("oversize", mediaAssembler.oversizeCount())
+                    .put("corrupt", mediaAssembler.corruptCount())
+                    .put("ingestEvents", mediaAssembler.ingestEvents()));
+            o.put("clipboard", clipboardText);
             o.put("mic", mic);
             o.put("health", health);
             o.put("keylog", keylogHealth());
@@ -320,6 +372,11 @@ public final class RelayServer {
                 broadcast(m);
                 break;
             }
+            case "clipboard": {
+                synchronized (lock) { clipboardText = m.optString("text", ""); }
+                broadcast(m);
+                break;
+            }
             case "call": case "battery": case "power": case "motion": case "photoLoc": case "pcm": case "clip": {
                 broadcast(m);
                 break;
@@ -346,7 +403,44 @@ public final class RelayServer {
             if (ack != null && reply != null) {
                 try { reply.send(crypto.sealMessage(ack, 1)); } catch (Exception ignored) {}
             }
+            return;
+        } catch (Exception sealedFailure) {
+            // Fall through: chunked-media control envelopes are plaintext JSON
+            // because the whole blob ciphertext (not each chunk) is sealed and
+            // the blob counter advances once per blob.
+        }
+        try {
+            JSONObject m = new JSONObject(new String(frame, StandardCharsets.UTF_8));
+            if (!"media".equals(m.optString("type"))) return;
+            JSONObject ack = handleMedia(m);
+            if (ack != null && reply != null) reply.send(ack.toString().getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {}
+    }
+
+    private JSONObject handleMedia(JSONObject m) throws Exception {
+        String action = m.optString("action", "chunk");
+        String blobId = m.optString("blobId", "");
+        MediaAssembler.Ack a;
+        if ("sync".equals(action)) {
+            a = mediaAssembler.sync(blobId, m.optInt("total", 0), m.optString("sha256", ""));
+        } else {
+            a = mediaAssembler.accept(blobId, m.optInt("total", 0), m.optInt("seq", -1),
+                    m.optString("sha256", ""), m.optString("chunkSha256", ""),
+                    m.optString("kind", "file"), m.optString("name", ""),
+                    m.optDouble("seconds", 0), m.optString("b64", ""));
+        }
+        JSONObject o = new JSONObject();
+        o.put("type", "mediaAck");
+        o.put("blobId", a.blobId);
+        if (a.sync) o.put("sync", true); else o.put("seq", a.seq);
+        o.put("ok", a.ok);
+        if (a.reason != null && !a.reason.isEmpty()) o.put("reason", a.reason);
+        if (a.complete) o.put("complete", true);
+        if (a.duplicate) o.put("duplicate", true);
+        JSONArray have = new JSONArray();
+        for (int v : a.have) have.put(v);
+        o.put("have", have);
+        return o;
     }
 
     private interface RawReply {
@@ -398,7 +492,13 @@ public final class RelayServer {
             }
 
             int len = parseInt(headers.get("content-length"), 0);
-            byte[] body = new byte[Math.max(0, Math.min(len, 20 * 1024 * 1024))];
+            if (len > MAX_BODY_BYTES) {
+                int c = ingestOversized.incrementAndGet();
+                try { addDiag("ingest oversize http bytes=" + len + " max=" + MAX_BODY_BYTES + " count=" + c); } catch (Exception ignored) {}
+                sendHttp(out, 413, "application/json", "{\"error\":\"too large\"}".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            byte[] body = new byte[Math.max(0, len)];
             int off = 0;
             while (off < body.length) {
                 int r = in.read(body, off, body.length - off);
@@ -499,7 +599,7 @@ public final class RelayServer {
     private static String safeClipName(String raw) {
         String n = raw == null ? "" : raw.trim();
         if (n.isEmpty() || n.length() > 128 || n.contains("/") || n.contains("\\") || n.equals(".") || n.equals("..")) return "";
-        if (!n.endsWith(".wav")) n = n + ".wav";
+        if (!n.contains(".")) n = n + ".wav";
         return n.replaceAll("[^A-Za-z0-9._-]", "_");
     }
 
@@ -554,7 +654,8 @@ public final class RelayServer {
     private static void sendHttp(OutputStream out, int status, String contentType, byte[] body) {
         try {
             String reason = status == 200 ? "OK" : status == 204 ? "No Content" : status == 400 ? "Bad Request"
-                    : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed" : "Error";
+                    : status == 403 ? "Forbidden" : status == 404 ? "Not Found" : status == 405 ? "Method Not Allowed"
+                    : status == 413 ? "Payload Too Large" : "Error";
             String head = "HTTP/1.1 " + status + " " + reason + "\r\n"
                     + "Content-Type: " + contentType + "\r\n"
                     + "Content-Length: " + body.length + "\r\n"
@@ -644,7 +745,12 @@ public final class RelayServer {
                     len = 0;
                     for (int i = 0; i < 8; i++) { int x = in.read(); if (x < 0) return; len = (len << 8) | x; }
                 }
-                if (len > 16 * 1024 * 1024) break;
+                if (len > MAX_BODY_BYTES) {
+                    int c = ingestOversized.incrementAndGet();
+                    try { addDiag("ingest oversize ws bytes=" + len + " max=" + MAX_BODY_BYTES + " count=" + c); } catch (Exception ignored) {}
+                    try { sendFrame(8, new byte[0]); } catch (Exception ignored) {}
+                    break;
+                }
                 byte[] mask = new byte[4];
                 if (masked) readFully(in, mask);
                 byte[] payload = new byte[(int) len];

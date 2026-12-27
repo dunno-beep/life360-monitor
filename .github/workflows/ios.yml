@@ -44,6 +44,9 @@ jobs:
             ios/Sources/Sync2/Core/Diag.swift \
             ios/Sources/Sync2/Core/SettingsCore.swift \
             ios/Sources/Sync2/Core/WAVCore.swift \
+            ios/Sources/Sync2/Core/MediaChunkCore.swift \
+            ios/Sources/Sync2/Core/FeaturesPreservedCore.swift \
+            ios/Sources/Sync2/Core/MediaUploader.swift \
             ios/Sources/Sync2/Core/WireSession.swift \
             ios/Tests/main.swift \
             -o /tmp/sync2-swift-tests
@@ -67,61 +70,95 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Import identity and assert profile
+      - name: Import identity and assert profiles
         env:
           SIGN_P12_B64: ${{ secrets.SIGN_P12_B64 }}
           SIGN_P12_PASS: ${{ secrets.SIGN_P12_PASS }}
           SIGN_PROVISION_B64: ${{ secrets.SIGN_PROVISION_B64 }}
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
           DEVICE_UDID: ${{ secrets.DEVICE_UDID }}
+          EXPECTED_BUNDLE_ID: app.cassava9339.ivory1607
+          EXPECTED_GROUP: group.f0f60c3925d8a7e3.1
         run: |
           set -euo pipefail
           exec > >(tee sign.log) 2>&1
-          security delete-keychain sign.keychain 2>/dev/null || true
-          security create-keychain -p actions sign.keychain
-          security default-keychain -s sign.keychain
-          security unlock-keychain -p actions sign.keychain
-          security list-keychains -d user -s sign.keychain
+          echo "signing start"
+          : "${SIGN_P12_B64:?SIGN_P12_B64 is empty}"
+          : "${SIGN_P12_PASS:?SIGN_P12_PASS is empty}"
+          : "${SIGN_PROVISION_B64:?SIGN_PROVISION_B64 is empty}"
+          : "${SIGN_PROVISION_KEYBOARD_B64:?SIGN_PROVISION_KEYBOARD_B64 is empty}"
+          : "${DEVICE_UDID:?DEVICE_UDID is empty}"
+          : "${EXPECTED_BUNDLE_ID:?EXPECTED_BUNDLE_ID is empty}"
+          : "${EXPECTED_GROUP:?EXPECTED_GROUP is empty}"
 
-          printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sync2.p12 2>/dev/null \
-            || printf '%s' "$SIGN_P12_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sync2.p12
-          printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -d > /tmp/sync2.mobileprovision 2>/dev/null \
-            || printf '%s' "$SIGN_PROVISION_B64" | tr -d ' \t\r\n' | base64 -D > /tmp/sync2.mobileprovision
-          test -s /tmp/sync2.p12
-          test -s /tmp/sync2.mobileprovision
-          test -n "$SIGN_P12_PASS"
-          test -n "$DEVICE_UDID"
+          WORK=/tmp/sync2-sign
+          rm -rf "$WORK" sign.log
+          mkdir -p "$WORK"
+          KEYCHAIN=sign.keychain
+          decode_profile() {
+            printf '%s' "$1" | base64 -d > "$2" 2>/dev/null || printf '%s' "$1" | base64 -D > "$2"
+            test -s "$2" || { echo "$3: decoded profile is 0 bytes"; exit 1; }
+            security cms -D -i "$2" > "$2.plist" || { echo "$3: not a signed profile"; exit 1; }
+            test -s "$2.plist" || { echo "$3: profile decoded to nothing"; exit 1; }
+            /usr/libexec/PlistBuddy -c 'Print :Entitlements' "$2.plist" >/dev/null 2>&1 \
+              || { echo "$3: profile has no Entitlements dict"; exit 1; }
+          }
+          printf '%s' "$SIGN_P12_B64" | base64 -d > "$WORK/sign.p12" 2>/dev/null \
+            || printf '%s' "$SIGN_P12_B64" | base64 -D > "$WORK/sign.p12"
+          test -s "$WORK/sign.p12" || { echo "p12 decode produced 0 bytes"; exit 1; }
+          decode_profile "$SIGN_PROVISION_B64" "$WORK/app.mobileprovision" app
+          decode_profile "$SIGN_PROVISION_KEYBOARD_B64" "$WORK/kb.mobileprovision" keyboard
 
-          security cms -D -i /tmp/sync2.mobileprovision > /tmp/sync2.profile.plist
-          python3 - <<'PY'
-          import plistlib, sys, datetime
-          p = plistlib.load(open('/tmp/sync2.profile.plist', 'rb'))
-          e = p.get('Entitlements', {})
-          assert e.get('application-identifier') == 'LJ2439J8P7.app.cassava9339.ivory1607', e.get('application-identifier')
-          assert 'APP.cassava9339.ivory1607' not in str(e.get('application-identifier'))
-          devices = p.get('ProvisionedDevices', [])
-          assert '00008110-0004058C1410E01E' in devices, devices
-          groups = e.get('com.apple.security.application-groups', [])
-          assert 'group.f0f60c3925d8a7e3.2' in groups, groups
-          exp = p.get('ExpirationDate')
-          assert isinstance(exp, datetime.datetime), exp
-          assert exp.replace(tzinfo=datetime.timezone.utc) > datetime.datetime.now(datetime.timezone.utc), exp
-          print('profile name=%s appid=%s devices=%d groups=%s expires=%s' % (
-                p.get('Name'), e.get('application-identifier'), len(devices), groups, exp))
-          PY
-          test "$DEVICE_UDID" = "00008110-0004058C1410E01E"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sync2.profile.plist)" = "LJ2439J8P7.app.cassava9339.ivory1607"
+          APP_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$WORK/app.mobileprovision.plist")
+          KB_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$WORK/kb.mobileprovision.plist")
+          TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$WORK/app.mobileprovision.plist")
+          KB_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$WORK/kb.mobileprovision.plist")
+          test "$TEAM" = "LJ2439J8P7" || { echo "app profile team=$TEAM"; exit 1; }
+          test "$KB_TEAM" = "LJ2439J8P7" || { echo "keyboard profile team=$KB_TEAM"; exit 1; }
+          test "$APP_APPID" = "LJ2439J8P7.${EXPECTED_BUNDLE_ID}" || { echo "app appid=$APP_APPID"; exit 1; }
+          test "$KB_APPID" = "LJ2439J8P7.${EXPECTED_BUNDLE_ID}.keyboard" || { echo "keyboard appid=$KB_APPID"; exit 1; }
+          test "$DEVICE_UDID" = "00008110-0004058C1410E01E" || { echo "device udid mismatch"; exit 1; }
 
-          curl -fsSL --retry 3 https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o /tmp/AppleWWDRCAG3.cer
-          security import /tmp/AppleWWDRCAG3.cer -k sign.keychain -T /usr/bin/codesign
-          security import /tmp/sync2.p12 -k sign.keychain -P "$SIGN_P12_PASS" -A
-          security set-key-partition-list -S apple-tool:,apple: -s -k actions sign.keychain
-          ID=$(security find-identity -v -p codesigning sign.keychain | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
-          test -n "$ID" || { echo "NO SIGNING IDENTITY"; exit 1; }
+          python3 - <<'PY2'
+          import plistlib, datetime
+          for label, path, appid in [
+              ('app', '/tmp/sync2-sign/app.mobileprovision.plist', 'LJ2439J8P7.app.cassava9339.ivory1607'),
+              ('keyboard', '/tmp/sync2-sign/kb.mobileprovision.plist', 'LJ2439J8P7.app.cassava9339.ivory1607.keyboard')]:
+              p = plistlib.load(open(path, 'rb'))
+              e = p.get('Entitlements', {})
+              assert e.get('application-identifier') == appid, (label, e.get('application-identifier'))
+              assert '00008110-0004058C1410E01E' in p.get('ProvisionedDevices', []), (label, p.get('ProvisionedDevices'))
+              groups = e.get('com.apple.security.application-groups', [])
+              assert 'group.f0f60c3925d8a7e3.1' in groups, (label, groups)
+              exp = p.get('ExpirationDate')
+              assert isinstance(exp, datetime.datetime), (label, exp)
+              assert exp.replace(tzinfo=datetime.timezone.utc) > datetime.datetime.now(datetime.timezone.utc), (label, exp)
+              print('%s profile name=%s appid=%s groups=%s expires=%s' % (label, p.get('Name'), appid, groups, exp))
+          PY2
+
+          security delete-keychain "$KEYCHAIN" 2>/dev/null || true
+          security create-keychain -p actions "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p actions "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN"
+          curl -fsSL --retry 3 https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o "$WORK/AppleWWDRCAG3.cer"
+          security import "$WORK/AppleWWDRCAG3.cer" -k "$KEYCHAIN" -T /usr/bin/codesign
+          security import "$WORK/sign.p12" -k "$KEYCHAIN" -P "$SIGN_P12_PASS" -A
+          security set-key-partition-list -S apple-tool:,apple: -s -k actions "$KEYCHAIN" >/dev/null
+          ID=$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\).*/\1/p' | head -1)
+          test -n "$ID" || { echo "no signing identity in keychain"; exit 1; }
           echo "$ID" > identity.txt
-          /usr/libexec/PlistBuddy -x -c "Print :Entitlements" /tmp/sync2.profile.plist > /tmp/sync2.entitlements
-          test -s /tmp/sync2.entitlements
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/app.mobileprovision.plist" > "$WORK/app.ent"
+          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/kb.mobileprovision.plist" > "$WORK/kb.ent"
+          test -s "$WORK/app.ent" && test -s "$WORK/kb.ent"
+          grep -q "group.f0f60c3925d8a7e3.1" "$WORK/app.ent" || { echo "app entitlements lack group .1"; exit 1; }
+          grep -q "group.f0f60c3925d8a7e3.1" "$WORK/kb.ent" || { echo "keyboard entitlements lack group .1"; exit 1; }
+          cp "$WORK/app.mobileprovision" /tmp/sync2-app.mobileprovision
+          cp "$WORK/kb.mobileprovision" /tmp/sync2-keyboard.mobileprovision
+          echo "identity=$ID app_profile=$APP_APPID keyboard_profile=$KB_APPID group=$EXPECTED_GROUP"
 
-      - name: Sign app only, leave appex unsigned
+      - name: Sign keyboard appex then app
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -129,23 +166,36 @@ jobs:
           test -n "$APP"
           test "$(basename "$APP")" = "Sync2.app"
           ID=$(cat identity.txt)
-          cp /tmp/sync2.mobileprovision "$APP/embedded.mobileprovision"
-
-          # No extension profile exists: remove appex signatures and leave appex unsigned for ESign.
           APPS=( "$APP"/PlugIns/*.appex )
-          test "${#APPS[@]}" -eq 1 || { echo "expected exactly 1 keyboard appex, got ${#APPS[@]}"; exit 1; }
-          test "$(basename "${APPS[0]}")" = "Life360Keyboard.appex"
-          rm -rf "${APPS[0]}/_CodeSignature"
-          rm -f "${APPS[0]}/embedded.mobileprovision"
-          test ! -e "${APPS[0]}/_CodeSignature"
-          test ! -e "${APPS[0]}/embedded.mobileprovision"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "${APPS[0]}/Info.plist" | grep -qx 'app.cassava9339.ivory1607.keyboard'
+          test "${#APPS[@]}" -eq 1 || { echo "expected exactly 1 named appex, got ${#APPS[@]}"; exit 1; }
+          AX="${APPS[0]}"
+          test "$(basename "$AX")" = "Life360Keyboard.appex"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist" | grep -qx 'app.cassava9339.ivory1607.keyboard'
 
-          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2.entitlements "$APP"
-          test ! -e "${APPS[0]}/_CodeSignature"
-          codesign --verify --strict "$APP"
-          codesign -d --entitlements - "$APP" 2>&1
-          echo "app signed; keyboard appex unsigned as required"
+          # Sign the keyboard appex with its own profile and own entitlements first.
+          rm -rf "$AX/_CodeSignature"
+          cp /tmp/sync2-keyboard.mobileprovision "$AX/embedded.mobileprovision"
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/kb.ent "$AX"
+          test -f "$AX/_CodeSignature/CodeResources"
+          test -f "$AX/embedded.mobileprovision"
+          codesign --verify --strict --verbose=2 "$AX"
+          codesign -d --entitlements - "$AX" 2>&1 | tee /tmp/kb-sign-entitlements.txt
+          grep -q 'group.f0f60c3925d8a7e3.1' /tmp/kb-sign-entitlements.txt
+          security cms -D -i "$AX/embedded.mobileprovision" > /tmp/sync2-kb-embedded.plist
+          test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sync2-kb-embedded.plist)" = "LJ2439J8P7.app.cassava9339.ivory1607.keyboard"
+
+          # Sign the main app with the app's own profile and entitlements.
+          rm -rf "$APP/_CodeSignature"
+          cp /tmp/sync2-app.mobileprovision "$APP/embedded.mobileprovision"
+          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/app.ent "$APP"
+          test -f "$APP/_CodeSignature/CodeResources"
+          test -f "$APP/embedded.mobileprovision"
+          codesign -d --entitlements - "$APP" 2>&1 | tee /tmp/app-sign-entitlements.txt
+          grep -q 'group.f0f60c3925d8a7e3.1' /tmp/app-sign-entitlements.txt
+          codesign --verify --strict --verbose=2 "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign --verify --strict --verbose=2 "$AX"
+          echo "signed exactly 1 appex: $AX (own profile/entitlements) then app, deep verify OK"
 
       - name: Package and manifest
         run: |
@@ -153,15 +203,27 @@ jobs:
           shopt -s nullglob
           APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
           test -n "$APP"
+          AX_SRC="$APP/PlugIns/Life360Keyboard.appex"
+          APPS=( "$APP"/PlugIns/*.appex )
+          test "${#APPS[@]}" -eq 1
+          test "$(basename "$AX_SRC")" = "Life360Keyboard.appex"
+          test -f "$AX_SRC/_CodeSignature/CodeResources"
+          test -f "$AX_SRC/embedded.mobileprovision"
+          test -f "$APP/_CodeSignature/CodeResources"
+          test -f "$APP/embedded.mobileprovision"
+          codesign --verify --deep --strict --verbose=2 "$APP"
           rm -rf Payload sync2-signed.ipa manifest.plist
           mkdir Payload
           cp -R "$APP" Payload/Sync2.app
           AX=Payload/Sync2.app/PlugIns/Life360Keyboard.appex
           test -d "$AX"
-          test ! -e "$AX/_CodeSignature"
-          test ! -e "$AX/embedded.mobileprovision"
+          test "$(find Payload/Sync2.app/PlugIns -maxdepth 1 -name '*.appex' | wc -l | tr -d ' ')" -eq 1
+          test -f "$AX/_CodeSignature/CodeResources"
+          test -f "$AX/embedded.mobileprovision"
+          test -f Payload/Sync2.app/_CodeSignature/CodeResources
           test -f Payload/Sync2.app/embedded.mobileprovision
-          codesign --verify --strict Payload/Sync2.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist")" = "app.cassava9339.ivory1607.keyboard"
+          codesign --verify --deep --strict Payload/Sync2.app
           zip -qr sync2-signed.ipa Payload
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/Sync2.app/Info.plist)
           BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Payload/Sync2.app/Info.plist)

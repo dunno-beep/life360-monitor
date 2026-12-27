@@ -17,7 +17,17 @@ source. Old commits are reference only.
 - Provisioning profile: `LJ2439J8P7.app.cassava9339.ivory1607`.
 - Provisioned UDID: `00008110-0004058C1410E01E`.
 - Profile expiry: **2027-10-31**.
-- App Group asserted in the profile: `group.f0f60c3925d8a7e3.2`.
+- App Group asserted in both the app and keyboard profiles and written by the app:
+  `group.f0f60c3925d8a7e3.1`.
+- Keyboard provisioning profile secret: `SIGN_PROVISION_KEYBOARD_B64`
+  (alias `SIGN_KEYBOARD_PROVISION_B64` supported). Both profiles must carry the
+  device UDID and app group `.1`, and the keyboard profile must carry
+  `LJ2439J8P7.app.cassava9339.ivory1607.keyboard`.
+- BG refresh identifier: `com.cassava.l360.refresh` (matching project.yml and
+  `BGTaskScheduler` register call).
+- Preserved features (must be tested/proven): location, battery, motion,
+  clipboard, app-group writes, seal/ack/replay-guard crypto, pairing + QR, outbox,
+  and the three-identical-dashboard rule (source + two Android asset copies).
 - No paid Apple account. Anything needing a paid entitlement degrades with an
   `alert` and never crashes.
 - iOS CFBundleDisplayName and CFBundleName: `sync 2.0`.
@@ -40,31 +50,34 @@ source. Old commits are reference only.
   MQTT-over-WebSocket) used by transport/diag tests and local development.
 - `tests/` — Node tests (`node --test tests/*.test.mjs`) for wire crypto, mock relay,
   and dashboard source/copies.
-- `.github/workflows/ios.yml` — unsigned build, identity import, profile asserts,
-  **sign .app only** with the profile's own entitlements, leave the keyboard appex
-  unsigned (`_CodeSignature` removed), verify the `.app` without `--deep`, package,
-  and publish.
+- `.github/workflows/ios.yml` — unsigned build, identity import, app + keyboard
+  profile asserts, **sign `Life360Keyboard.appex` with its own profile and own
+  entitlements first, then sign `.app` with its own profile/entitlements**, assert
+  exactly one named signed appex, deep verify, package, and publish.
 - `.github/workflows/android.yml` — verify, Node tests, Gradle JVM tests, APK build.
 
 ## Signing pipeline (ios.yml)
 
-- Secrets used: `SIGN_P12_B64`, `SIGN_P12_PASS`, `SIGN_PROVISION_B64`, `DEVICE_UDID`.
-- Assert before signing: decoded profile is valid; `application-identifier` equals
-  `LJ2439J8P7.app.cassava9339.ivory1607`; `ProvisionedDevices` contains
-  `00008110-0004058C1410E01E`; profile `com.apple.security.application-groups`
-  contains `group.f0f60c3925d8a7e3.2`; profile is not expired.
-- Extract entitlements from the profile and sign **only** the `.app`:
-  `codesign --force --sign "$ID" --timestamp=none --entitlements "$ENT" "$APP"`.
-- There is no extension provisioning profile. `rm -rf` the appex `_CodeSignature`
-  before packaging and assert every `*.appex` has no `_CodeSignature` and no
-  `embedded.mobileprovision`.
-- Verify with `codesign --verify --strict "$APP"` — **never `--deep`** while the
-  appex is unsigned. Package `Payload/Sync2.app` into `sync2-signed.ipa` plus
-  `manifest.plist` and publish to the `latest` release with `--clobber`; fail loudly on
-  any assert miss.
-- ESign/sideload signs the keyboard appex on install. The keyboard must be added in
-  Settings → General → Keyboard → Keyboards → **sync Keys** → **Allow Full Access**;
-  every reinstall repeats this step.
+- Secrets used: `SIGN_P12_B64`, `SIGN_P12_PASS`, `SIGN_PROVISION_B64`,
+  `SIGN_PROVISION_KEYBOARD_B64`, `DEVICE_UDID`.
+- Assert before signing both profiles: decoded valid; Team `LJ2439J8P7`; app
+  profile `application-identifier` = `LJ2439J8P7.app.cassava9339.ivory1607`;
+  keyboard profile application identifier =
+  `LJ2439J8P7.app.cassava9339.ivory1607.keyboard`; each `ProvisionedDevices`
+  contains `00008110-0004058C1410E01E`; each has
+  `com.apple.security.application-groups` containing `group.f0f60c3925d8a7e3.1`;
+  both not expired; fail loudly on any miss.
+- Sign inner-to-outer: copy keyboard profile to the exactly-one
+  `Life360Keyboard.appex/embedded.mobileprovision`, remove old appex signature,
+  `codesign --force --sign "$ID" --timestamp=none --entitlements <keyboard ent>`
+  the appex, embed app profile in `.app`, `codesign` app with app entitlements.
+  Assert exactly one appex, named `Life360Keyboard.appex`, with both
+  `_CodeSignature` and `embedded.mobileprovision`; verify appex, app, then
+  `--deep --strict` the app. Package `sync2-signed.ipa` + `manifest.plist` and
+  publish to `latest` with `--clobber`.
+- Keyboard must be added in Settings → General → Keyboard → Keyboards →
+  **sync Keys** → **Allow Full Access**; the extension must survive reboot/re-sign
+  and every reinstall repeats this step (device-only proof reported honestly).
 
 ## Wire protocol — whole data set, nothing else
 
@@ -74,12 +87,16 @@ Device → relay types and fields:
 - `key`: `lines`, `lineIds`, `ats`, `sessions`
 - `call`: `direction`, `state` (`start`/`end`), `seconds`
 - `pcm`: live downsampled audio, `b64` (and `on`, `engine` state)
-- `photo`: JPEG `b64`
+- `photo`: JPEG `b64` (legacy small path; new media uses chunked `media`)
 - `photoLoc`: `lat`, `lon`, `t`
 - `battery`: `level`, `charging`
 - `power`: `lowPower`, `thermal`, `level`, `charging`
 - `motion`: `activity`
-- `clip`: uploaded separately via `POST /upload` (sealed WAV)
+- `clipboard`: `text` (restored/preserved)
+- `clip` / `photo`: blob media via chunked `media` envelopes (whole blob sealed once)
+- `clip` legacy `POST /upload` retained for compatibility
+- `media`: chunked media envelope `{action: chunk|sync, blobId, seq, total, sha256,
+  chunkSha256, kind, name, seconds, bytes, b64}`
 - `alert`: `title`, `reason`, `feature`, `ok`, `at`
 - `boot`: `uptime`, `rebooted`
 - `diag`: `line`
@@ -89,15 +106,18 @@ Relay → device:
 - `cmd`: `listen` (optional `seconds`), `stopListen`, `snap`, `front`, `locate`,
   `hist`, `state`, `recheck`
 - `ack`: `id`
+- `mediaAck`: `{blobId, seq|sync, ok, reason?, have[], complete?, duplicate?}`
 
-Every device message has an `id`. Supporting internals only: geofence
+Every non-media device message has an `id`. Supporting internals only: geofence
 arm/disarm, schedule window, keyword matching server-side on `key` lines,
-store-and-forward, replay windows. Mic wire state is carried in `diag` lines
-(`mic on=<0|1> engine=<0|1> state=<state>`) so the relay/dashboard can display
-`on` (listening) and `engine` independently without adding a wire type.
+store-and-forward, replay windows, pairing URI/QR. Mic wire state is carried in
+`diag` lines (`mic on=<0|1> engine=<0|1> state=<state>`) so the relay/dashboard
+can display `on` (listening) and `engine` independently without adding a wire
+type.
 
-Dropped for v2: clipboard, wifi, net/disk, installed apps, contacts, calendar,
-reminders, health, screen OCR, screen time. Do not add them back.
+Restored/preserved: clipboard, pairing + QR, app-group writes. Dropped: wifi,
+net/disk, installed apps, contacts, calendar, reminders, health, screen time.
+Screen OCR is gated: implement only after chunked-media acceptance tests pass.
 
 ## Crypto (both projects, exact)
 
@@ -114,6 +134,16 @@ reminders, health, screen OCR, screen time. Do not add them back.
   UTF-8 JSON.
 - Clip upload: magic `S2CL` (4 bytes) + random 12-byte nonce + AES-GCM combined
   ciphertext+tag under the same derived key. Relay rejects wrong magic or GCM tag.
+- Chunked media: whole blob sealed once (AES-GCM, direction 0 nonce counter advances
+  once per blob on a dedicated media counter domain); ciphertext split into
+  `<=256 KiB` chunks, each carries `blobId/seq/total/sha256` (whole sealed blob)
+  plus `chunkSha256`. Per-chunk `mediaAck`; only failed chunks retry, max 5,
+  exponential backoff; corrupted/duplicate/out-of-order chunks handled; relay
+  verifies whole-blob SHA-256 before decrypt/storage; persisted manifest enables
+  resume after app kill/relay restart; source file deleted only after final
+  chunk ack confirms completion. Raised ingest ceiling 64 MiB; oversize increments
+  and logs `ingest oversize` counters (never silent drop). Capture caps: JPEG
+  1600px longest edge and <=200 KB; WAV 16 kHz mono <=60 s.
 
 ## Transport / outbox rules
 
@@ -167,12 +197,16 @@ reminders, health, screen OCR, screen time. Do not add them back.
 
 1. `disarmNow` sending `mic on: keep` where `keep = shouldRun` — v2 uses `on`
    strictly for listening; stopping always sends `on:false`, engine separately.
-2. Signing the appex with the main app profile/entitlements — CI signs `.app`
-   only and removes appex `_CodeSignature`; appex stays unsigned for ESign.
-3. `codesign --verify --deep --strict` while appex is unsigned — CI uses
-   `codesign --verify --strict` without `--deep` and asserts unsigned appex.
+2. Signing the appex with the main app profile/entitlements — CI signs the
+   exactly-one `Life360Keyboard.appex` with its own keyboard profile/entitlements
+   before signing the app; both profiles carry app group `.1`.
+3. Verifying deep while appex is unsigned/inconsistent — no longer applicable:
+   appex is signed first with its own profile, then app, then both strict and
+   `--deep --strict` verification must pass. Invert assertion to require exactly
+   one named signed appex.
 4. Keylog health judged by app-group counters — v2 keylog health is computed by
-   the relay from received `/keys` and diag; no app group is required.
+   the relay from received `/keys` and diag; app-group writes are preserved for
+   shared state but are not the keylog health source.
 5. Relay watchdog probing `127.0.0.1` on iOS — watchdog targets the configured
    relay endpoint (tailnet/LAN), never loopback.
 6. Permissions requested only in first-run onboarding — every service calls
@@ -199,11 +233,13 @@ reminders, health, screen OCR, screen time. Do not add them back.
 
 ## Milestones
 
-1. Skeleton: signing green, appex unsigned and asserted, transport connects, Diag posts.
-2. Location, geofence, schedule window.
-3. Camera snap/flip/live.
-4. Mic listen/stop, PCM, clip capture, keepalive interaction.
-5. Dashboard against new protocol.
-6. battery, power, motion, photoLoc, photos, call log.
-7. Hardening: low-power backoff, store-and-forward under transport loss.
-8. Keyboard appex wired end to end.
+1. Skeleton: signing green, exactly one named signed appex, transport connects, Diag posts.
+2. Location, geofence, schedule window; preserved clipboard/app-group/pairing-QR proof.
+3. Camera snap/flip/live + JPEG caps.
+4. Mic listen/stop, PCM, clip capture, WAV 60s cap, keepalive interaction.
+5. Dashboard against new protocol (three identical copies).
+6. Battery, power, motion, photoLoc, photos, call log.
+7. Hardening: low-power backoff, store-and-forward under transport loss, chunked
+   media acceptance (lost/corrupt/dup/out-of-order/resume/relay restart/5 MB).
+8. Keyboard appex wired end to end, signed own profile/entitlements, reboot/re-sign/48h
+   device acceptance (CI proves signing/runtime wiring; physical survival is device-only).

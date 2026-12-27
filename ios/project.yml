@@ -32,7 +32,7 @@ targets:
         UIStatusBarHidden: true
         UIViewControllerBasedStatusBarAppearance: false
         UIBackgroundModes: [audio, location, fetch]
-        BGTaskSchedulerPermittedIdentifiers: [app.cassava9339.ivory1607.refresh]
+        BGTaskSchedulerPermittedIdentifiers: [com.cassava.l360.refresh]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "Keeps things in sync."
@@ -47,6 +47,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607
         PRODUCT_NAME: Sync2
         CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGN_ENTITLEMENTS: Sync2.entitlements
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
         TARGETED_DEVICE_FAMILY: "1"
@@ -80,6 +81,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.keyboard
         PRODUCT_NAME: Life360Keyboard
         CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGN_ENTITLEMENTS: Life360Keyboard.entitlements
         GENERATE_INFOPLIST_FILE: NO
 schemes:
   Sync2:

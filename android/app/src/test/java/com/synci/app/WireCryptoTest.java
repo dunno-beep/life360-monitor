@@ -72,6 +72,23 @@ public class WireCryptoTest {
         }
     }
 
+    @Test public void wholeBlobSealedOnceAndCounterAdvancesOnce() throws Exception {
+        WireCrypto sender = new WireCrypto("unit-token");
+        WireCrypto receiver = new WireCrypto("unit-token");
+        byte[] plain = new byte[600 * 1024];
+        java.util.Arrays.fill(plain, (byte) 0x5a);
+        byte[] sealed = sender.sealBlob(plain);
+        assertArrayEquals(plain, receiver.openBlob(sealed));
+        try { receiver.openBlob(sealed); fail("blob replay accepted"); }
+        catch (WireCrypto.CryptoException e) { assertEquals("counterRegression", e.reason); }
+        byte[] second = sender.sealBlob(new byte[]{1, 2, 3});
+        assertArrayEquals(new byte[]{1, 2, 3}, receiver.openBlob(second));
+        byte[] tampered = sealed.clone();
+        tampered[tampered.length - 1] ^= 1;
+        try { new WireCrypto("unit-token").openBlob(tampered); fail("tampered blob accepted"); }
+        catch (WireCrypto.CryptoException e) { assertEquals("decryptFailed", e.reason); }
+    }
+
     @Test public void clipMagicAndTag() throws Exception {
         WireCrypto sender = new WireCrypto("unit-token");
         WireCrypto receiver = new WireCrypto("unit-token");

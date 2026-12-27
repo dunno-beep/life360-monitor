@@ -116,6 +116,53 @@ public final class WireCrypto {
         }
     }
 
+    // Whole blob sealed once; the direction-0 counter increments exactly once per blob.
+    public byte[] sealBlob(byte[] plain) throws CryptoException {
+        try {
+            long counter;
+            synchronized (this) {
+                counter = next[0] == Long.MAX_VALUE ? Long.MAX_VALUE : next[0] + 1;
+                next[0] = counter;
+            }
+            byte[] nonce = nonce(0, counter);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            byte[] ct = c.doFinal(plain);
+            ByteBuffer out = ByteBuffer.allocate(12 + ct.length);
+            out.put(nonce).put(ct);
+            return out.array();
+        } catch (Exception e) {
+            throw new CryptoException("sealBlob failed");
+        }
+    }
+
+    public byte[] openBlob(byte[] sealed) throws CryptoException {
+        if (sealed == null || sealed.length < 12 + 16) throw new CryptoException("malformed");
+        try {
+            byte[] nonce = Arrays.copyOfRange(sealed, 0, 12);
+            ByteBuffer nb = ByteBuffer.wrap(nonce);
+            long tagged = nb.getLong();
+            int dir = (int) ((tagged >>> 63) & 1);
+            long counter = tagged & 0x7fffffffffffffffL;
+            if (nb.getInt() != 0) throw new CryptoException("malformed");
+            if (dir != 0) throw new CryptoException("badDirection");
+            synchronized (this) {
+                if (counter <= high[0]) throw new CryptoException("counterRegression");
+            }
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+            byte[] plain;
+            try { plain = c.doFinal(sealed, 12, sealed.length - 12); }
+            catch (Exception e) { throw new CryptoException("decryptFailed"); }
+            synchronized (this) { high[0] = Math.max(high[0], counter); }
+            return plain;
+        } catch (CryptoException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new CryptoException("decryptFailed");
+        }
+    }
+
     public byte[] sealClip(byte[] wav) throws CryptoException {
         try {
             byte[] nonce = new byte[12];

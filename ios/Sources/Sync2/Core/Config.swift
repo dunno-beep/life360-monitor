@@ -11,10 +11,10 @@ enum AppConfig {
     static let defaultTailnetHost = "100.94.117.23"
     static let wsPath = "/ws"
     static let mqttPath = "/mqtt"
-    static let appGroup = "group.f0f60c3925d8a7e3.2"
+    static let appGroup = "group.f0f60c3925d8a7e3.1"
     static let bundleId = "app.cassava9339.ivory1607"
     static let keyboardBundleId = "app.cassava9339.ivory1607.keyboard"
-    static let refreshTaskId = "app.cassava9339.ivory1607.refresh"
+    static let refreshTaskId = "com.cassava.l360.refresh"
 
     static var tailnetHost: String {
         clean(UserDefaults.standard.string(forKey: "sync2.tailnetHost")) ?? defaultTailnetHost

@@ -159,6 +159,36 @@ final class WireCrypto {
         return obj
     }
 
+    // Whole media blob: counter increments exactly once per blob. The returned
+    // sealed bytes (nonce || ciphertext || tag) are what gets chunked by MediaChunkCore.
+    func sealBlob(_ plain: Data, store: CryptoStateStore) throws -> Data {
+        let counter = store.takeCounter(direction: 0)
+        let nonceData = Self.nonce(direction: 0, counter: counter)
+        guard let nonce = try? AES.GCM.Nonce(data: nonceData) else { throw WireCryptoError.malformed }
+        let box = try AES.GCM.seal(plain, using: key, nonce: nonce)
+        var out = Data(nonceData)
+        out.append(box.ciphertext)
+        out.append(box.tag)
+        return out
+    }
+
+    func openBlob(_ sealed: Data, store: CryptoStateStore) throws -> Data {
+        guard sealed.count >= 12 + 16 else { throw WireCryptoError.malformed }
+        let nonceData = sealed.prefix(12)
+        let parsed = try Self.parseNonce(Data(nonceData))
+        guard parsed.direction == 0 else { throw WireCryptoError.badDirection }
+        guard parsed.counter > store.highWater(direction: 0) else { throw WireCryptoError.counterRegression }
+        guard let nonce = try? AES.GCM.Nonce(data: Data(nonceData)) else { throw WireCryptoError.malformed }
+        let ct = sealed.subdata(in: 12..<(sealed.count - 16))
+        let tag = sealed.subdata(in: (sealed.count - 16)..<sealed.count)
+        let box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ct, tag: tag)
+        let plain: Data
+        do { plain = try AES.GCM.open(box, using: key) }
+        catch { throw WireCryptoError.decryptFailed }
+        store.setHighWater(direction: 0, parsed.counter)
+        return plain
+    }
+
     func sealClip(_ wav: Data) throws -> Data {
         var rng = SystemRandomNumberGenerator()
         let nonceBytes = Data((0..<12).map { _ in UInt8.random(in: 0...255, using: &rng) })

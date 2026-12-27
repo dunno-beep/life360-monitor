@@ -6,6 +6,7 @@ final class WireSession {
     let store: CryptoStateStore
     let outbox: OutboxCore
     var onCommand: (([String: Any]) -> Void)?
+    var onMediaAck: (([String: Any]) -> Void)?
     var onTransport: ((TransportKind, Bool) -> Void)?
 
     private let q = DispatchQueue(label: "sync2.wire")
@@ -64,6 +65,19 @@ final class WireSession {
                 Diag.shared.log("wire ephemeral failed: \(error)")
             }
         }
+    }
+
+    var isTransportUp: Bool { transport.isUp }
+
+    // Plaintext control envelope for chunked media. The blob ciphertext inside
+    // each chunk is already sealed; the counter advances once per whole blob.
+    func sendPlainJSON(_ object: [String: Any]) -> Bool {
+        guard transport.isUp, JSONSerialization.isValidJSONObject(object),
+              let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
+            return false
+        }
+        transport.send(data)
+        return true
     }
 
     private func parse(_ line: String) -> [String: Any]? {
@@ -160,6 +174,12 @@ final class WireSession {
                 let cmd = obj
                 DispatchQueue.main.async { self.onCommand?(cmd) }
             } catch {
+                if let any = try? JSONSerialization.jsonObject(with: data),
+                   let plain = any as? [String: Any],
+                   (plain["type"] as? String) == "mediaAck" {
+                    self.onMediaAck?(plain)
+                    return
+                }
                 Diag.shared.log("wire reject: \(error)")
             }
         }

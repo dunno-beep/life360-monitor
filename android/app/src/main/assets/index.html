@@ -49,6 +49,7 @@ input,select{background:#0c141d;color:var(--text);border:1px solid var(--line);b
     <div class="card"><div class="row"><b>Status</b><span id="bootInfo" class="muted">boot -</span><span class="grow"></span><span id="healthLine" class="muted">health -</span></div><div id="diagTail"><pre>no diag yet</pre></div></div>
     <div class="card"><b>Location</b><div id="locBox" class="muted">no fix yet</div><div id="locTrail" class="muted"></div></div>
     <div class="card"><b>Latest photo</b><div><img id="photo" alt="photo" style="max-width:100%;max-height:280px;display:none;border-radius:6px"></div><span id="photoMeta" class="muted">no photo yet</span></div>
+    <div class="card"><b>Clipboard</b><div id="clipboardBox" class="muted">nothing yet</div></div>
     <div class="card"><b>Recent keylog</b><div id="liveKeys" class="muted">nothing yet</div></div>
   </section>
   <section id="pane-keylog" class="pane"><div class="card"><div class="row"><b>Keylog</b><span id="keyCount" class="muted">0</span></div><div id="keylist"></div></div></section>
@@ -81,7 +82,7 @@ function mergeAlerts(prev, incoming) {
   return out.slice(0, 200);
 }
 /* testable-end */
-var state = { keys: [], keyIds: new Set(), alerts: [], clips: [], diag: [], loc: null, trail: [], boot: null, health: null, token: 'a16f5ddfad9572dde90235653d5279015f68b70a507a9096' };
+var state = { keys: [], keyIds: new Set(), alerts: [], clips: [], diag: [], loc: null, trail: [], boot: null, health: null, clipboard: '', mediaStored: [], token: 'a16f5ddfad9572dde90235653d5279015f68b70a507a9096' };
 var ws = null, wsRetry = 0, wsTimer = null, lastMsgAt = 0;
 
 function $(id) { return document.getElementById(id); }
@@ -172,6 +173,15 @@ function handleMessage(m) {
     if (state.keys.length > 2000) state.keys.length = 2000;
     renderKeylog(); idbSet('keys', state.keys.slice(0, 1000));
   }
+  else if (t === 'clipboard') {
+    state.clipboard = String(m.text || '');
+    $('clipboardBox').textContent = state.clipboard || 'nothing yet';
+    idbSet('clipboard', state.clipboard);
+  }
+  else if (t === 'mediaStored') {
+    state.mediaStored.unshift(m);
+    if (state.mediaStored.length > 100) state.mediaStored.pop();
+  }
   else if (t === 'alert') {
     state.alerts = mergeAlerts(state.alerts, [m]);
     renderAlerts(); idbSet('alerts', state.alerts);
@@ -194,6 +204,7 @@ function handleMessage(m) {
     if (Array.isArray(m.alerts)) state.alerts = mergeAlerts(state.alerts, m.alerts);
     if (Array.isArray(m.clips)) { m.clips.forEach(function (c) { if (!state.clips.some(function (x) { return x.name === c.name; })) state.clips.push(c); }); state.clips.sort(function (a, b) { return Number(b.at || 0) - Number(a.at || 0); }); }
     if (m.gps) { state.loc = m.gps; renderLive(); }
+    if (m.clipboard) { state.clipboard = String(m.clipboard); $('clipboardBox').textContent = state.clipboard; }
     if (m.photo) { $('photo').src = 'data:image/jpeg;base64,' + m.photo; $('photo').style.display = 'block'; }
     renderKeylog(); renderAlerts(); renderClips();
   }
@@ -293,11 +304,12 @@ $('stopBtn').onclick = function () { send({ id: 'ui-stop-' + Date.now(), type: '
 $('snapBtn').onclick = function () { send({ id: 'ui-snap-' + Date.now(), type: 'cmd', cmd: 'snap' }); };
 $('frontBtn').onclick = function () { send({ id: 'ui-front-' + Date.now(), type: 'cmd', cmd: 'front' }); };
 $('locateBtn').onclick = function () { send({ id: 'ui-locate-' + Date.now(), type: 'cmd', cmd: 'locate' }); };
-Promise.all([idbGet('keys'), idbGet('alerts'), idbGet('clips'), idbGet('loc')]).then(function (vals) {
+Promise.all([idbGet('keys'), idbGet('alerts'), idbGet('clips'), idbGet('loc'), idbGet('clipboard')]).then(function (vals) {
   if (Array.isArray(vals[0])) { vals[0].forEach(function (k) { state.keyIds.add(k.id); }); state.keys = vals[0]; }
   if (Array.isArray(vals[1])) state.alerts = vals[1];
   if (Array.isArray(vals[2])) state.clips = vals[2];
   if (vals[3]) state.loc = vals[3];
+  if (vals[4]) { state.clipboard = String(vals[4]); $('clipboardBox').textContent = state.clipboard; }
   renderKeylog(); renderAlerts(); renderClips(); renderLive();
 });
 connectWS();
