@@ -91,7 +91,8 @@ ck "no print in iOS sources" "! grep -R -qE '(^|[^A-Za-z_.])print\\(' ios/Source
 ck "no settings UI on launch" "grep -Fq 'private var showSettings = false' ios/Sources/Sync2/App/Sync2App.swift"
 ck "launch asset black" "grep -Fq '\"red\" : \"0.000\"' ios/Resources/Assets.xcassets/LaunchBackground.colorset/Contents.json"
 ck "launch screen color" "grep -Fq 'UIColorName: LaunchBackground' ios/project.yml"
-ck "no app icon asset" "[ ! -e ios/Resources/Assets.xcassets/AppIcon.appiconset ]"\nhas "no app icon setting" ios/project.yml 'ASSETCATALOG_COMPILER_APPICON_NAME: ""'
+ck "no app icon asset" "[ ! -e ios/Resources/Assets.xcassets/AppIcon.appiconset ]"
+has "no app icon setting" ios/project.yml 'ASSETCATALOG_COMPILER_APPICON_NAME: ""'
 
 # ---- ios signing pipeline ----
 for s in SIGN_P12_B64 SIGN_P12_PASS SIGN_PROVISION_B64 DEVICE_UDID \
