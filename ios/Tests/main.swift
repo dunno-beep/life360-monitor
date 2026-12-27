@@ -165,7 +165,8 @@ expect(media.chunks.allSatisfy { $0.chunkSha256 == MediaChunkCore.sha256Hex($0.d
 expect(media.chunks.reduce(Data()) { $0 + $1.data } == sealedBlob, "chunk reassembly equals sealed blob")
 expect(blobCryptoStore.highWater(direction: 0) == 1, "chunking does not increment blob counter")
 let retryPolicy = MediaRetryPolicy()
-expect(retryPolicy.delay(afterFailure: 1) == 0.5 && retryPolicy.delay(afterFailure: 4) == 8, "media retry backoff")
+expect(retryPolicy.delay(afterFailure: 1) == 0.5 && retryPolicy.delay(afterFailure: 2) == 1
+    && retryPolicy.delay(afterFailure: 3) == 2 && retryPolicy.delay(afterFailure: 4) == 4, "media retry backoff")
 expect(retryPolicy.delay(afterFailure: 5) == nil, "media retry max 5")
 let mediaDir = FileManager.default.temporaryDirectory.appendingPathComponent("sync2-media-test-\(UUID().uuidString)")
 let manifestStore = MediaManifestStore(dir: mediaDir)
