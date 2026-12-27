@@ -10,5 +10,6 @@ class BootReceiver : BroadcastReceiver() {
         if (a != Intent.ACTION_BOOT_COMPLETED &&
             a != Intent.ACTION_MY_PACKAGE_REPLACED) return
         try { RelayService.start(ctx.applicationContext) } catch (e: Exception) { }
+        RelayWatchdog.schedule(ctx.applicationContext)
     }
 }

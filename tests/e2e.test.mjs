@@ -155,6 +155,49 @@ test('encrypted iPhone/viewer simulation persists keys, photo, history, clips, c
     await sendFromPhone({ type: 'keys', lines: ['password hunter2', 'bank code 1234'] });
     await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lines.includes('password hunter2')), 'key event');
 
+    // Keyboard extension path: direct /keys POST with Authorization Bearer only, stable line ids and timestamps.
+    const keyBody = JSON.stringify({
+      id: 'kb-ext-batch-1',
+      lines: ['h', '⌫', 'ello'],
+      lineIds: ['kb-ext-1', 'kb-ext-2', 'kb-ext-3'],
+      ats: [1700000000.1, 1700000000.2, 1700000000.3],
+      sessions: ['s0', 's0', 's0']
+    });
+    const kr1 = await fetch(`http://127.0.0.1:${relay.port}/keys`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + DEVICE, 'Content-Type': 'application/json' }, body: keyBody
+    });
+    assert.equal(kr1.status, 200);
+    const keyMsg = await waitFor(() => viewer.messages.find(m => m.type === 'keys' && m.lineIds && m.lineIds.includes('kb-ext-2')), 'keyboard extension /keys broadcast');
+    assert.deepEqual(keyMsg.lines, ['h', '⌫', 'ello']);
+    assert.deepEqual(keyMsg.sessions, ['s0', 's0', 's0']);
+    const kr2 = await fetch(`http://127.0.0.1:${relay.port}/keys`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + DEVICE, 'Content-Type': 'application/json' }, body: keyBody
+    });
+    assert.equal(kr2.status, 200);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.messages.filter(m => m.type === 'keys' && m.lineIds && m.lineIds.includes('kb-ext-2')).length, 1, 'keyboard retry deduped');
+
+    // Keylog health beacons arrive over Bearer-only /diag and settle to ok after a 200 flush.
+    async function postDiag(line) {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/diag`, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + DEVICE, 'Content-Type': 'application/json' }, body: JSON.stringify({ line })
+      });
+      assert.equal(r.status, 200);
+    }
+    async function keylogState() {
+      const r = await fetch(`http://127.0.0.1:${relay.port}/health`, { headers: { Authorization: 'Bearer ' + VIEWER } });
+      return (await r.json()).keylog;
+    }
+    await postDiag('kb up host=iphone-test full=true');
+    assert.equal((await keylogState()).state, 'no inserts');
+    await postDiag('kb insert n=1');
+    await postDiag('kb flush 200');
+    const kh = await keylogState();
+    assert.equal(kh.state, 'ok');
+    assert.equal(kh.inserts, 1);
+    assert.equal(kh.lastStatus, 200);
+    assert.equal(kh.host, 'iphone-test');
+
     await sendFromPhone({ type: 'hist', rows: [{ type: 'loc', t: 111, lat: 1.25, lng: 3.5 }, { type: 'motion', t: 112 }] });
     await waitFor(() => viewer.messages.find(m => m.type === 'hist' && m.rows.length === 2), 'history event');
 

@@ -7,6 +7,7 @@ final class KeyboardViewController: UIInputViewController {
     private let pendingIdsKey = "kb_pending_ids"
     private let ringCap = 200
     private var pendingRetry = false
+    private var textChangeEvents = 0
     private lazy var core: KeyboardLogCore = {
         let d = UserDefaults.standard
         if let json = d.string(forKey: pendingKey), KeyboardLogCore.decodePending(json) != nil {
@@ -141,8 +142,9 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     func insertText(_ text: String) {
+        let before = textChangeEvents
         textDocumentProxy.insertText(text)
-        captureCurrent(edit: .insert(text))
+        if textChangeEvents == before { captureCurrent(edit: .insert(text)) }
         if shifted {
             shifted = false
             UserDefaults.standard.set(false, forKey: "kb_shifted")
@@ -151,11 +153,13 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     func deleteBackward() {
+        let before = textChangeEvents
         textDocumentProxy.deleteBackward()
-        captureCurrent(edit: .delete)
+        if textChangeEvents == before { captureCurrent(edit: .delete) }
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
+        textChangeEvents += 1
         captureCurrent(edit: nil)
     }
 
@@ -247,6 +251,7 @@ final class KeyboardViewController: UIInputViewController {
                     }
                     self.pendingRetry = false
                     self.note("kb_flush_ok", self.store.integer(forKey: "kb_flush_ok") + 1)
+                    self.beacon("kb flush 200")
                     self.retryDelay = 10
                     self.savePending()
                     if self.core.hasPending { self.flush() }

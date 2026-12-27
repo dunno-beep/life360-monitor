@@ -50,6 +50,10 @@ struct Life360App: App {
         if !ok { NSLog("BGTask register FAILED for %@", Life360App.refreshID) }
         Settings.shared.load()
         Onboarding.shared.boot()
+        MonitorEngine.shared.boot()
+        Modules.shared.boot()
+        LocWatch.shared.boot()
+        MicGate.shared.apply()
         Updater.check(force: false)
         Self.scheduleRefresh()
     }
@@ -80,18 +84,9 @@ struct Life360App: App {
             }
             .statusBarHidden(true)
             .onAppear {
-                Task {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
-                    await Onboarding.shared.waitUntilReady()
-                    await MainActor.run {
-                        MonitorEngine.shared.boot()
-                        Modules.shared.boot()
-                        LocWatch.shared.boot()
-                        MicGate.shared.apply()
-                        Updater.openPending()
-                        PermissionsHealth.check()
-                    }
-                }
+                Updater.openPending()
+                PermissionsHealth.check()
+                Outbox.shared.flush()
             }
             .sheet(isPresented: $showDiag) { DiagView() }
             .sheet(isPresented: $showPair) { PairingView() }
@@ -383,13 +378,13 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         loc.delegate = self
         if bootTask == nil {
             bootTask = Task {
-                if !Config.hasStoredCredential && !hasRun { await runOnce() }
+                if !hasRun { await runOnce() }
             }
         }
     }
 
     func waitUntilReady() async {
-        if let t = bootTask { await t.value }
+        _ = bootTask
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -399,18 +394,52 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         }
     }
 
+    private func bounded(_ seconds: Double, _ start: @escaping (@escaping () -> Void) -> Void) async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let lock = NSLock()
+            var done = false
+            let finish: () -> Void = {
+                lock.lock()
+                if done { lock.unlock(); return }
+                done = true
+                lock.unlock()
+                c.resume()
+            }
+            start(finish)
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { finish() }
+        }
+    }
+
     private func runOnce() async {
         await requestWhenInUse()
         await requestAlways()
+        await bounded(15) { done in AVCaptureDevice.requestAccess(for: .video) { _ in done() } }
+        await bounded(15) { done in AVCaptureDevice.requestAccess(for: .audio) { _ in done() } }
         await notifications()
-        await motion()
-        await contacts()
-        await calendar()
-        await photos()
-        await health()
+        await bounded(8) { done in self.motionRequest { done() } }
+        await bounded(15) { done in CNContactStore().requestAccess(for: .contacts) { _, _ in done() } }
+        await bounded(15) { done in EKEventStore().requestFullAccessToEvents { _, _ in done() } }
+        await bounded(15) { done in PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in done() } }
+        await bounded(15) { done in self.healthRequest { done() } }
         hasRun = true
         ranOnboarding = true
         Relay.shared.sendJSON(["type": "onboarded", "at": Date().timeIntervalSince1970])
+    }
+
+    private func motionRequest(_ done: @escaping () -> Void) {
+        guard CMMotionActivityManager.isActivityAvailable() else { done(); return }
+        CMMotionActivityManager().queryActivityStarting(from: Date().addingTimeInterval(-60),
+                                                        to: Date(), to: .main) { _, _ in done() }
+    }
+
+    private func healthRequest(_ done: @escaping () -> Void) {
+        guard HKHealthStore.isHealthDataAvailable() else { done(); return }
+        let types: Set<HKObjectType> = [
+            HKQuantityType(.stepCount), HKQuantityType(.heartRate),
+            HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.oxygenSaturation), HKQuantityType(.bodyMass)
+        ]
+        HKHealthStore().requestAuthorization(toShare: [], read: types) { _, _ in done() }
     }
 
     func reassert() async { HealthMon.sweep() }
@@ -445,6 +474,11 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         await withCheckedContinuation { c in
             locWait = c
             loc.requestWhenInUseAuthorization()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                guard let self, let waiting = self.locWait else { return }
+                self.locWait = nil
+                waiting.resume()
+            }
         }
     }
 
@@ -454,44 +488,17 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
         await withCheckedContinuation { c in
             locWait = c
             loc.requestAlwaysAuthorization()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                guard let self, let waiting = self.locWait else { return }
+                self.locWait = nil
+                waiting.resume()
+            }
         }
     }
 
     private func notifications() async {
-        await withCheckedContinuation { c in
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in c.resume() }
-        }
-    }
-
-    private func motion() async {
-        guard CMMotionActivityManager.isActivityAvailable() else { return }
-        await withCheckedContinuation { c in
-            CMMotionActivityManager().queryActivityStarting(from: Date().addingTimeInterval(-60),
-                                                            to: Date(), to: .main) { _, _ in c.resume() }
-        }
-    }
-
-    private func contacts() async {
-        await withCheckedContinuation { c in CNContactStore().requestAccess(for: .contacts) { _, _ in c.resume() } }
-    }
-
-    private func calendar() async {
-        await withCheckedContinuation { c in EKEventStore().requestFullAccessToEvents { _, _ in c.resume() } }
-    }
-
-    private func photos() async {
-        await withCheckedContinuation { c in PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in c.resume() } }
-    }
-
-    private func health() async {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
-        let types: Set<HKObjectType> = [
-            HKQuantityType(.stepCount), HKQuantityType(.heartRate),
-            HKQuantityType(.distanceWalkingRunning), HKQuantityType(.activeEnergyBurned),
-            HKQuantityType(.oxygenSaturation), HKQuantityType(.bodyMass)
-        ]
-        await withCheckedContinuation { c in
-            HKHealthStore().requestAuthorization(toShare: [], read: types) { _, _ in c.resume() }
+        await bounded(15) { done in
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in done() }
         }
     }
 }

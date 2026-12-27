@@ -71,6 +71,7 @@ final class MicGate {
     func listen(seconds: Double? = nil, tag: String = "") {
         listening = true
         manualStop = false
+        Clips.shared.force = true
         Clips.shared.newSession(prefix: tag)
         MonitorEngine.shared.setMic(true)
         Relay.shared.sendJSON(["type": "mic", "on": true])
@@ -156,6 +157,7 @@ final class Clips {
     private var sessionSeconds = 0.0
     private var enabled = true
     private var framesWritten = 0
+    private var peakLevel: Int16 = 0
     private let uploadLock = NSLock()
     private var uploading = Set<String>()
     private var recovered = Set<String>()
@@ -208,7 +210,7 @@ final class Clips {
     }
 
     func feed(_ buf: AVAudioPCMBuffer, speech: Bool) {
-        guard enabled, let copy = buf.copy() as? AVAudioPCMBuffer else { return }
+        guard enabled || force, let copy = buf.copy() as? AVAudioPCMBuffer else { return }
         q.async {
             guard let small = self.down.process(copy),
                   let work = small.copy() as? AVAudioPCMBuffer else { return }
@@ -383,7 +385,7 @@ final class Clips {
             if session.hasPrefix("locgap-") || session.hasPrefix("net-") { Diag.log("loc burst drop reason=open") }
             return
         }
-        file = f; url = u; started = Date(); framesWritten = 0
+        file = f; url = u; started = Date(); framesWritten = 0; peakLevel = 0
         if preRoll {
             preroll.forEach { b in
                 if let p = pcm16(b) {
@@ -396,6 +398,14 @@ final class Clips {
     private func append(_ b: AVAudioPCMBuffer) {
         if file == nil { begin(preRoll: false) }
         if let p = pcm16(b), let f = file {
+            if let samples = p.int16ChannelData?[0] {
+                let count = Int(p.frameLength)
+                for i in 0..<count {
+                    let v = samples[i]
+                    let mag = v == Int16.min ? Int16.max : abs(v)
+                    if mag > peakLevel { peakLevel = mag }
+                }
+            }
             do { try f.write(from: p); framesWritten += Int(p.frameLength) }
             catch {
                 HealthMon.fail(.clipCapture, "Clip write failed")
@@ -418,15 +428,16 @@ final class Clips {
         let locBurst = session.hasPrefix("locgap-") || session.hasPrefix("net-")
         let wall = Date().timeIntervalSince(s)
         let count = framesWritten
+        let peak = Int(peakLevel)
         let need = Int(Settings.shared.clipMinSeconds * 16000)
         closeWriter()
         // AVAudioFile.close() is unavailable before iOS 18; deinit finalizes the RIFF header.
         Thread.sleep(forTimeInterval: 0.05)
-        url = nil; started = nil; framesWritten = 0
+        url = nil; started = nil; framesWritten = 0; peakLevel = 0
         let data = try? Data(contentsOf: u)
         let wavOk = data.map(MediaValidation.isWAV) ?? false
         guard count >= need, let d = data, wavOk else {
-            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) dur=\(String(format: "%.2f", wall))")
+            Diag.log("clip drop frames=\(count) need=\(need) wav=\(wavOk) peak=\(peak) dur=\(String(format: "%.2f", wall))")
             if locBurst {
                 let reason = count == 0 ? "empty" : (!wavOk ? "invalid" : "short")
                 Diag.log("loc burst drop reason=\(reason)")
@@ -435,8 +446,15 @@ final class Clips {
             if count == 0 { HealthMon.fail(.clipCapture, "Empty clip discarded") }
             return
         }
+        guard peak > 0 else {
+            Diag.log("clip silent frames=\(count) bytes=\(d.count) dur=\(String(format: "%.2f", wall))")
+            if locBurst { Diag.log("loc burst drop reason=silent") }
+            try? FileManager.default.removeItem(at: u)
+            HealthMon.fail(.clipCapture, "Clip was silent - no audio captured")
+            return
+        }
         let dur = Double(count) / 16_000.0
-        Diag.log("clip end frames=\(count) bytes=\(d.count) dur=\(String(format: "%.2f", dur))")
+        Diag.log("clip end frames=\(count) bytes=\(d.count) peak=\(peak) dur=\(String(format: "%.2f", dur))")
         if locBurst { Diag.log("loc burst done dur=\(Int(dur * 1000)) bytes=\(d.count)") }
         recordSession(dur)
         upload(u, seconds: dur)
@@ -515,6 +533,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private var micStartToken = 0
     private var micRetries = 0
     private var micStarting = false
+    private var micTapRetries = 0
+    private var activeCallHold: Bool? = nil
     private let photoOut = AVCapturePhotoOutput()
     private var silence: AVAudioPlayer?
     private var configured = false
@@ -533,6 +553,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private var speechUntil: Date?
     private var lastSpeedAlert = Date(timeIntervalSince1970: 0)
     private var lastLocationTimestamp = Date(timeIntervalSince1970: 0)
+    private var lastLocationDiagAt = Date(timeIntervalSince1970: 0)
     private let locationBaseAccuracy = kCLLocationAccuracyHundredMeters
     private let locationHighAccuracy = kCLLocationAccuracyBest
     private let locationBaseDistanceFilter = kCLDistanceFilterNone
@@ -599,6 +620,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         micStartToken += 1
         micRetries = 0
         micStarting = false
+        micTapRetries = 0
+        activeCallHold = nil
         let wasRunning = engine.isRunning || tapInstalled
         if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
         if engine.isRunning { engine.stop() }
@@ -650,18 +673,97 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Diag.log("mic format step=\(step) rate=\(fmt?.sampleRate ?? 0) ch=\(fmt?.channelCount ?? 0) sessionRate=\(session.sampleRate) route=\(route)")
     }
 
+    private func installTapAndStart(token: Int) {
+        guard micStartToken == token, !engine.isRunning else { return }
+        let input = engine.inputNode
+        let fmt = input.outputFormat(forBus: 0)
+        logMicFormat("prepare", fmt)
+        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+            if micTapRetries < 10 {
+                micTapRetries += 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    guard let self, self.micStartToken == token, !self.micStarting else { return }
+                    self.installTapAndStart(token: token)
+                }
+                return
+            }
+            micTapRetries = 0
+            activeCallHold = nil
+            engine.reset()
+            HealthMon.fail(.mic, "invalid input format")
+            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "invalid input format"])
+            return
+        }
+        micTapRetries = 0
+        Clips.shared.prepare(fmt)
+        Relay.shared.prepare(fmt)
+        noiseFloor = 0.010; calibCount = 0
+        logMicFormat("install", fmt)
+        Diag.log("mic step tap")
+        do {
+            input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] b, _ in
+                self?.handleBuffer(b)
+            }
+        } catch {
+            tapInstalled = false
+            activeCallHold = nil
+            Diag.log("mic tap failed \(error.localizedDescription)")
+            HealthMon.fail(.mic, "Microphone tap failed: \(error.localizedDescription)")
+            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone tap failed"])
+            return
+        }
+        tapInstalled = true
+        logMicFormat("start", fmt)
+        Diag.log("mic step start")
+        AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
+        engine.prepare()
+        do {
+            try engine.start()
+        } catch {
+            if tapInstalled { input.removeTap(onBus: 0); tapInstalled = false }
+            engine.reset()
+            activeCallHold = nil
+            HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
+            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+            return
+        }
+        guard engine.isRunning else {
+            if tapInstalled { input.removeTap(onBus: 0); tapInstalled = false }
+            engine.reset()
+            activeCallHold = nil
+            HealthMon.fail(.mic, "Microphone unavailable")
+            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
+            return
+        }
+        logMicFormat("started", input.outputFormat(forBus: 0))
+        guard input.numberOfInputs > 0 else {
+            if tapInstalled { input.removeTap(onBus: 0); tapInstalled = false }
+            engine.stop(); engine.reset()
+            activeCallHold = nil
+            HealthMon.fail(.mic, "No audio input")
+            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "no audio input"])
+            return
+        }
+        AudioStateTrace.log("engine-running", "callHold=\(MicGate.shared.callHold) route=\(session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))")
+        micRetries = 0
+        Relay.shared.sendJSON(["type": "mic", "on": true])
+    }
+
     func setMic(_ on: Bool) {
         if on {
-            if engine.isRunning && !tapInstalled {
-                AudioStateTrace.log("mic-stale-running-no-tap", "reinstall=true")
-                engine.inputNode.removeTap(onBus: 0)
-                engine.stop()
-                engine.reset()
-                tapInstalled = false
-            }
-            guard !engine.isRunning else {
+            if micStarting { return }
+            let callHold = MicGate.shared.callHold
+            if engine.isRunning && tapInstalled {
+                activeCallHold = callHold
                 micRetries = 0
                 return
+            }
+            if engine.isRunning {
+                AudioStateTrace.log("mic-stale-running-no-tap", "reinstall=true")
+                if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
+                engine.stop()
+                engine.reset()
+                activeCallHold = nil
             }
             let auth = AVCaptureDevice.authorizationStatus(for: .audio)
             if auth == .notDetermined {
@@ -687,11 +789,11 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             micStartToken += 1
             let token = micStartToken
             micStarting = true
-            AudioStateTrace.log("mic-activate-request", "callHold=\(MicGate.shared.callHold)")
+            activeCallHold = callHold
+            micTapRetries = 0
+            AudioStateTrace.log("mic-activate-request", "callHold=\(callHold)")
             micSessionQ.async { [weak self] in
                 guard let self else { return }
-                let callHold = MicGate.shared.callHold
-                // During calls keep capture without changing the output route or forcing speaker.
                 let options: AVAudioSession.CategoryOptions = callHold
                     ? [.allowBluetooth, .mixWithOthers]
                     : [.defaultToSpeaker, .allowBluetooth]
@@ -722,6 +824,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                     }
                     self.micStarting = false
                     guard activated else {
+                        self.activeCallHold = nil
                         HealthMon.fail(.mic, "Microphone unavailable: session activation failed")
                         Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
                         guard self.micRetries < 6 else { return }
@@ -734,87 +837,14 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
                         return
                     }
                     Diag.log("mic step input")
-                    let input = self.engine.inputNode
-                    if self.tapInstalled {
-                        self.engine.prepare()
-                        do { try self.engine.start() } catch {
-                            HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
-                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                            return
-                        }
-                    } else {
-                        self.engine.reset()
-                        self.logMicFormat("prepare", input.outputFormat(forBus: 0))
-                        self.engine.prepare()
-                        Diag.log("mic step start")
-                        AudioStateTrace.log("engine-start", "callHold=\(MicGate.shared.callHold)")
-                        self.logMicFormat("start", input.outputFormat(forBus: 0))
-                        do { try self.engine.start() } catch {
-                            if self.tapInstalled {
-                                self.engine.inputNode.removeTap(onBus: 0)
-                                self.tapInstalled = false
-                            }
-                            HealthMon.fail(.mic, "Microphone unavailable: \(error.localizedDescription)")
-                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                            return
-                        }
-                        guard self.engine.isRunning else {
-                            if self.tapInstalled {
-                                self.engine.inputNode.removeTap(onBus: 0)
-                                self.tapInstalled = false
-                            }
-                            HealthMon.fail(.mic, "Microphone unavailable")
-                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "microphone unavailable"])
-                            return
-                        }
-                        self.logMicFormat("started", input.outputFormat(forBus: 0))
-                        let polled = MicInputFormatCore.poll(read: {
-                            let f = input.outputFormat(forBus: 0)
-                            self.logMicFormat("poll", f)
-                            return f
-                        }, valid: { fmt in
-                            fmt.sampleRate > 0 && fmt.channelCount > 0
-                        }, sleep: { delay in
-                            Thread.sleep(forTimeInterval: delay)
-                        })
-                        guard let fmt = polled.value else {
-                            self.tapInstalled = false
-                            self.micStarting = false
-                            self.engine.stop()
-                            self.engine.reset()
-                            HealthMon.fail(.mic, "invalid input format")
-                            Relay.shared.sendJSON(["type": "mic", "on": false, "reason": "invalid input format"])
-                            return
-                        }
-                        Clips.shared.prepare(fmt)
-                        Relay.shared.prepare(fmt)
-                        self.noiseFloor = 0.010; self.calibCount = 0
-                        self.logMicFormat("install", fmt)
-                        Diag.log("mic step tap")
-                        do {
-                            input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] b, _ in
-                                self?.handleBuffer(b)
-                            }
-                        } catch {
-                            self.tapInstalled = false
-                            Diag.log("mic tap failed")
-                            HealthMon.fail(.mic, "Microphone tap failed: \(error.localizedDescription)")
-                            return
-                        }
-                        self.tapInstalled = true
-                    }
-                    guard self.engine.inputNode.numberOfInputs > 0 else {
-                        HealthMon.fail(.mic, "No audio input")
-                        return
-                    }
-                    AudioStateTrace.log("engine-running", "callHold=\(MicGate.shared.callHold) route=\(self.session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","))")
-                    self.micRetries = 0
-                    Relay.shared.sendJSON(["type": "mic", "on": true])
+                    self.installTapAndStart(token: token)
                 }
             }
         } else {
             micStartToken += 1
             micStarting = false
+            micTapRetries = 0
+            activeCallHold = nil
             guard engine.isRunning || tapInstalled else { return }
             AudioStateTrace.log("engine-stop", "callHold=\(MicGate.shared.callHold)")
             if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
@@ -923,9 +953,16 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     }
 
     private func emitLocation(_ l: CLLocation, stale: Bool) {
+        let speed = l.speed.isFinite ? l.speed : 0
+        let heading = l.course.isFinite ? l.course : 0
+        let acc = l.horizontalAccuracy.isFinite ? l.horizontalAccuracy : -1
+        if Date().timeIntervalSince(lastLocationDiagAt) > 30 {
+            lastLocationDiagAt = Date()
+            Diag.log("location fix age=\(Int(max(0, Date().timeIntervalSince(l.timestamp)))) acc=\(Int(acc)) stale=\(stale)")
+        }
         Outbox.shared.send(LocationEmitCore.payload(
             lat: l.coordinate.latitude, lon: l.coordinate.longitude,
-            speed: l.speed, heading: l.course, acc: l.horizontalAccuracy,
+            speed: speed, heading: heading, acc: acc,
             t: l.timestamp.timeIntervalSince1970, stale: stale))
     }
 
@@ -1145,6 +1182,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
     private func completeLocationOneShot(_ l: CLLocation) -> Bool {
         guard locationOneShot.active else { return false }
         guard Date().timeIntervalSince(l.timestamp) < 60 else {
+            emitLocation(l, stale: true)
             _ = locationOneShot.finish(token: locationOneShot.token)
             restoreLocationCadence()
             reportLocationDiagnostic(LocationDiagnostic.staleOnly.message, label: locationOneShotLabel)
@@ -1264,9 +1302,27 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         cameraSnap(false, reason)
     }
 
+    private func requestSnapWhenRunning(_ tries: Int) {
+        guard snapping else { return }
+        if !capture.isRunning && tries < 12 {
+            camQ.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                self?.requestSnapWhenRunning(tries + 1)
+            }
+            return
+        }
+        guard capture.isRunning else {
+            snapping = false
+            Diag.log("snap session not running")
+            rejectSnap("Capture session not running")
+            return
+        }
+        Diag.log("snap photo request")
+        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+        photoOut.capturePhoto(with: settings, delegate: self)
+    }
+
     func snap() {
         guard Settings.shared.isOn(.camera) else { rejectSnap("camera disabled"); return }
-        guard Settings.shared.inWindow() else { rejectSnap("outside schedule"); return }
         let auth = AVCaptureDevice.authorizationStatus(for: .video)
         if auth == .notDetermined {
             AVCaptureDevice.requestAccess(for: .video) { [weak self] ok in
@@ -1299,15 +1355,7 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         camQ.async {
             if !self.capture.isRunning { self.capture.startRunning() }
             self.camQ.asyncAfter(deadline: .now() + 0.25) {
-                guard self.capture.isRunning else {
-                    self.snapping = false
-                    Diag.log("snap session not running")
-                    self.rejectSnap("Capture session not running")
-                    return
-                }
-                Diag.log("snap photo request")
-                let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-                self.photoOut.capturePhoto(with: settings, delegate: self)
+                self.requestSnapWhenRunning(1)
             }
         }
     }

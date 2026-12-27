@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 var passed = 0
 func check(_ cond: @autoclosure () -> Bool, _ msg: String) {
@@ -297,6 +298,29 @@ _ = kbDelFast.ingest(context: "c", edit: .delete)
 delFastClock += 0.01
 _ = kbDelFast.ingest(context: "c", edit: .delete)
 check(kbDelFast.pendingLines == ["⌫"], "duplicate delete 10 ms apart appends once")
+// Streaming downsampler must emit non-silent 16 kHz audio on every buffer, not stop after the first.
+let srcFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!
+let srcBuf = AVAudioPCMBuffer(pcmFormat: srcFmt, frameCapacity: 4800)!
+srcBuf.frameLength = 4800
+if let ch = srcBuf.floatChannelData?[0] {
+    for i in 0..<4800 { ch[i] = Float(sin(Double(i) * 2.0 * Double.pi * 440.0 / 48000.0)) * 0.5 }
+}
+let ds = Downsampler()
+ds.prepare(srcFmt)
+var dsFrames = 0
+var dsPeak: Float = 0
+var dsBuffers = 0
+for _ in 0..<5 {
+    if let out = ds.process(srcBuf), let ch = out.floatChannelData?[0] {
+        dsBuffers += 1
+        dsFrames += Int(out.frameLength)
+        for i in 0..<Int(out.frameLength) { dsPeak = max(dsPeak, abs(ch[i])) }
+    }
+}
+check(dsBuffers == 5, "downsampler emits on every input buffer")
+check(dsFrames >= 7900 && dsFrames <= 8100, "downsampler preserves 16 kHz frame count")
+check(dsPeak > 0.3, "downsampler preserves non-silent audio")
+
 let kbRing = KeyboardLogCore(maxBatch: 20, idFactory: kbId, now: { 12_000 })
 for i in 0..<205 { _ = kbRing.ingest(context: "r\(i)", edit: .insert("x\(i)")) }
 let ringDropped = kbRing.trimToRingCap(200)

@@ -61,6 +61,7 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         guard let u = URL(string: "ws://\(target):\(Config.relayPort)/?token=\(Config.token)") else {
             connecting = false; return
         }
+        Diag.log("sock connect \(target):\(Config.relayPort)")
         var r = URLRequest(url: u)
         r.setValue("Bearer \(Config.token)", forHTTPHeaderField: "Authorization")
         let t = session.webSocketTask(with: r)
@@ -74,6 +75,7 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         guard task === t, state.markOpen(epoch: epoch) else { return }
         setStateReady(true)
         backoff = 3
+        Diag.log("sock open")
         flush(t)
         onUp?()
     }
@@ -108,6 +110,7 @@ final class Sock: NSObject, URLSessionWebSocketDelegate {
         if let dropped {
             for cb in dropped { cb(false) }
         }
+        if dropped != nil || ready { Diag.log("sock down") }
         Outbox.shared.transportDead("sock")
         guard reconnect else { return }
         let wait = immediate ? 0 : backoff

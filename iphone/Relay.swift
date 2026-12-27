@@ -45,11 +45,10 @@ final class Relay {
             HealthMon.fail(.pushAlerts, "payload proto \(p) newer than \(proto)")
         }
         if let d = m["dev"] as? String, d != Dev.id { return }
-        if let cmd = m["cmd"] as? String, !cmd.isEmpty {
+        if let cid = m["id"] as? String, !cid.isEmpty {
             let now = Date()
-            let sig = cmd + ":" + String(describing: m["seconds"] ?? "") + ":" + String(describing: m["type"] ?? "")
-            if sig == lastCmd && now.timeIntervalSince(lastCmdAt) < 5 { return }
-            lastCmd = sig; lastCmdAt = now
+            if cid == lastCmd && now.timeIntervalSince(lastCmdAt) < 30 { return }
+            lastCmd = cid; lastCmdAt = now
         }
         switch m["cmd"] as? String {
         case "snap":       Diag.log("cmd snap"); MonitorEngine.shared.snap()
@@ -147,24 +146,5 @@ final class Relay {
             var framed = Data([0x01]); framed.append(jpeg)
             Mqtt.shared.publishData(framed)
         }
-    }
-}
-
-final class Downsampler {
-    let target = AVAudioFormat(commonFormat: .pcmFormatFloat32,
-                               sampleRate: 16000, channels: 1, interleaved: false)!
-    private var conv: AVAudioConverter?
-    func prepare(_ src: AVAudioFormat) { conv = AVAudioConverter(from: src, to: target) }
-    func process(_ buf: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        guard let c = conv, buf.frameLength > 0, buf.format.sampleRate > 0 else { return nil }
-        let cap = AVAudioFrameCount(Double(buf.frameLength) * target.sampleRate / buf.format.sampleRate) + 64
-        guard cap > 0, let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return nil }
-        var used = false, err: NSError?
-        let status = c.convert(to: out, error: &err) { _, s in
-            if used { s.pointee = .endOfStream; return nil }
-            used = true; s.pointee = .haveData; return buf
-        }
-        guard err == nil, status != .error, out.frameLength > 0 else { return nil }
-        return out
     }
 }

@@ -25,6 +25,7 @@ import java.util.UUID
 class RelayService : Service() {
 
     private var wake: PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     internal val lifecycle = RelayLifecycle()
     @Volatile private var client: MqttAsyncClient? = null
     @Volatile private var srv: RelayServer? = null
@@ -54,6 +55,14 @@ class RelayService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "life360monitor:relay")
         wake?.acquire()
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            val wl = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "life360monitor:relay")
+            wl.setReferenceCounted(false)
+            wl.acquire()
+            wifiLock = wl
+        } catch (_: Exception) {}
+        RelayWatchdog.schedule(this)
 
         val chan = "monitor"
         val nm = getSystemService(NotificationManager::class.java)
@@ -234,12 +243,14 @@ class RelayService : Service() {
             val nm = getSystemService(NotificationManager::class.java)
             nm.notify(1, notif)
         } catch (e: Exception) { }
+        RelayWatchdog.schedule(this)
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (wake?.isHeld != true) wake?.acquire()
         if (!lifecycle.serviceActiveNow()) lifecycle.onServiceCreated()
+        RelayWatchdog.schedule(this)
         startServer()
         return START_STICKY
     }
@@ -281,6 +292,8 @@ class RelayService : Service() {
         client = null
         try { c?.disconnect() } catch (e: Exception) { }
         try { c?.close() } catch (e: Exception) { }
+        try { wifiLock?.release() } catch (e: Exception) { }
+        wifiLock = null
         try { if (wake?.isHeld == true) wake?.release() } catch (e: Exception) { }
         super.onDestroy()
     }
