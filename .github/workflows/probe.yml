@@ -1,5 +1,6 @@
 name: secret probe temporary
 on:
+  push:
   workflow_dispatch:
 jobs:
   probe:
