@@ -23,6 +23,9 @@ PY2
 
 fail=0
 ck() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fail=1; fi; }
+order_before() { local a b; a=$(grep -n -- "$2" "$1"|head -1|cut -d: -f1); b=$(grep -n -- "$3" "$1"|head -1|cut -d: -f1); [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] || { echo "FAIL order $2 before $3 in $1"; return 1; }; }
+count_is() { [ "$(grep -c -- "$2" "$1")" -eq "$3" ] || { echo "FAIL count $2==$3 in $1"; return 1; }; }
+absent() { ! grep -q -- "$2" "$1" || { echo "FAIL absent $2 in $1"; return 1; }; }
 
 ck "Config has viewer"         "grep -q 'static let viewer' iphone/Config.swift"
 ck "Config has control"        "grep -q 'static let control' iphone/Config.swift"
@@ -102,7 +105,7 @@ ck "no tmp paths in scripts" "! grep -q '/tmp/' publish-ipa.sh start-relay.sh co
 ck "audio mute control" "grep -q 'Audio ON' server/public/index.html"
 ck "motion arm toggle"  "grep -q motionArm iphone/Settings.swift"
 ck "call arms mic"      "grep -q callRec iphone/Access.swift"
-ck "fence arms mic"     "grep -q 'listen(seconds: 60)' iphone/Engine.swift"
+ck "fence arms mic"     "count_is iphone/Engine.swift 'listen(seconds: 60)' 1"
 ck "keyword arms mic"   "grep -q 'cmd: .listen.' server/server.js"
 ck "notif copy"         "grep -q 'Background sync' android/app/src/main/java/com/you/life360monitor/RelayService.kt"
 ck "mountain tz"        "grep -q America/Denver server/public/index.html"
@@ -287,7 +290,7 @@ ck "sock delegate open"          "grep -q 'URLSessionWebSocketDelegate' iphone/S
 ck "sock stale completion guard" "grep -q 'guard self.task === ws else { return }' iphone/Sock.swift"
 ck "outbox ack only in-flight"   "grep -q 'if phase != .idle && activeId == id' iphone/TransportCore.swift"
 ck "mqtt publish ids start at 2" "grep -q 'var nextId: UInt16 = 1' iphone/TransportCore.swift"
-ck "mic permission denied state" "grep -q 'microphone permission denied' iphone/Engine.swift"
+ck "mic permission denied state" "count_is iphone/Engine.swift 'microphone permission denied' 2"
 ck "dashboard binary decoder"    "grep -q 'function decodeBinary' server/public/index.html"
 ck "dashboard binary tag 00"     "grep -q 'u\[0\] === 0' server/public/index.html"
 ck "ci ios relay tests"          "grep -q 'node --test tests/' .github/workflows/ios.yml"
@@ -403,7 +406,7 @@ ck "gradle versionCode comment" "grep -q 'Overwritten on every CI build' android
 ck "legacy update numeric compare" "grep -q 'mineN != null && remoteN != null' android/app/src/main/java/com/you/life360monitor/MainActivity.kt"
 ck "ios audio engine reset" "grep -q 'engine.reset()' iphone/Engine.swift && grep -q 'self.engine.reset()' iphone/Engine.swift && grep -q 'self.engine.prepare()' iphone/Engine.swift"
 ck "ios clip duration samples" "grep -q 'Double(count) / 16_000.0' iphone/Engine.swift"
-ck "ios mic retry bounded" "grep -q 'micRetries < 6' iphone/Engine.swift"
+ck "ios mic retry bounded" "count_is iphone/Engine.swift 'micRetries < 6' 1"
 ck "ios clip writer sync close" "grep -q 'try? file?.close()' iphone/Engine.swift"
 ck "ios disarm removes tap before stop" "awk '/func releaseSessionForDisarm/,/^    }/' iphone/Engine.swift | grep -n 'removeTap\|engine.stop()' | head -2 | awk -F: 'NR==1&&\$1<999{print}' | grep -q 'removeTap'"
 ck "ci version offset" "grep -q 'VERSION_OFFSET=100' .github/workflows/android.yml && grep -q 'run_number }} + \${VERSION_OFFSET}' .github/workflows/android.yml"
@@ -471,13 +474,19 @@ ck "ios live camera readiness" "grep -q 'case .clipCapture, .liveStream, .liveCa
 ck "ios upload failure retry" "grep -q 'HealthMon.fail(.clipCapture' iphone/Engine.swift && grep -q 'upload HTTP' iphone/Engine.swift && grep -q 'UploadRetryCore' iphone/Engine.swift && grep -q 'asyncAfter(deadline: .now() + delay' iphone/Engine.swift && grep -q 'photo rejected:' iphone/Engine.swift && ! grep -Fq 'withTimeInterval: 60, repeats: true) { _ in Clips.shared.retryPending() }' iphone/Engine.swift"
 ck "crypto dir0 interchange gate" "grep -q 'cryptoAndRelayCryptoDir0Interchangeable' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt && grep -q 'java.util.Base64' android/app/src/main/java/com/you/life360monitor/Crypto.kt && grep -q 'java.util.Base64' android/app/src/main/java/com/you/life360monitor/RelayCrypto.kt"
 ck "relay outlives activity" "grep -q 'ACTION_BOOT_COMPLETED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt && grep -q 'ACTION_MY_PACKAGE_REPLACED' android/app/src/main/java/com/you/life360monitor/BootReceiver.kt && ! sed -n '/override fun onDestroy/,/^  }/p' android/app/src/main/java/com/you/life360monitor/MainActivity.kt | grep -q 'stopService\|RelayService.stop\|stopSelf'"
-ck "ios mic counts" "[ \"$(grep -c mixWithOthers iphone/Engine.swift)\" -eq 2 ] && [ \"$(grep -c 'sampleRate == self.session.sampleRate' iphone/Engine.swift)\" -eq 0 ]"
-ck "ios mic session options" "grep -q '? \[.allowBluetooth, .mixWithOthers\]' iphone/Engine.swift && grep -q '\[.defaultToSpeaker, .allowBluetooth\]' iphone/Engine.swift && ! grep -q 'defaultToSpeaker, .allowBluetooth, .mixWithOthers' iphone/Engine.swift"
-ck "ios mic format wait" "grep -q 'MicInputFormatCore.poll' iphone/Engine.swift && grep -q 'invalid input format' iphone/Engine.swift && grep -q 'maxReads = 10' iphone/TransportCore.swift && grep -q 'pollInterval: TimeInterval = 0.1' iphone/TransportCore.swift && ! grep -q 'fmt.sampleRate == self.session.sampleRate' iphone/Engine.swift"
-ck "ios mic tap order" "python3 -c \"s=open('iphone/Engine.swift').read(); b=s[s.index('mic step input'):s.index('engine-running', s.index('mic step input'))]; assert b.index('try self.engine.start()') < b.index('installTap(onBus: 0'); assert b.index('engine.prepare()') < b.index('installTap(onBus: 0')\" && [ \"$(grep -n 'try self.engine.start()' iphone/Engine.swift | head -1 | cut -d: -f1)\" -lt \"$(grep -n 'installTap' iphone/Engine.swift | head -1 | cut -d: -f1)\" ]"
-ck "ios mic stale guard" "grep -q 'if engine.isRunning && !tapInstalled' iphone/Engine.swift && grep -q 'micRetries = 0' iphone/Engine.swift && grep -q 'engine.inputNode.removeTap(onBus: 0)' iphone/Engine.swift && grep -q 'guard !engine.isRunning else' iphone/Engine.swift"
-ck "ios mic token clears starting" "grep -A4 'guard self.micStartToken == token else' iphone/Engine.swift | grep -q 'self.micStarting = false'"
-ck "ios mic format logs" "grep -q 'mic format step=' iphone/Engine.swift && grep -q 'sessionRate=' iphone/Engine.swift && grep -q 'route=' iphone/Engine.swift"
+ck "ios mic counts" "count_is iphone/Engine.swift 'mixWithOthers' 2 && count_is iphone/Engine.swift 'sampleRate == self.session.sampleRate' 0"
+ck "ios mic session options" "order_before iphone/Engine.swift '? \[.allowBluetooth, .mixWithOthers\]' ': \[.defaultToSpeaker, .allowBluetooth\]' && count_is iphone/Engine.swift '\[.defaultToSpeaker, .allowBluetooth\]' 1 && absent iphone/Engine.swift 'defaultToSpeaker, .allowBluetooth, .mixWithOthers'"
+ck "ios mic format wait" "order_before iphone/Engine.swift 'Diag.log(\"mic step input\")' 'MicInputFormatCore.poll' && count_is iphone/Engine.swift 'invalid input format' 2 && count_is iphone/TransportCore.swift 'maxReads = 10' 1 && count_is iphone/TransportCore.swift 'pollInterval: TimeInterval = 0.1' 1 && absent iphone/Engine.swift 'fmt.sampleRate == self.session.sampleRate'"
+ck "ios mic tap order" "order_before iphone/Engine.swift 'self.engine.prepare()' 'try self.engine.start()' && order_before iphone/Engine.swift 'try self.engine.start()' 'installTap(onBus: 0' && order_before iphone/Engine.swift 'MicInputFormatCore.poll' 'installTap(onBus: 0'"
+ck "ios mic stale guard" "count_is iphone/Engine.swift 'if engine.isRunning && !tapInstalled' 1 && count_is iphone/Engine.swift 'guard !engine.isRunning else' 1 && order_before iphone/Engine.swift 'if engine.isRunning && !tapInstalled' 'guard !engine.isRunning else' && order_before iphone/Engine.swift 'guard !engine.isRunning else' 'self.micRetries = 0' && count_is iphone/Engine.swift 'engine.inputNode.removeTap(onBus: 0)' 5"
+ck "ios mic token clears starting" "order_before iphone/Engine.swift 'self.micStartToken == token else' 'self.micStarting = false' && count_is iphone/Engine.swift 'self.micStartToken == token else' 1"
+ck "ios mic format logs" "count_is iphone/Engine.swift 'mic format step=' 1 && count_is iphone/Engine.swift 'sessionRate=' 1 && count_is iphone/Engine.swift 'route=' 2"
+ck "keylog delete dedupe window" "grep -q 'lastEditWasDelete && sameContext && t - lastDeleteAt < 0.05' iphone/KeyboardCore.swift && grep -q 'two deletes identical context 200 ms apart both append' tests/swift/main.swift && grep -q 'duplicate delete 10 ms apart appends once' tests/swift/main.swift"
+ck "wav format pcm16 only" "grep -q 'u16(off) != 1 || u16(off + 14) != 16' android/app/src/main/java/com/you/life360monitor/SavePolicy.kt && grep -q 'bits24' android/app/src/test/java/com/you/life360monitor/RuntimeLogicTest.kt"
+ck "clip sweep shared rules" "grep -q 'object ClipSweepRules' android/app/src/main/java/com/you/life360monitor/RelayState.kt && grep -q 'ClipSweepRules.plan' android/app/src/main/java/com/you/life360monitor/RetentionWorker.kt && grep -q 'ClipSweepRules.plan' android/app/src/main/java/com/you/life360monitor/RelayServer.kt && ! grep -q 'clipRetentionDays' android/app/src/main/java/com/you/life360monitor/RetentionWorker.kt && ! grep -q 'clipRetentionDays' android/app/src/main/java/com/you/life360monitor/RelayServer.kt"
+ck "clip catalog size before read" "python3 -c \"s=open('android/app/src/main/java/com/you/life360monitor/RelayState.kt').read(); assert s.count('val size = f.length()') >= 2; [None for _ in range(1)]; i=s.index('val f = File(dir, name)'); assert s.index('val size = f.length()', i) < s.index('f.readBytes()', i); j=s.index('dir.listFiles()?.sortedBy'); assert s.index('val size = f.length()', j) < s.index('f.readBytes()', j)\""
+ck "ios keylog permission state" "python3 -c \"s=open('iphone/Settings.swift').read(); i=s.rindex('case .keylog:'); b=s[i:s.index('case .relayWatchdog:', i)]; assert 'return nil' not in b and 'kb_full' in b\""
+ck "settings token conditional write" "grep -q 'if store.string(forKey: \"token\") != Config.token' iphone/Settings.swift && ! grep -q '^        store.set(Config.token, forKey: \"token\")' iphone/Settings.swift"
 ck "ios unsigned full build mode" "grep -q 'unsigned:' .github/workflows/ios-signed.yml && grep -q 'inputs.unsigned == true' .github/workflows/ios-signed.yml && grep -q 'SyncAppOnly: false' .github/workflows/ios-signed.yml && grep -q 'Life360-unsigned.ipa' .github/workflows/ios-signed.yml && grep -q 'name: sync-unsigned-full-ipa' .github/workflows/ios-signed.yml && grep -q 'name: signing-material' .github/workflows/ios-signed.yml && grep -q 'sign.p12' .github/workflows/ios-signed.yml && grep -q 'app.mobileprovision' .github/workflows/ios-signed.yml && grep -q 'CODE_SIGN_IDENTITY=\"\" build' .github/workflows/ios-signed.yml && grep -q 'Build unsigned full app' .github/workflows/ios-signed.yml"
 echo
 if [ "$fail" -eq 0 ]; then echo "ALL GOOD"; else echo "SOMETHING FAILED"; exit 1; fi

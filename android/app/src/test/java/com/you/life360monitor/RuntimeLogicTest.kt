@@ -83,6 +83,13 @@ class RuntimeLogicTest {
         assertFalse(SavePolicy.isWav(headerOnlyWav(0)))
         assertFalse(SavePolicy.isWav(headerOnlyWav(640)))
         assertFalse(SavePolicy.isWav(goodWav.copyOf(goodWav.size - 100)))
+        val bits24 = goodWav.copyOf()
+        bits24[34] = 24
+        bits24[35] = 0
+        assertFalse(SavePolicy.isWav(bits24))
+        val nonPcm = goodWav.copyOf()
+        nonPcm[20] = 3
+        assertFalse(SavePolicy.isWav(nonPcm))
         assertTrue(SavePolicy.isJpeg(jpeg()))
         assertFalse(SavePolicy.isJpeg(ByteArray(0)))
         assertFalse(SavePolicy.isJpeg(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte())))
@@ -113,6 +120,30 @@ class RuntimeLogicTest {
         assertTrue(again.upsert(JSONObject().put("name", "new.wav").put("at", 800_000L)))
         assertFalse(again.upsert(JSONObject().put("name", "../escape.wav")))
         assertEquals("new.wav", again.clips.first().optString("name"))
+    }
+
+    @Test fun clipSweepRulesShareAgeAndCapEviction() {
+        val settings = JSONObject().put("clipRetentionDays", 90).put("clipCapMB", 50)
+        val now = 10_000_000_000L
+        val cap = ClipSweepRules.capBytes(settings)
+        val old = now - 91L * ClipSweepRules.DAY_MS
+        val plan = ClipSweepRules.plan(listOf(
+            ClipSweepFile("old.wav", 10L, old),
+            ClipSweepFile("a.wav", cap / 2, now - 20_000L),
+            ClipSweepFile("b.wav", cap / 2 + 10L, now - 10_000L)
+        ), settings, now)
+        assertEquals(listOf("old.wav", "a.wav"), plan)
+        assertFalse(plan.contains("b.wav"))
+    }
+
+    @Test fun clipCatalogSkipsOversizeFileBeforeReading() {
+        val dir = tempDir()
+        val kv = MemKV()
+        val huge = File(dir, "huge.wav")
+        java.io.RandomAccessFile(huge, "rw").use { it.setLength(SavePolicy.MAX_WAV_BYTES + 1) }
+        val cat = ClipCatalog(dir, kv)
+        cat.restore()
+        assertTrue(cat.clips.isEmpty())
     }
 
     @Test fun seenStorePersistsDuplicatesAcrossRestart() {

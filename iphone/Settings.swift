@@ -116,7 +116,9 @@ final class Settings {
     var micAutoDisarm: Double = 300
 
     func load() {
-        store.set(Config.token, forKey: "token")
+        if store.string(forKey: "token") != Config.token {
+            store.set(Config.token, forKey: "token")
+        }
         vlock.lock()
         for k in FeatureKey.allCases {
             v[k.rawValue] = FeatureStoreCore.decode(
@@ -269,7 +271,9 @@ enum Permissions {
         case .clipCapture:
             return nil
         case .keylog:
-            return nil
+            if Config.syncAppOnly { return "extension not in this build" }
+            let d = Config.shared
+            return d.bool(forKey: "kb_full") ? nil : "Keyboard not selected or Full Access off"
         case .relayWatchdog:
             let s = RelayHealth.shared.state
             return (s == "up" || s == "off") ? nil : "relay \(s)"

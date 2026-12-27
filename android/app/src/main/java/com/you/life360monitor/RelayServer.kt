@@ -589,18 +589,15 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     }
 
     fun sweep() {
-        val days = (settings?.optInt("clipRetentionDays", 90) ?: 90).coerceIn(1, 90)
-        val cut = System.currentTimeMillis() - days * 86_400_000L
+        val now = System.currentTimeMillis()
+        val currentSettings = settings
+        val files = clipsDir.listFiles()?.filter { it.isFile }?.map {
+            ClipSweepFile(it.name, it.length(), it.lastModified())
+        } ?: emptyList()
+        val doomed = ClipSweepRules.plan(files, currentSettings, now).toHashSet()
         val removed = HashSet<String>()
-        clipsDir.listFiles()?.forEach { if (it.isFile && it.lastModified() < cut && it.delete()) removed.add(it.name) }
-        val files = clipsDir.listFiles()?.filter { it.isFile }?.sortedBy { it.lastModified() } ?: return
-        var total = files.sumOf { it.length() }
-        val cap = (settings?.optInt("clipCapMB", 500) ?: 500).coerceIn(50, 4000).toLong() * 1024 * 1024
-        for (f in files) {
-            if (total <= cap) break
-            total -= f.length()
-            if (f.delete()) removed.add(f.name)
-        }
+        clipsDir.listFiles()?.forEach { if (it.isFile && doomed.contains(it.name) && it.delete()) removed.add(it.name) }
+        val cut = ClipSweepRules.cutoff(currentSettings, now)
         synchronized(lock) {
             clipCatalog.remove { removed.contains(it.optString("name")) || it.optLong("at") < cut }
             clipCatalog.save()

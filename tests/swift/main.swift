@@ -285,6 +285,18 @@ check(kb.ingest(context: "or", edit: nil) == nil, "keyboard ignores stale histor
 check(kb.pending.count == 3, "keyboard keeps every edit event")
 check(Set(kb.pending.map { $0.id }).count == 3, "keyboard edit ids are distinct")
 check(kb.pending[0].at < kb.pending[1].at && kb.pending[1].at < kb.pending[2].at, "keyboard capture timestamps monotonic")
+var delClock = 10_000.0
+let kbDelSlow = KeyboardLogCore(idFactory: kbId, now: { delClock })
+_ = kbDelSlow.ingest(context: "c", edit: .delete)
+delClock += 0.2
+_ = kbDelSlow.ingest(context: "c", edit: .delete)
+check(kbDelSlow.pendingLines == ["⌫", "⌫"], "two deletes identical context 200 ms apart both append")
+var delFastClock = 11_000.0
+let kbDelFast = KeyboardLogCore(idFactory: kbId, now: { delFastClock })
+_ = kbDelFast.ingest(context: "c", edit: .delete)
+delFastClock += 0.01
+_ = kbDelFast.ingest(context: "c", edit: .delete)
+check(kbDelFast.pendingLines == ["⌫"], "duplicate delete 10 ms apart appends once")
 let kbSame1 = KeyboardLogCore(idFactory: kbId, now: { 2000 })
 _ = kbSame1.ingest(context: nil, edit: .insert("same message"))
 _ = kbSame1.ingest(context: nil, edit: .insert("same message"))

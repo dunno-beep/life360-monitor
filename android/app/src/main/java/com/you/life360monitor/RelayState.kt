@@ -60,6 +60,37 @@ class SeenIdStore(
     fun save() { kv?.putStringNow(key, toJson()) }
 }
 
+data class ClipSweepFile(val name: String, val bytes: Long, val modified: Long)
+
+object ClipSweepRules {
+    const val DAY_MS = 86_400_000L
+
+    fun retentionDays(settings: JSONObject?): Int =
+        (settings?.optInt("clipRetentionDays", 90) ?: 90).coerceIn(1, 90)
+
+    fun capBytes(settings: JSONObject?): Long =
+        ((settings?.optInt("clipCapMB", 500) ?: 500).coerceIn(50, 4000)).toLong() * 1024L * 1024L
+
+    fun cutoff(settings: JSONObject?, nowMs: Long): Long =
+        nowMs - retentionDays(settings) * DAY_MS
+
+    fun plan(files: List<ClipSweepFile>, settings: JSONObject?, nowMs: Long): List<String> {
+        val cut = cutoff(settings, nowMs)
+        val removed = LinkedHashSet<String>()
+        files.filter { it.modified < cut }.forEach { removed.add(it.name) }
+        val remaining = files.filter { !removed.contains(it.name) }
+        var total = remaining.sumOf { it.bytes.coerceAtLeast(0L) }
+        val cap = capBytes(settings)
+        remaining.sortedWith(compareBy<ClipSweepFile> { it.modified }.thenBy { it.name }).forEach { f ->
+            if (total > cap) {
+                total -= f.bytes.coerceAtLeast(0L)
+                removed.add(f.name)
+            }
+        }
+        return removed.toList()
+    }
+}
+
 class ClipCatalog(
     private val dir: File,
     private val kv: RelayKV? = null,
@@ -78,6 +109,8 @@ class ClipCatalog(
             if (!validName(name) || !seen.add(name)) continue
             val f = File(dir, name)
             if (!f.isFile) { seen.remove(name); continue }
+            val size = f.length()
+            if (size <= 44 || size > SavePolicy.MAX_WAV_BYTES) { seen.remove(name); continue }
             val bytes = try { f.readBytes() } catch (e: Exception) { null }
             if (bytes == null || !SavePolicy.isWav(bytes)) { seen.remove(name); continue }
             if (!o.has("at")) o.put("at", f.lastModified())
@@ -86,6 +119,8 @@ class ClipCatalog(
         }
         dir.listFiles()?.sortedBy { it.lastModified() }?.forEach { f ->
             if (!f.isFile || !f.name.endsWith(".wav") || seen.contains(f.name) || !validName(f.name)) return@forEach
+            val size = f.length()
+            if (size <= 44 || size > SavePolicy.MAX_WAV_BYTES) return@forEach
             val bytes = try { f.readBytes() } catch (e: Exception) { null } ?: return@forEach
             if (!SavePolicy.isWav(bytes)) return@forEach
             seen.add(f.name)

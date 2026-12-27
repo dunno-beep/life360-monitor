@@ -57,6 +57,8 @@ final class KeyboardLogCore {
     private var lastAt: TimeInterval = 0
     private var lastInsertText = ""
     private var lastInsertAt: TimeInterval = 0
+    private var lastDeleteAt: TimeInterval = 0
+    private var lastEditWasDelete = false
 
     init(pendingLines: [String] = [], pendingIds: [String] = [],
          maxBytes: Int = 2_000_000, maxBatch: Int = 20, flushThreshold: Int = 4,
@@ -139,6 +141,8 @@ final class KeyboardLogCore {
         session = "s\(sessionSeq)"
         lastInsertText = ""
         lastInsertAt = 0
+        lastDeleteAt = 0
+        lastEditWasDelete = false
     }
 
     private func nextTime() -> TimeInterval {
@@ -203,6 +207,7 @@ final class KeyboardLogCore {
         if let edit {
             switch edit {
             case .insert(let inserted):
+                lastEditWasDelete = false
                 guard !inserted.isEmpty else { return nil }
                 let suppress = Self.preferCaptureOverride.map { !$0 } ?? !Self.preferCapture
                 if suppress,
@@ -217,10 +222,14 @@ final class KeyboardLogCore {
                 lastInsertAt = now()
                 return appendText(inserted)
             case .delete:
-                if let context {
-                    if lastObservedContext == context { return nil }
-                    pushContext(context)
+                let t = now()
+                let sameContext = context == nil || lastObservedContext == context
+                if lastEditWasDelete && sameContext && t - lastDeleteAt < 0.05 {
+                    return nil
                 }
+                if let context { pushContext(context) }
+                lastDeleteAt = t
+                lastEditWasDelete = true
                 return append("⌫")
             }
         }

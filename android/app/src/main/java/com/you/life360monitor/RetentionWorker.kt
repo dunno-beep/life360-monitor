@@ -25,10 +25,13 @@ class RetentionWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
         try {
             val prefs = applicationContext.getSharedPreferences("l360relay", 0)
             val settings = try { JSONObject(prefs.getString("settings", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
-            val days = settings.optInt("clipRetentionDays", 90).coerceIn(1, 90)
-            val cut = System.currentTimeMillis() - days * 86_400_000L
-            File(applicationContext.filesDir, "clips").listFiles()?.forEach {
-                if (it.isFile && it.lastModified() < cut) it.delete()
+            val dir = File(applicationContext.filesDir, "clips")
+            val files = dir.listFiles()?.filter { it.isFile }?.map {
+                ClipSweepFile(it.name, it.length(), it.lastModified())
+            } ?: emptyList()
+            val doomed = ClipSweepRules.plan(files, settings, System.currentTimeMillis()).toHashSet()
+            dir.listFiles()?.forEach {
+                if (it.isFile && doomed.contains(it.name)) it.delete()
             }
         } catch (e: Exception) {}
         return Result.success()
