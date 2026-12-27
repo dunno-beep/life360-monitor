@@ -1,0 +1,33 @@
+name: certcheck
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect signing material
+        env:
+          P12: ${{ secrets.SIGN_P12_B64 }}
+          PASS: ${{ secrets.SIGN_P12_PASS }}
+          PROF: ${{ secrets.SIGN_PROVISION_B64 }}
+          KBPROF: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
+          SCRPROF: ${{ secrets.SIGN_PROVISION_SCREEN_B64 }}
+        run: |
+          echo "p12_bytes=$(printf '%s' "$P12" | base64 -d 2>/dev/null | wc -c)"
+          echo "prof_bytes=$(printf '%s' "$PROF" | base64 -d 2>/dev/null | wc -c)"
+          echo "kbprof_bytes=$(printf '%s' "$KBPROF" | base64 -d 2>/dev/null | wc -c)"
+          echo "scrprof_bytes=$(printf '%s' "$SCRPROF" | base64 -d 2>/dev/null | wc -c)"
+
+          printf '%s' "$P12" | base64 -d > /tmp/c.p12
+          openssl pkcs12 -in /tmp/c.p12 -clcerts -nokeys -passin pass:"$PASS" 2>/dev/null \
+            | openssl x509 -noout -subject -issuer -dates -ext basicConstraints
+          openssl pkcs12 -in /tmp/c.p12 -clcerts -nokeys -passin pass:"$PASS" 2>/dev/null > /tmp/cert.pem
+          echo "chain:"
+          openssl verify -CAfile AppleWWDRCAG3.cer /tmp/cert.pem || echo "CHAIN FAIL"
+
+          printf '%s' "$PROF" | base64 -d > /tmp/p.mobileprovision
+          echo "app_profile:"
+          security cms -D -i /tmp/p.mobileprovision 2>/dev/null \
+            | plutil -extract ExpirationDate raw - 2>/dev/null || echo "APP PROFILE PARSE FAIL"
+          security cms -D -i /tmp/p.mobileprovision 2>/dev/null \
+            | plutil -extract Entitlements.application-identifier raw - 2>/dev/null
