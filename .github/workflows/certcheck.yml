@@ -1,5 +1,7 @@
 name: certcheck
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
 jobs:
   check:
     runs-on: macos-14
