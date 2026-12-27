@@ -411,8 +411,6 @@ final class Onboarding: NSObject, CLLocationManagerDelegate {
     }
 
     private func runOnce() async {
-        await requestWhenInUse()
-        await requestAlways()
         await bounded(15) { done in AVCaptureDevice.requestAccess(for: .video) { _ in done() } }
         await bounded(15) { done in AVCaptureDevice.requestAccess(for: .audio) { _ in done() } }
         await notifications()

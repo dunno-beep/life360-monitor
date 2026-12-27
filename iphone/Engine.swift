@@ -480,6 +480,7 @@ final class Clips {
             endUpload(name)
             return
         }
+        let clipSize = data.count
         let sess = session
         guard let sealed = Crypto.sealClip(data, name: name) else {
             stash(u)
@@ -511,6 +512,7 @@ final class Clips {
                 return
             }
             _ = self.recordUploadStatus(200)
+            Diag.log("clip upload ok name=\(name) bytes=\(clipSize)")
             try? FileManager.default.removeItem(at: u)
             HealthMon.ok(.clipCapture)
             Outbox.shared.send(["type": "alert", "title": "Clip saved",
@@ -1379,6 +1381,8 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             return
         }
         Diag.log("photo ok bytes=\(d.count)")
+        HealthMon.ok(.camera)
+        cameraSnap(true)
         Outbox.shared.send(["type": "photo", "b64": d.base64EncodedString(), "t": Date().timeIntervalSince1970])
     }
 
