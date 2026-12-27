@@ -41,6 +41,8 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
     private val pingHandler = android.os.Handler(pingThread.looper)
     private val alive = java.util.concurrent.ConcurrentHashMap<Client, Boolean>()
     private val mqttClients = java.util.concurrent.CopyOnWriteArraySet<MqttClient>()
+    private val mqttDownLock = Any()
+    private val pendingMqttDown = ArrayDeque<String>()
     private val keySeen = HashSet<String>()
     private val keySeenOrder = ArrayDeque<String>()
     private val mqttUnauthed = java.util.concurrent.atomic.AtomicInteger(0)
@@ -702,7 +704,29 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
         mqttClients.forEach { c ->
             if (c.subscribed(topic)) { c.sendMqttBytes(pkt); sent = true }
         }
+        if (!sent) {
+            synchronized(mqttDownLock) {
+                pendingMqttDown.addLast(plain)
+                while (pendingMqttDown.size > 100) pendingMqttDown.removeFirst()
+            }
+            return true
+        }
         return sent
+    }
+
+    private fun drainPendingMqttDown(client: MqttClient) {
+        val pending = synchronized(mqttDownLock) {
+            val copy = pendingMqttDown.toList()
+            pendingMqttDown.clear()
+            copy
+        }
+        if (pending.isEmpty()) return
+        val topic = mqttTopic("down")
+        for (plain in pending) {
+            val sealed = Crypto.seal(plain, 3) ?: continue
+            val pkt = mqttFrame(3, 0, mqttStr(topic) + sealed.toByteArray(Charsets.UTF_8))
+            client.sendMqttBytes(pkt)
+        }
     }
 
     fun broadcast(plain: String) {
@@ -997,6 +1021,7 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                     val pid = body.copyOfRange(0, 2)
                     var pos = 2
                     val codes = java.io.ByteArrayOutputStream()
+                    var wantsDown = false
                     while (pos + 2 <= body.size) {
                         val tlen = ((body[pos].toInt() and 0xff) shl 8) or (body[pos + 1].toInt() and 0xff)
                         pos += 2
@@ -1007,8 +1032,10 @@ class RelayServer(private val ctx: Context) : NanoWSD(8080) {
                         pos += 1
                         topics.add(topic)
                         codes.write(if (qos > 0) 1 else 0)
+                        if (topic == mqttTopic("down")) wantsDown = true
                     }
                     sendMqttBytes(mqttFrame(9, 0, pid + codes.toByteArray()))
+                    if (wantsDown) drainPendingMqttDown(this)
                 }
                 10 -> {
                     if (body.size < 2) return
