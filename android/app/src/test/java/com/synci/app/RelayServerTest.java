@@ -75,7 +75,10 @@ public class RelayServerTest {
 
     @Before public void up() throws Exception {
         clipsDir = Files.createTempDirectory("synci-clips").toFile();
-        server = new RelayServer(clipsDir, 0, path -> ("index.html".equals(path) ? "<html>synci</html>" : "").getBytes(StandardCharsets.UTF_8));
+        server = new RelayServer(clipsDir, 0, path -> {
+            if ("index.html".equals(path)) return "<html>synci</html>".getBytes(StandardCharsets.UTF_8);
+            throw new java.io.FileNotFoundException(path);
+        });
         server.start();
         port = server.port();
     }
