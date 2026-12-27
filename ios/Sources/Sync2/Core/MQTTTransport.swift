@@ -20,7 +20,7 @@ enum MqttCodec {
         return out
     }
 
-    static func packet(type: UInt8, flags: UInt8 = 0, body: Data) -> Data {
+    static func packet(type: UInt8, flags: UInt8 = 0, body: Data = Data()) -> Data {
         var out = Data([(type << 4) | (flags & 0x0f)])
         out.append(encodeLength(body.count))
         out.append(body)
