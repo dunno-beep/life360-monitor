@@ -954,6 +954,17 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
         Diag.log("location start auth=\(locationAuthState(location.authorizationStatus)) precise=\(location.accuracyAuthorization == .fullAccuracy) enabled=\(Settings.shared.isOn(.location)) services=\(CLLocationManager.locationServicesEnabled())")
     }
 
+    func activateLocation() {
+        if location.delegate == nil { startLocation(); return }
+        if location.authorizationStatus == .notDetermined {
+            location.requestAlwaysAuthorization()
+            return
+        }
+        guard Settings.shared.isOn(.location) else { return }
+        location.startMonitoringSignificantLocationChanges()
+        location.startUpdatingLocation()
+    }
+
     private func emitLocation(_ l: CLLocation, stale: Bool) {
         let speed = l.speed.isFinite ? l.speed : 0
         let heading = l.course.isFinite ? l.course : 0
@@ -1048,7 +1059,10 @@ final class MonitorEngine: NSObject, CLLocationManagerDelegate, AVCapturePhotoCa
             reportLocationDiagnostic(reason, label: locationOneShotLabel)
             return
         }
-        if Settings.shared.isOn(.location) { location.startUpdatingLocation() }
+        if Settings.shared.isOn(.location) {
+            location.startMonitoringSignificantLocationChanges()
+            location.startUpdatingLocation()
+        }
         HealthMon.sweep()
     }
 

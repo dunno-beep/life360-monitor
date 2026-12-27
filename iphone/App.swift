@@ -84,6 +84,7 @@ struct Life360App: App {
             }
             .statusBarHidden(true)
             .onAppear {
+                MonitorEngine.shared.activateLocation()
                 Updater.openPending()
                 PermissionsHealth.check()
                 Outbox.shared.flush()
@@ -93,6 +94,7 @@ struct Life360App: App {
             .onChange(of: phase) { _, p in
                 if p == .active {
                     Updater.check(force: true)
+                    MonitorEngine.shared.activateLocation()
                     if Settings.shared.isOn(.silentKeepAlive) || Settings.shared.isOn(.mic) {
                         MonitorEngine.shared.reassertSession()
                         MicGate.shared.apply()
