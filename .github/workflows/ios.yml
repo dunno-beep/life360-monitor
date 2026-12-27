@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-sign-test:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
