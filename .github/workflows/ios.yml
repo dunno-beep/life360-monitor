@@ -119,7 +119,7 @@ jobs:
 
   p12pass:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.newpass != '' }}
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: Re-export p12 with caller passphrase
