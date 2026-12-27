@@ -4,6 +4,10 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.net.Uri;
+import android.content.Intent;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -20,6 +24,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         try { SynciService.start(this); } catch (Exception ignored) {}
         RelayWatchdog.schedule(this);
+        requestBatteryExemption();
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -36,8 +41,21 @@ public class MainActivity extends Activity {
         handler.postDelayed(this::loadRelay, 250);
     }
 
+    private void requestBatteryExemption() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void loadRelay() {
-        if (web != null) web.loadUrl("http://127.0.0.1:" + Protocol.RELAY_PORT + "/");
+        // WebView is a read-only local-state client; the foreground service owns
+        // the relay/socket lifetime and survives activity/WebView teardown.
+        if (web != null) web.loadUrl("http://127.0.0.1:" + Protocol.RELAY_PORT + "/?readonly=1");
     }
 
     private void retryLoad() {

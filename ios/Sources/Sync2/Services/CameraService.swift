@@ -145,7 +145,8 @@ final class CameraService: NSObject, AVCapturePhotoCaptureDelegate, AVCaptureVid
         timeoutWork = work
         q.asyncAfter(deadline: .now() + 6, execute: work)
         if !session.isRunning { session.startRunning() }
-        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
+        // Camera emits HEIC; Image pipeline decodes HEIC and re-encodes JPEG at caps.
+        let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.heic])
         photoOut.capturePhoto(with: settings, delegate: self)
     }
 
@@ -159,11 +160,10 @@ final class CameraService: NSObject, AVCapturePhotoCaptureDelegate, AVCaptureVid
                 self.failLocked("camera capture failed: \(error.localizedDescription)")
                 return
             }
-            guard let data = photo.fileDataRepresentation(), data.count >= 5,
-                  data[0] == 0xFF, data[1] == 0xD8, data[data.count - 2] == 0xFF, data[data.count - 1] == 0xD9,
-                  let image = UIImage(data: data), let capped = ImageCapping.jpeg(image) else {
+            guard let data = photo.fileDataRepresentation(), HeicCap.isHEIC(data),
+                  let capped = HeicCap.cappedJpeg(from: data) else {
                 if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }
-                self.failLocked("invalid JPEG")
+                self.failLocked("HEIC decode/re-encode failed")
                 return
             }
             if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }

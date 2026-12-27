@@ -67,6 +67,7 @@ public final class MediaAssembler {
     private int oversizeCount = 0;
     private int corruptCount = 0;
     private int ingestEvents = 0;
+    private int duplicateChunks = 0;
 
     public MediaAssembler(Consumer<String> onLog, Sink sink) {
         this.onLog = onLog == null ? s -> {} : onLog;
@@ -76,6 +77,12 @@ public final class MediaAssembler {
     public synchronized int oversizeCount() { return oversizeCount; }
     public synchronized int corruptCount() { return corruptCount; }
     public synchronized int ingestEvents() { return ingestEvents; }
+    public synchronized int duplicateChunks() { return duplicateChunks; }
+    public synchronized int inFlightBlobs() {
+        int n = 0;
+        for (State st : blobs.values()) if (!st.complete) n++;
+        return n;
+    }
 
     private void log(String line) {
         ingestEvents++;
@@ -138,6 +145,7 @@ public final class MediaAssembler {
                 log("media conflicting duplicate blob=" + blobId + " seq=" + seq);
                 return reject(blobId, seq, "corrupt");
             }
+            duplicateChunks++;
             return new Ack(blobId, seq, true, "", false, true, false, haveOf(st));
         }
         st.chunks.put(seq, chunk);

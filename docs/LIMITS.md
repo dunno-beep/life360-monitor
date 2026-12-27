@@ -5,6 +5,7 @@
 - Whole-blob ingest ceiling: **64 MiB (67,108,864 bytes)** = 256 chunks × 256 KB.
   Blobs above the ceiling fail cleanly and increment/log an `ingest oversize` counter;
   they are never silently dropped.
+- Camera emits HEIC; HEIC is decoded and re-encoded as JPEG on one capped path (not passthrough).
 - **Capture caps are 1600 px / 200 KB JPEG** and **16 kHz mono / 60 s WAV**:
   - JPEG longest edge <= 1600 px, encoded size <= 200 KB (204,800 bytes).
   - WAV captured 16 kHz mono, <= 60 s per blob (longer captures are segmented).

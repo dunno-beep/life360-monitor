@@ -22,6 +22,15 @@ android {
     buildFeatures {
         buildConfig = true
     }
+
+    buildTypes {
+        debug {
+            buildConfigField("boolean", "HARNESS", "true")
+        }
+        release {
+            buildConfigField("boolean", "HARNESS", "false")
+        }
+    }
 }
 
 dependencies {

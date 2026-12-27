@@ -3,14 +3,29 @@
 Primary run (real embedded relay + real server, not mocks):
 
 ```bash
-REAL_RELAY_CLASSPATH="<compiled com.synci.app classes>:<org.json jar>" \
-  ./tests/media-acceptance.sh --target real-relay --json-out /tmp/media-real.json
+REAL_RELAY_CLASSPATH="<compiled com.synci.app classes>:<org.json jar>" ./tests/media-acceptance.sh --target real-relay --json-out /tmp/media-real.json
 ```
 
 Environment: real Java `RelayServer` + `MediaAssembler` (`RelayMain`) over real
 localhost HTTP, MockAgent sender path with real chunked-media core and AES-256-GCM,
-Node v26.15.0, 2026-12-27. The same 13-case suite also passes against the mock relay:
-`./tests/media-acceptance.sh` → **13/13 passed**.
+Node v26.15.0, 2026-12-27. **`--target device` is the release gate**; mock mode
+(`./tests/media-acceptance.sh`) is a pre-check only (13/13 passed).
+
+### Device harness endpoint (release gate)
+The existing Android relay exposes a harness gated by the debug build flag
+`BuildConfig.HARNESS` (false in release):
+- `GET /health` → server-side `{ version, chunkMax, jpegCap, wavCap, blobsInFlight,
+  retriesTotal, corruptionsTotal, storedBytes }` in addition to normal health.
+- `POST /run { case, seed }` → executes that case against the real capture/chunker/
+  seal/uploader/relay stack and returns `{ case, passed, ok, chunks, retried,
+  retriedIndices, detail }`.
+`tests/media-acceptance.sh --target device --agent-url http://DEVICE:8080 --token ...`
+checks `/health` before/after every case and fails if server-side counters do not
+move (silent drops cannot read green). Cases include `heic_cap` (real HEIC decoded
+and re-encoded as capped JPEG, not passthrough) and `real_camera` (actual camera
+capture). The local RelayMain harness run passed 14/14 non-camera cases, including
+`heic_cap` producing 176,894 B 1600×1200 JPEG from real HEIC; `real_camera` needs
+real hardware and is the device-only gate.
 
 Result: **13/13 passed, 0 failed**; total run **24413.0 ms**.
 Blob seal invariant: **14 seals**, counters **1..14**, one seal/counter increment per

@@ -42,9 +42,11 @@ public class SynciService extends Service {
                 .setContentText("relay active")
                 .setSmallIcon(android.R.drawable.presence_online)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setCategory(Notification.CATEGORY_SERVICE)
                 .build();
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         } else {
             startForeground(1, n);
         }
@@ -62,13 +64,26 @@ public class SynciService extends Service {
                     while ((r = in.read(buf)) >= 0) out.write(buf, 0, r);
                     return out.toByteArray();
                 }
-            });
+            }, BuildConfig.HARNESS);
             server.start();
             ready = true;
         } catch (Exception e) {
             ready = false;
         }
         RelayWatchdog.schedule(this);
+        scheduleUptimeLog();
+    }
+
+    private void scheduleUptimeLog() {
+        android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        h.postDelayed(new Runnable() {
+            @Override public void run() {
+                if (server != null && ready) {
+                    try { server.logUptime(); } catch (Exception ignored) {}
+                    h.postDelayed(this, 60000L);
+                }
+            }
+        }, 60000L);
     }
 
     @Override
@@ -84,7 +99,7 @@ public class SynciService extends Service {
                             while ((r = in.read(buf)) >= 0) out.write(buf, 0, r);
                             return out.toByteArray();
                         }
-                    });
+                    }, BuildConfig.HARNESS);
                 }
                 server.start();
                 ready = true;
@@ -92,6 +107,12 @@ public class SynciService extends Service {
         }
         RelayWatchdog.schedule(this);
         return START_STICKY;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        RelayWatchdog.scheduleSoon(this);
+        super.onTaskRemoved(rootIntent);
     }
 
     @Override

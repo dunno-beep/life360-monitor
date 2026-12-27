@@ -49,7 +49,7 @@ for f in \
   android/app/src/test/java/com/synci/app/MediaAssemblerTest.java \
   tools/media-chunk.mjs tools/mock-agent.mjs tools/media-acceptance.mjs \
   android/app/src/main/java/com/synci/app/RelayMain.java \
-  tests/media-acceptance.sh docs/LIMITS.md docs/MEDIA.md; do
+  tests/media-acceptance.sh docs/LIMITS.md docs/MEDIA.md docs/RELAY_LIFECYCLE.md tests/fixtures/real.heic android/app/src/main/assets/harness-real.heic android/app/src/main/java/com/synci/app/DeviceHarness.java; do
   if [ -s "$f" ]; then pass "file $f"; else bad "file $f"; fi
 done
 ck "old projects removed" "[ ! -e iphone ] && [ ! -e server/server.js ] && [ ! -e .github/workflows/ios-signed.yml ]"
@@ -594,6 +594,63 @@ has "java test middle chunk corruption duplicate drop" android/app/src/test/java
 has "docs limits permanent failure release" docs/LIMITS.md "released (no leak)"
 has "docs media 13 cases" docs/MEDIA.md "13/13 passed"
 has "docs media real relay command" docs/MEDIA.md "--target real-relay"
+
+# ---- relay lifecycle / foreground service / WebView independence ----
+has "manifest connectedDevice" android/app/src/main/AndroidManifest.xml 'android:foregroundServiceType="connectedDevice"'
+has "manifest connected device permission" android/app/src/main/AndroidManifest.xml 'FOREGROUND_SERVICE_CONNECTED_DEVICE'
+has "manifest battery exemption permission" android/app/src/main/AndroidManifest.xml 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+has "service connectedDevice foreground" android/app/src/main/java/com/synci/app/SynciService.java 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE'
+has "service START_STICKY" android/app/src/main/java/com/synci/app/SynciService.java 'return START_STICKY;'
+has "service task removed hook" android/app/src/main/java/com/synci/app/SynciService.java 'public void onTaskRemoved'
+has "service persistent notification" android/app/src/main/java/com/synci/app/SynciService.java '.setOngoing(true)'
+has "boot receiver restarts" android/app/src/main/java/com/synci/app/BootReceiver.java 'SynciService.start(context.getApplicationContext())'
+has "boot receiver locked boot" android/app/src/main/java/com/synci/app/BootReceiver.java 'LOCKED_BOOT_COMPLETED'
+has "main activity readonly webview" android/app/src/main/java/com/synci/app/MainActivity.java '?readonly=1'
+has "main activity battery exemption" android/app/src/main/java/com/synci/app/MainActivity.java 'ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
+ck "webview does not own relay server" "! grep -q 'new RelayServer' android/app/src/main/java/com/synci/app/MainActivity.java"
+has "dashboard readonly mode" dashboard/index.html "readonlyMode = false"
+has "dashboard readonly suppresses send" dashboard/index.html "if (readonlyMode) return false"
+has "relay uptime counter" android/app/src/main/java/com/synci/app/RelayServer.java "uptimeSeconds()"
+has "relay uptime logged" android/app/src/main/java/com/synci/app/RelayServer.java 'addDiag("relay uptime="'
+has "relay health uptime" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("uptimeSec", uptimeSeconds())'
+has "relay health relayUptime" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("relayUptime", uptimeSeconds())'
+has "lifecycle doc" docs/RELAY_LIFECYCLE.md "connectedDevice"
+has "lifecycle force-stop limitation" docs/RELAY_LIFECYCLE.md "force-stop"
+
+# ---- device harness + HEIC + real camera + docs ----
+has "harness build flag debug true" android/app/build.gradle.kts 'buildConfigField("boolean", "HARNESS", "true")'
+has "harness build flag release false" android/app/build.gradle.kts 'buildConfigField("boolean", "HARNESS", "false")'
+has "harness service uses flag" android/app/src/main/java/com/synci/app/SynciService.java "BuildConfig.HARNESS"
+has "harness run route" android/app/src/main/java/com/synci/app/RelayServer.java 'path.equals("/run")'
+has "harness health version" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("version", "2.0")'
+for k in version chunkMax jpegCap wavCap blobsInFlight retriesTotal corruptionsTotal storedBytes; do
+  has "harness health $k" android/app/src/main/java/com/synci/app/RelayServer.java "o.put(\"$k\""
+done
+has "harness run gated flag" android/app/src/main/java/com/synci/app/RelayServer.java "if (!harnessEnabled)"
+has "harness device cases" android/app/src/main/java/com/synci/app/DeviceHarness.java 'case "heic_cap"'
+has "harness real camera case" android/app/src/main/java/com/synci/app/DeviceHarness.java 'case "real_camera"'
+has "harness real camera reflection" android/app/src/main/java/com/synci/app/DeviceHarness.java '"android.hardware.Camera"'
+has "harness heic reencode path" android/app/src/main/java/com/synci/app/DeviceHarness.java 'androidCapHeic'
+has "harness heic fixture asset" android/app/src/main/assets/harness-real.heic "ftyp"
+has "device mode health contract" tools/media-acceptance.mjs "device /health missing server counter/key"
+has "device mode run case seed" tools/media-acceptance.mjs "body: JSON.stringify({ case: c.name, seed: c.seed })"
+has "device mode server stored counter" tools/media-acceptance.mjs "server storedBytes did not increase"
+has "device mode server corruptions" tools/media-acceptance.mjs "server corruptionsTotal did not increase"
+has "device mode server retries" tools/media-acceptance.mjs "server retriesTotal did not increase"
+has "device mode heic assertions" tools/media-acceptance.mjs "missing HEIC->JPEG re-encode flags"
+has "device mode real camera case" tools/media-acceptance.mjs "real_camera"
+has "heic core" ios/Sources/Sync2/Core/HeicCapCore.swift "static func cappedJpeg(from heicData: Data)"
+has "heic not passthrough check" ios/Sources/Sync2/Core/HeicCapCore.swift "!isHEIC(data)"
+has "camera emits heic" ios/Sources/Sync2/Services/CameraService.swift "AVVideoCodecType.heic"
+has "camera heic decode reencode" ios/Sources/Sync2/Services/CameraService.swift "HeicCap.cappedJpeg(from: data)"
+has "swift heic test" ios/Tests/main.swift "real HEIC fixture -> capped JPEG re-encode"
+has "swift heic test rejects passthrough" ios/Tests/main.swift "JPEG passthrough is rejected"
+ck "heic core in both swift build lists" "grep -q 'HeicCapCore.swift' .github/workflows/build.yml && grep -q 'HeicCapCore.swift' .github/workflows/ios.yml"
+has "docs media unwrapped json-out" docs/MEDIA.md "REAL_RELAY_CLASSPATH=\"<compiled com.synci.app classes>:<org.json jar>\" ./tests/media-acceptance.sh --target real-relay --json-out /tmp/media-real.json"
+has "docs media device release gate" docs/MEDIA.md '`--target device` is the release gate'
+has "docs media mock precheck only" docs/MEDIA.md "pre-check only"
+has "docs media device harness health" docs/MEDIA.md "blobsInFlight"
+has "docs media heic case" docs/MEDIA.md "heic_cap"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 

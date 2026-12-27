@@ -84,6 +84,8 @@ function mergeAlerts(prev, incoming) {
 /* testable-end */
 var state = { keys: [], keyIds: new Set(), alerts: [], clips: [], diag: [], loc: null, trail: [], boot: null, health: null, clipboard: '', mediaStored: [], token: 'a16f5ddfad9572dde90235653d5279015f68b70a507a9096' };
 var ws = null, wsRetry = 0, wsTimer = null, lastMsgAt = 0;
+var readonlyMode = false;
+try { readonlyMode = new URLSearchParams(location.search).get('readonly') === '1'; } catch (e) {}
 
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (m) { return ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[m]; }); }
@@ -123,6 +125,7 @@ function wsURL() {
   return relayBase().replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(state.token);
 }
 function send(obj) {
+  if (readonlyMode) return false; // read-only local-state client (Android WebView)
   var p = Object.assign({}, obj);
   if (ws && ws.readyState === 1) { ws.send(JSON.stringify(p)); return true; }
   return false;
@@ -312,6 +315,9 @@ Promise.all([idbGet('keys'), idbGet('alerts'), idbGet('clips'), idbGet('loc'), i
   if (vals[4]) { state.clipboard = String(vals[4]); $('clipboardBox').textContent = state.clipboard; }
   renderKeylog(); renderAlerts(); renderClips(); renderLive();
 });
+if (readonlyMode) {
+  ['listenBtn','stopBtn','snapBtn','frontBtn','locateBtn'].forEach(function (id) { var el = $(id); if (el) el.style.display = 'none'; });
+}
 connectWS();
 pollHealth();
 setInterval(pollHealth, 5000);

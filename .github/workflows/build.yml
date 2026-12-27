@@ -44,6 +44,7 @@ jobs:
             ios/Sources/Sync2/Core/Diag.swift \
             ios/Sources/Sync2/Core/SettingsCore.swift \
             ios/Sources/Sync2/Core/WAVCore.swift \
+            ios/Sources/Sync2/Core/HeicCapCore.swift \
             ios/Sources/Sync2/Core/MediaChunkCore.swift \
             ios/Sources/Sync2/Core/FeaturesPreservedCore.swift \
             ios/Sources/Sync2/Core/MediaUploader.swift \

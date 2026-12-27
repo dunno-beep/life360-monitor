@@ -41,6 +41,8 @@ public final class RelayServer {
     private final File clipsDir;
     private final AssetSource assets;
     private final int requestedPort;
+    private final boolean harnessEnabled;
+    private final long startedAtMs = System.currentTimeMillis();
     private static final int MAX_BODY_BYTES = MediaAssembler.MAX_BLOB_BYTES;
     private final WireCrypto crypto = new WireCrypto(Protocol.DEVICE_TOKEN);
     private final WireCrypto mediaCrypto = new WireCrypto(Protocol.DEVICE_TOKEN);
@@ -64,6 +66,7 @@ public final class RelayServer {
     private final List<JSONObject> clips = new ArrayList<>();
     private final List<JSONObject> mediaStored = new ArrayList<>();
     private final java.util.concurrent.atomic.AtomicInteger mediaRequests = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicLong storedBytesTotal = new java.util.concurrent.atomic.AtomicLong();
     private final JSONObject health = new JSONObject();
     private final JSONObject mic = initialMic();
     private String photo;
@@ -88,9 +91,14 @@ public final class RelayServer {
     }
 
     public RelayServer(File clipsDir, int port, AssetSource assets) {
+        this(clipsDir, port, assets, false);
+    }
+
+    public RelayServer(File clipsDir, int port, AssetSource assets, boolean harnessEnabled) {
         this.clipsDir = clipsDir;
         this.requestedPort = port;
         this.assets = assets;
+        this.harnessEnabled = harnessEnabled;
         if (!clipsDir.exists()) clipsDir.mkdirs();
         this.mediaAssembler = new MediaAssembler(line -> {
             try { addDiag(line); } catch (Exception ignored) {}
@@ -141,6 +149,24 @@ public final class RelayServer {
             mediaStored.add(meta);
             while (mediaStored.size() > 200) mediaStored.remove(0);
         }
+        storedBytesTotal.addAndGet(blob.sealed.length);
+    }
+
+    public boolean harnessEnabled() { return harnessEnabled; }
+
+    public byte[] harnessAsset(String path) throws IOException {
+        if (assets != null) return assets.read(path);
+        File f = new File(path);
+        if (f.isFile()) return java.nio.file.Files.readAllBytes(f.toPath());
+        throw new IOException("asset not found: " + path);
+    }
+
+    public long storedBytesTotal() { return storedBytesTotal.get(); }
+
+    public long uptimeSeconds() { return Math.max(0, (System.currentTimeMillis() - startedAtMs) / 1000L); }
+
+    public void logUptime() throws Exception {
+        addDiag("relay uptime=" + uptimeSeconds() + "s");
     }
 
     public int port() {
@@ -236,9 +262,22 @@ public final class RelayServer {
                     .put("ingestEvents", mediaAssembler.ingestEvents())
                     .put("requests", mediaRequests.get()));
             o.put("clipboard", clipboardText);
+            o.put("uptime", uptimeSeconds());
+            o.put("uptimeSec", uptimeSeconds());
+            o.put("relayUptime", uptimeSeconds());
             o.put("mic", mic);
             o.put("health", health);
             o.put("keylog", keylogHealth());
+            if (harnessEnabled) {
+                o.put("version", "2.0");
+                o.put("chunkMax", MediaAssembler.MAX_CHUNK_BYTES);
+                o.put("jpegCap", 200 * 1024);
+                o.put("wavCap", 60);
+                o.put("blobsInFlight", mediaAssembler.inFlightBlobs());
+                o.put("retriesTotal", mediaAssembler.duplicateChunks());
+                o.put("corruptionsTotal", mediaAssembler.corruptCount());
+                o.put("storedBytes", storedBytesTotal.get());
+            }
             return o;
         }
     }
@@ -518,7 +557,27 @@ public final class RelayServer {
             }
             if (off != body.length) body = java.util.Arrays.copyOf(body, off);
 
-            if (path.equals("/media")) {
+            if (path.equals("/run")) {
+                if (!harnessEnabled) { sendHttp(out, 404, "application/json", "{\"error\":\"not found\"}".getBytes(StandardCharsets.UTF_8)); return; }
+                if (!method.equalsIgnoreCase("POST") || !isAnyToken(token)) { sendHttp(out, 403, "application/json", "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8)); return; }
+                String caseName = "";
+                long seed = 1;
+                try {
+                    JSONObject req = new JSONObject(new String(body, StandardCharsets.UTF_8));
+                    caseName = req.optString("case", req.optString("name", ""));
+                    seed = req.optLong("seed", 1);
+                } catch (Exception ignored) {}
+                JSONObject result;
+                try {
+                    result = DeviceHarness.run(this, caseName, seed);
+                } catch (Throwable t) {
+                    result = new JSONObject();
+                    result.put("case", caseName); result.put("passed", false); result.put("ok", false);
+                    result.put("chunks", 0); result.put("retried", new JSONArray()); result.put("retriedIndices", new JSONArray());
+                    result.put("detail", String.valueOf(t));
+                }
+                sendHttp(out, 200, "application/json", result.toString().getBytes(StandardCharsets.UTF_8));
+            } else if (path.equals("/media")) {
                 if (!method.equalsIgnoreCase("POST") || !tokenEq(token, Protocol.DEVICE_TOKEN)) {
                     sendHttp(out, 403, "application/json", "{\"error\":\"forbidden\"}".getBytes(StandardCharsets.UTF_8)); return;
                 }

@@ -110,6 +110,26 @@ var badTag = sealedClip
 badTag[badTag.count - 1] ^= 0x01
 expectThrows(WireCryptoError.decryptFailed, "clip tag rejected") { _ = try crypto.openClip(badTag) }
 
+// MARK: real HEIC fixture -> capped JPEG re-encode (not passthrough)
+let heicURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("tests/fixtures/real.heic")
+let heicData = try Data(contentsOf: heicURL)
+expect(HeicCap.isHEIC(heicData), "fixture is real HEIC")
+expect(!HeicCap.isJPEG(heicData), "HEIC fixture is not JPEG")
+if let dim = HeicCap.dimensions(heicData) {
+    expect(max(dim.width, dim.height) > 1600, "HEIC fixture exceeds 1600 px before cap")
+}
+let cappedJpeg = HeicCap.cappedJpeg(from: heicData)
+expect(cappedJpeg != nil, "real HEIC decodes and re-encodes")
+if let capped = cappedJpeg {
+    expect(HeicCap.isJPEG(capped), "re-encode output is JPEG")
+    expect(!HeicCap.isHEIC(capped), "re-encode output is not HEIC passthrough")
+    expect(capped.count <= HeicCap.maxJpegBytes, "re-encoded JPEG <= 200KB")
+    if let dim = HeicCap.dimensions(capped) {
+        expect(max(dim.width, dim.height) <= 1600, "re-encoded JPEG <= 1600 px")
+    } else { expect(false, "re-encoded JPEG dimensions readable") }
+    expect(HeicCap.cappedJpeg(from: capped) == nil, "JPEG passthrough is rejected")
+}
+
 // MARK: preserved features: app group store, clipboard, pairing/QR core, media blob crypto/config
 let groupSuite = "sync2.test.\(UUID().uuidString)"
 let groupStore = AppGroupStore(suiteName: groupSuite)

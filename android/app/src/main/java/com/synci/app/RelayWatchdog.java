@@ -15,6 +15,19 @@ public final class RelayWatchdog {
 
     private RelayWatchdog() {}
 
+    public static void scheduleSoon(Context ctx) {
+        try {
+            Context app = ctx.getApplicationContext();
+            AlarmManager am = (AlarmManager) app.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) return;
+            Intent i = new Intent(app, RelayWatchdogReceiver.class).setAction(ACTION);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getBroadcast(app, REQUEST, i, flags);
+            am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 2000L, pi);
+        } catch (Exception ignored) {}
+    }
+
     public static void schedule(Context ctx) {
         try {
             Context app = ctx.getApplicationContext();
