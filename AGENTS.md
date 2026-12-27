@@ -8,6 +8,9 @@ source. Old commits are reference only.
 ## Fixed facts (do not drift)
 
 - iOS target: iPhone 13, iOS 26.6, no jailbreak, no TrollStore, signed/sideloaded only.
+  CI conflict: the available `macos-15` runner ships Xcode 26.3 (no iOS 26.6 SDK)
+  and `macos-26` queued/cancelled, so the build minimum is 26.0; the app runs on
+  iOS 26.6. Report this conflict; do not silently claim a 26.6 SDK build.
 - iOS bundle id: `app.cassava9339.ivory1607` (EXACT, never a wildcard).
 - Keyboard appex bundle id: `app.cassava9339.ivory1607.keyboard` (target `Life360Keyboard`).
 - Team: `LJ2439J8P7`.
