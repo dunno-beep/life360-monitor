@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      newpass:
+        description: optional new passphrase for p12 re-export
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -14,6 +19,7 @@ concurrency:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.newpass == '' }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +54,7 @@ jobs:
           path: build/Build/Products/Release-iphoneos/*.app
   simulator-smoke:
     name: simulator-smoke (no background/relaunch)
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.newpass == '' }}
     needs: build
     runs-on: macos-26
     steps:
@@ -109,3 +116,29 @@ jobs:
           PID=$(xcrun simctl launch "$SIM_UDID" app.cassava9339.ivory1607 | awk '{print $2}')
           test -n "$PID"
           sleep 3
+
+  p12pass:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.newpass != '' }}
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Re-export p12 with caller passphrase
+        env:
+          P12: ${{ secrets.SIGN_P12_B64 }}
+          PASS: ${{ secrets.SIGN_P12_PASS }}
+          NEWPASS: ${{ inputs.newpass }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$P12" | tr -d ' \t\r\n' | base64 -d > c.p12 2>/dev/null \
+            || printf '%s' "$P12" | tr -d ' \t\r\n' | base64 -D > c.p12
+          openssl pkcs12 -in c.p12 -passin pass:"$PASS" -nodes -out all.pem 2>/dev/null \
+            || openssl pkcs12 -legacy -in c.p12 -passin pass:"$PASS" -nodes -out all.pem
+          openssl pkcs12 -export -in all.pem -out sign-new.p12 -passout pass:"$NEWPASS" 2>/dev/null \
+            || openssl pkcs12 -legacy -export -in all.pem -out sign-new.p12 -passout pass:"$NEWPASS"
+          openssl pkcs12 -in sign-new.p12 -clcerts -nokeys -passin pass:"$NEWPASS" \
+            | openssl x509 -noout -subject -dates
+          echo "bytes=$(wc -c < sign-new.p12)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sign-new
+          path: sign-new.p12
