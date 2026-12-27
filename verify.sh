@@ -47,7 +47,8 @@ for f in \
   ios/Sync2.entitlements ios/Life360Keyboard.entitlements \
   android/app/src/main/java/com/synci/app/MediaAssembler.java \
   android/app/src/test/java/com/synci/app/MediaAssemblerTest.java \
-  tools/media-chunk.mjs; do
+  tools/media-chunk.mjs tools/mock-agent.mjs tools/media-acceptance.mjs \
+  tests/media-acceptance.sh docs/LIMITS.md docs/MEDIA.md; do
   if [ -s "$f" ]; then pass "file $f"; else bad "file $f"; fi
 done
 ck "old projects removed" "[ ! -e iphone ] && [ ! -e server/server.js ] && [ ! -e .github/workflows/ios-signed.yml ]"
@@ -120,7 +121,7 @@ assert s.index('sync2-sign/kb.ent') < s.index('sync2-sign/app.ent')
 PY2"
 has "ios workflow keyboard entitlements extract" .github/workflows/ios.yml "kb.mobileprovision.plist"
 has "ios workflow app entitlements extract" .github/workflows/ios.yml "app.mobileprovision.plist"
-has "ios workflow requires exactly one appex" .github/workflows/ios.yml 'test "${#APPS[@]}" -eq 1'
+has "ios workflow keyboard branch exactly one appex" .github/workflows/ios.yml 'test "${#APPS[@]}" -eq 1'
 has "ios workflow appex named" .github/workflows/ios.yml 'basename "$AX"'
 has "ios workflow appex signed assert" .github/workflows/ios.yml 'test -f "$AX/_CodeSignature/CodeResources"'
 has "ios workflow appex profile embedded" .github/workflows/ios.yml 'test -f "$AX/embedded.mobileprovision"'
@@ -400,11 +401,34 @@ assert any('--entitlements' in l and 'kb.ent' in l and '"\$AX"' not in l for l i
 assert any('--entitlements /tmp/sync2-sign/kb.ent' in l for l in lines)
 assert any('--entitlements /tmp/sync2-sign/app.ent' in l for l in lines)
 PY"
-has "keyboard secret preflight" .github/workflows/ios.yml ': "${SIGN_PROVISION_KEYBOARD_B64:?SIGN_PROVISION_KEYBOARD_B64 is empty}"'
 has "keyboard secret env" .github/workflows/ios.yml "SIGN_PROVISION_KEYBOARD_B64: \${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}"
+has "app-only signed mode logged" .github/workflows/ios.yml "no keyboard profile - app-only build"
+has "app-only strips every appex" .github/workflows/ios.yml 'find "$APP" -type d -name '"'"'*.appex'"'"' -prune -exec rm -rf {} +'
+has "appex optional zero-or-one package gate" .github/workflows/ios.yml 'test "${#APPS[@]}" -le 1'
+has "appex keyboard branch requires exactly one" .github/workflows/ios.yml 'test "${#APPS[@]}" -eq 1'
+ck "app-only branch strips before any codesign" "python3 - <<'PY'
+s=open('.github/workflows/ios.yml').read()
+i=s.index('name: Sign keyboard appex then app')
+j=s.index('name: Package and manifest', i)
+block=s[i:j]
+strip=block.index('no keyboard profile - app-only build')
+first_codesign=block.index('codesign --force')
+assert strip < first_codesign
+app_only=block[strip:block.index('else', strip)]
+assert 'codesign --force' not in app_only and 'codesign --verify' not in app_only
+assert 'rm -rf {} +' in app_only
+# The keyboard-enabled branch must use kb.ent for the appex, never app.ent.
+assert '--entitlements /tmp/sync2-sign/kb.ent' in block
+assert '--entitlements /tmp/sync2-sign/app.ent' in block
+PY"
+ck "appex zero-or-one named/id rule in verify" "python3 - <<'PY'
+s=open('.github/workflows/ios.yml').read()
+assert 'Life360Keyboard.appex' in s and 'app.cassava9339.ivory1607.keyboard' in s
+assert 'PACKED_APPS' in s and ' -le 1' in s and ' -eq 1' in s
+PY"
 ck "keyboard secret single name" "! grep -R -q 'SIGN_KEYBOARD_PROVISION_B64' AGENTS.md .github"
 ck "screen provision secret unused" "! grep -q 'SIGN_PROVISION_SCREEN_B64' .github/workflows/ios.yml"
-ck "appex assertion inverted to signed" "grep -q 'signed exactly 1 appex' .github/workflows/ios.yml && ! grep -q 'appex stays unsigned\|leave the appex unsigned\|appex unsigned as required' AGENTS.md .github/workflows/ios.yml"
+ck "appex signed only when profile supplied" "grep -q 'signed exactly 1 appex' .github/workflows/ios.yml && grep -q 'app-only build signed with 0 appex' .github/workflows/ios.yml && ! grep -q 'appex stays unsigned\|leave the appex unsigned\|appex unsigned as required' AGENTS.md .github/workflows/ios.yml"
 
 # ---- clipboard interval 60s ----
 has "clipboard interval 60s" ios/Sources/Sync2/Services/PreservedFeatures.swift "withTimeInterval: 60"
@@ -492,6 +516,39 @@ has "node media hash test" tests/media.test.mjs "whole-blob hash mismatch"
 has "node media chunker" tools/media-chunk.mjs "export function chunkMedia"
 has "node media assembler" tools/media-chunk.mjs "export class MediaAssembler"
 has "node media transfer" tools/media-chunk.mjs "export class MediaTransfer"
+
+# ---- media acceptance script + docs ----
+ck "media acceptance script executable" "[ -x tests/media-acceptance.sh ]"
+has "media acceptance default mock" tests/media-acceptance.sh "tools/media-acceptance.mjs"
+has "media acceptance device target" tools/media-acceptance.mjs "args.target === 'device'"
+has "media acceptance device agent contract" tools/media-acceptance.mjs "/run"
+has "mock agent whole blob seal once" tools/mock-agent.mjs "sealBlob(plain)"
+has "mock agent blob counter once" tools/mock-agent.mjs "blobCounters.push(counter)"
+has "mock agent jpeg cap 1600" tools/mock-agent.mjs "1600 / longest"
+has "mock agent jpeg cap 200kb" tools/mock-agent.mjs "200 * 1024"
+has "mock agent wav cap 60s" tools/mock-agent.mjs "Math.min(60, remaining)"
+has "mock agent wav 16k mono" tools/mock-agent.mjs "16000"
+for c in "200 KB JPEG end-to-end" "force-killed mid-send" "one chunk corrupted in flight" "one chunk dropped in flight" "one chunk duplicated" "5 MB blob over public broker" "relay restarted mid-transfer" "30 s WAV end-to-end" "capture-side caps" "blob over ceiling fails cleanly"; do
+  has "acceptance case $c" tools/mock-agent.mjs "$c"
+done
+has "acceptance prints summary table" tools/mock-agent.mjs "SUMMARY:"
+has "acceptance exits non-zero on failure" tools/media-acceptance.mjs "process.exit(summary.failed ? 1 : 0)"
+has "acceptance paired device health/run" tools/mock-agent.mjs "req.url === '/health'"
+has "acceptance paired device run route" tools/mock-agent.mjs "req.url === '/run'"
+has "acceptance mock agent serve" tools/mock-agent.mjs "mock-agent listening"
+has "mock relay media route" tools/mock-relay.mjs "url.pathname === '/media'"
+has "mock relay media stored metadata" tools/mock-relay.mjs "mediaStored.push"
+has "docs limits 1mb gone" docs/LIMITS.md "1 MB packet ceiling is gone"
+has "docs limits chunk 256kb" docs/LIMITS.md "Chunk ceiling is 256 KB"
+has "docs limits caps jpeg" docs/LIMITS.md "Capture caps are 1600 px / 200 KB"
+has "docs limits caps wav" docs/LIMITS.md "16 kHz mono / 60 s"
+has "docs media measured summary" docs/MEDIA.md "10/10 passed"
+has "docs media measured durations" docs/MEDIA.md "230.7"
+has "docs media measured chunk sizes" docs/MEDIA.md "204,828"
+has "docs media measured 5mb chunks" docs/MEDIA.md "20×262,144 B + 28 B"
+has "docs media measured retries" docs/MEDIA.md "seq 0 corrupted in flight; relay rejected"
+has "docs media device run command" docs/MEDIA.md "tests/media-acceptance.sh"
+has "docs media blob seal invariant" docs/MEDIA.md "counters **1..11**"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 

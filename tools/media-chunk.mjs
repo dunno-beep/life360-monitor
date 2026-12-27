@@ -129,7 +129,7 @@ export class MediaAssembler {
       }
       st.complete = true;
       const stored = { blobId, kind: st.kind, name: st.name, seconds: st.seconds, sha256: st.sha256,
-        bytes: whole.length, sealed: whole };
+        bytes: whole.length, total: st.total, sealed: whole };
       this.stored.set(blobId, stored);
       try { this.onComplete(stored); } catch {}
       complete = true;
@@ -266,21 +266,34 @@ export class MediaTransfer {
       removeSourceAfterFinalAck(this.dir, this.manifest, { ok: true, complete: true });
       return { complete: true, bytes: this.sealed.length, attempts: this.sentCounts };
     }
-    for (let seq = 0; seq < this.manifest.total; seq++) {
-      if (this.manifest.acked.includes(seq)) continue;
-      const a = await this.sendSeq(seq);
-      const finalSeq = seq === this.manifest.total - 1;
-      if (finalSeq) {
-        if (!a.complete) {
-          // All chunks should be present on relay; ask once more for completion/retry.
-          const s = await this.syncBroker();
-          if (!s.complete) throw new Error('relay did not complete after final chunk');
-        }
-        removeSourceAfterFinalAck(this.dir, this.manifest, a.complete ? a : { ok: true, complete: true });
-        return { complete: true, bytes: this.sealed.length, attempts: this.sentCounts };
+    // Bounded recovery rounds: a relay restart loses partial chunks; sync reports
+    // what the current relay has, then only missing chunks are resent.
+    for (let round = 0; round < 4; round++) {
+      const missing = [];
+      for (let seq = 0; seq < this.manifest.total; seq++) {
+        if (!this.manifest.acked.includes(seq)) missing.push(seq);
+      }
+      let finalAck = null;
+      for (const seq of missing) {
+        const a = await this.sendSeq(seq);
+        if (seq === this.manifest.total - 1) finalAck = a;
+      }
+      if (finalAck && finalAck.complete === true && finalAck.ok === true) {
+        removeSourceAfterFinalAck(this.dir, this.manifest, finalAck);
+        return { complete: true, bytes: this.sealed.length, attempts: this.sentCounts, recoveryRounds: round };
+      }
+      const s = await this.syncBroker();
+      if (s.complete) {
+        removeSourceAfterFinalAck(this.dir, this.manifest, { ok: true, complete: true });
+        return { complete: true, bytes: this.sealed.length, attempts: this.sentCounts, recoveryRounds: round };
+      }
+      if (missing.length === 0) {
+        // Relay has all chunks it knows about but is not complete; resyncing will
+        // only change state if it lost partial chunks; bound the loop.
+        continue;
       }
     }
-    return { complete: false, bytes: this.sealed.length, attempts: this.sentCounts };
+    throw new Error('relay did not complete after reconnect recovery');
   }
 
   async backoff(attempt) {

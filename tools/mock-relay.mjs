@@ -3,6 +3,7 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { MediaAssembler } from './media-chunk.mjs';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -66,6 +67,19 @@ function parseMqtt(buffer) {
 export function createMockRelay() {
   const diagLines = [];
   const keys = [];
+  const mediaStored = [];
+  const mediaAssembler = new MediaAssembler({
+    onLog: (line) => {
+      diagLines.unshift(line);
+      if (diagLines.length > 200) diagLines.pop();
+    },
+    onComplete: (blob) => {
+      mediaStored.push({
+        blobId: blob.blobId, kind: blob.kind, name: blob.name, seconds: blob.seconds,
+        sha256: blob.sha256, bytes: blob.sealed.length, total: blob.total
+      });
+    }
+  });
   const state = { http: null, wsClients: new Set() };
 
   function sendJson(res, status, obj) {
@@ -171,7 +185,47 @@ export function createMockRelay() {
       res.end(); return;
     }
     if (url.pathname === '/health') {
-      sendJson(res, 200, { ok: true, diag: diagLines.length, keys: keys.length }); return;
+      sendJson(res, 200, {
+        ok: true, diag: diagLines.length, keys: keys.length,
+        media: {
+          oversize: mediaAssembler.oversizeCount,
+          corrupt: mediaAssembler.corruptCount,
+          ingestEvents: mediaAssembler.ingestEvents,
+          stored: mediaStored.length
+        }
+      });
+      return;
+    }
+    if (url.pathname === '/media' && req.method === 'POST') {
+      const auth = String(req.headers.authorization || '');
+      if (!auth.startsWith('Bearer ')) { sendJson(res, 403, { error: 'bearer required' }); return; }
+      let body = '';
+      req.on('data', d => { body += d.toString(); });
+      req.on('end', () => {
+        try {
+          const o = JSON.parse(body || '{}');
+          if (o.type !== 'media') { sendJson(res, 400, { error: 'media required' }); return; }
+          const ack = o.action === 'sync' ? mediaAssembler.sync(o) : mediaAssembler.accept(o);
+          sendJson(res, 200, ack);
+        } catch {
+          sendJson(res, 400, { error: 'bad media json' });
+        }
+      });
+      return;
+    }
+    if (url.pathname === '/media/stored' && req.method === 'GET') {
+      const auth = String(req.headers.authorization || '');
+      if (!auth.startsWith('Bearer ')) { sendJson(res, 403, { error: 'bearer required' }); return; }
+      sendJson(res, 200, {
+        stored: mediaStored,
+        media: {
+          oversize: mediaAssembler.oversizeCount,
+          corrupt: mediaAssembler.corruptCount,
+          ingestEvents: mediaAssembler.ingestEvents
+        },
+        diag: diagLines
+      });
+      return;
     }
     if (url.pathname === '/diag' && req.method === 'GET') {
       sendJson(res, 200, { lines: diagLines }); return;
@@ -240,22 +294,29 @@ export function createMockRelay() {
     socket.on('error', cleanup);
   });
 
-  return {
+  const relay = {
     server,
     diagLines,
     keys,
+    mediaStored,
+    get port() { return server.address()?.port || 0; },
     start(port = 0) {
       return new Promise((resolve, reject) => {
         server.once('error', reject);
-        server.listen(port, '127.0.0.1', () => resolve(server.address().port));
+        server.listen(port, '127.0.0.1', () => {
+          relay.portValue = server.address().port;
+          resolve(relay.portValue);
+        });
       });
     },
     close() {
       for (const c of state.wsClients) { try { c.ws.socket.destroy(); } catch {} }
       state.wsClients.clear();
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
       return new Promise(resolve => server.close(() => resolve()));
     }
   };
+  return relay;
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

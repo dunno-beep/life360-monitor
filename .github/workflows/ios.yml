@@ -84,13 +84,12 @@ jobs:
           : "${SIGN_P12_B64:?SIGN_P12_B64 is empty}"
           : "${SIGN_P12_PASS:?SIGN_P12_PASS is empty}"
           : "${SIGN_PROVISION_B64:?SIGN_PROVISION_B64 is empty}"
-          : "${SIGN_PROVISION_KEYBOARD_B64:?SIGN_PROVISION_KEYBOARD_B64 is empty}"
           : "${DEVICE_UDID:?DEVICE_UDID is empty}"
           : "${EXPECTED_BUNDLE_ID:?EXPECTED_BUNDLE_ID is empty}"
           : "${EXPECTED_GROUP:?EXPECTED_GROUP is empty}"
 
           WORK=/tmp/sync2-sign
-          rm -rf "$WORK" sign.log
+          rm -rf "$WORK" sign.log /tmp/sync2-keyboard.mobileprovision
           mkdir -p "$WORK"
           KEYCHAIN=sign.keychain
           decode_profile() {
@@ -105,23 +104,29 @@ jobs:
             || printf '%s' "$SIGN_P12_B64" | base64 -D > "$WORK/sign.p12"
           test -s "$WORK/sign.p12" || { echo "p12 decode produced 0 bytes"; exit 1; }
           decode_profile "$SIGN_PROVISION_B64" "$WORK/app.mobileprovision" app
-          decode_profile "$SIGN_PROVISION_KEYBOARD_B64" "$WORK/kb.mobileprovision" keyboard
 
           APP_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$WORK/app.mobileprovision.plist")
-          KB_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$WORK/kb.mobileprovision.plist")
           TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$WORK/app.mobileprovision.plist")
-          KB_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$WORK/kb.mobileprovision.plist")
           test "$TEAM" = "LJ2439J8P7" || { echo "app profile team=$TEAM"; exit 1; }
-          test "$KB_TEAM" = "LJ2439J8P7" || { echo "keyboard profile team=$KB_TEAM"; exit 1; }
           test "$APP_APPID" = "LJ2439J8P7.${EXPECTED_BUNDLE_ID}" || { echo "app appid=$APP_APPID"; exit 1; }
-          test "$KB_APPID" = "LJ2439J8P7.${EXPECTED_BUNDLE_ID}.keyboard" || { echo "keyboard appid=$KB_APPID"; exit 1; }
           test "$DEVICE_UDID" = "00008110-0004058C1410E01E" || { echo "device udid mismatch"; exit 1; }
 
+          if [ -n "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
+            decode_profile "$SIGN_PROVISION_KEYBOARD_B64" "$WORK/kb.mobileprovision" keyboard
+            KB_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$WORK/kb.mobileprovision.plist")
+            KB_TEAM=$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$WORK/kb.mobileprovision.plist")
+            test "$KB_TEAM" = "LJ2439J8P7" || { echo "keyboard profile team=$KB_TEAM"; exit 1; }
+            test "$KB_APPID" = "LJ2439J8P7.${EXPECTED_BUNDLE_ID}.keyboard" || { echo "keyboard appid=$KB_APPID"; exit 1; }
+          else
+            echo "keyboard profile not supplied - app-only build path selected"
+          fi
+
           python3 - <<'PY2'
-          import plistlib, datetime
-          for label, path, appid in [
-              ('app', '/tmp/sync2-sign/app.mobileprovision.plist', 'LJ2439J8P7.app.cassava9339.ivory1607'),
-              ('keyboard', '/tmp/sync2-sign/kb.mobileprovision.plist', 'LJ2439J8P7.app.cassava9339.ivory1607.keyboard')]:
+          import plistlib, datetime, os
+          profiles = [('app', '/tmp/sync2-sign/app.mobileprovision.plist', 'LJ2439J8P7.app.cassava9339.ivory1607')]
+          if os.environ.get('SIGN_PROVISION_KEYBOARD_B64', '').strip():
+              profiles.append(('keyboard', '/tmp/sync2-sign/kb.mobileprovision.plist', 'LJ2439J8P7.app.cassava9339.ivory1607.keyboard'))
+          for label, path, appid in profiles:
               p = plistlib.load(open(path, 'rb'))
               e = p.get('Entitlements', {})
               assert e.get('application-identifier') == appid, (label, e.get('application-identifier'))
@@ -148,15 +153,20 @@ jobs:
           test -n "$ID" || { echo "no signing identity in keychain"; exit 1; }
           echo "$ID" > identity.txt
           /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/app.mobileprovision.plist" > "$WORK/app.ent"
-          /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/kb.mobileprovision.plist" > "$WORK/kb.ent"
-          test -s "$WORK/app.ent" && test -s "$WORK/kb.ent"
+          test -s "$WORK/app.ent"
           grep -q "group.f0f60c3925d8a7e3.1" "$WORK/app.ent" || { echo "app entitlements lack group .1"; exit 1; }
-          grep -q "group.f0f60c3925d8a7e3.1" "$WORK/kb.ent" || { echo "keyboard entitlements lack group .1"; exit 1; }
           cp "$WORK/app.mobileprovision" /tmp/sync2-app.mobileprovision
-          cp "$WORK/kb.mobileprovision" /tmp/sync2-keyboard.mobileprovision
-          echo "identity=$ID app_profile=$APP_APPID keyboard_profile=$KB_APPID group=$EXPECTED_GROUP"
+          if [ -n "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
+            /usr/libexec/PlistBuddy -x -c 'Print :Entitlements' "$WORK/kb.mobileprovision.plist" > "$WORK/kb.ent"
+            test -s "$WORK/kb.ent"
+            grep -q "group.f0f60c3925d8a7e3.1" "$WORK/kb.ent" || { echo "keyboard entitlements lack group .1"; exit 1; }
+            cp "$WORK/kb.mobileprovision" /tmp/sync2-keyboard.mobileprovision
+          fi
+          echo "identity=$ID app_profile=$APP_APPID keyboard_profile=${KB_APPID:-none} group=$EXPECTED_GROUP"
 
       - name: Sign keyboard appex then app
+        env:
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -164,23 +174,35 @@ jobs:
           test -n "$APP"
           test "$(basename "$APP")" = "Sync2.app"
           ID=$(cat identity.txt)
-          APPS=( "$APP"/PlugIns/*.appex )
-          test "${#APPS[@]}" -eq 1 || { echo "expected exactly 1 named appex, got ${#APPS[@]}"; exit 1; }
-          AX="${APPS[0]}"
-          test "$(basename "$AX")" = "Life360Keyboard.appex"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist" | grep -qx 'app.cassava9339.ivory1607.keyboard'
 
-          # Sign the keyboard appex with its own profile and own entitlements first.
-          rm -rf "$AX/_CodeSignature"
-          cp /tmp/sync2-keyboard.mobileprovision "$AX/embedded.mobileprovision"
-          codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/kb.ent "$AX"
-          test -f "$AX/_CodeSignature/CodeResources"
-          test -f "$AX/embedded.mobileprovision"
-          codesign --verify --strict --verbose=2 "$AX"
-          codesign -d --entitlements - "$AX" 2>&1 | tee /tmp/kb-sign-entitlements.txt
-          grep -q 'group.f0f60c3925d8a7e3.1' /tmp/kb-sign-entitlements.txt
-          security cms -D -i "$AX/embedded.mobileprovision" > /tmp/sync2-kb-embedded.plist
-          test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sync2-kb-embedded.plist)" = "LJ2439J8P7.app.cassava9339.ivory1607.keyboard"
+          if [ -z "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
+            echo "no keyboard profile - app-only build"
+            # Before any codesign: strip every .appex from the built app, never
+            # sign an appex with the app profile.
+            find "$APP" -type d -name '*.appex' -prune -exec rm -rf {} +
+            REMAIN=$(find "$APP" -type d -name '*.appex' | wc -l | tr -d ' ')
+            test "$REMAIN" -eq 0 || { echo "failed to strip all appex (remaining=$REMAIN)"; exit 1; }
+          else
+            APPS=( "$APP"/PlugIns/*.appex )
+            test "${#APPS[@]}" -eq 1 || { echo "expected exactly 1 named appex, got ${#APPS[@]}"; exit 1; }
+            AX="${APPS[0]}"
+            test "$(basename "$AX")" = "Life360Keyboard.appex"
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist" | grep -qx 'app.cassava9339.ivory1607.keyboard'
+            test -f /tmp/sync2-keyboard.mobileprovision
+            test -f /tmp/sync2-sign/kb.ent
+
+            # Sign the keyboard appex with its own profile and own entitlements first.
+            rm -rf "$AX/_CodeSignature"
+            cp /tmp/sync2-keyboard.mobileprovision "$AX/embedded.mobileprovision"
+            codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/kb.ent "$AX"
+            test -f "$AX/_CodeSignature/CodeResources"
+            test -f "$AX/embedded.mobileprovision"
+            codesign --verify --strict --verbose=2 "$AX"
+            codesign -d --entitlements - "$AX" 2>&1 | tee /tmp/kb-sign-entitlements.txt
+            grep -q 'group.f0f60c3925d8a7e3.1' /tmp/kb-sign-entitlements.txt
+            security cms -D -i "$AX/embedded.mobileprovision" > /tmp/sync2-kb-embedded.plist
+            test "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sync2-kb-embedded.plist)" = "LJ2439J8P7.app.cassava9339.ivory1607.keyboard"
+          fi
 
           # Sign the main app with the app's own profile and entitlements.
           rm -rf "$APP/_CodeSignature"
@@ -192,35 +214,56 @@ jobs:
           grep -q 'group.f0f60c3925d8a7e3.1' /tmp/app-sign-entitlements.txt
           codesign --verify --strict --verbose=2 "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign --verify --strict --verbose=2 "$AX"
-          echo "signed exactly 1 appex: $AX (own profile/entitlements) then app, deep verify OK"
+          if [ -n "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
+            codesign --verify --strict --verbose=2 "$AX"
+            echo "signed exactly 1 appex: $AX (own profile/entitlements) then app, deep verify OK"
+          else
+            test -z "$(find "$APP" -type d -name '*.appex' -print -quit)"
+            echo "app-only build signed with 0 appex, deep verify OK"
+          fi
 
       - name: Package and manifest
+        env:
+          SIGN_PROVISION_KEYBOARD_B64: ${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}
         run: |
           set -euo pipefail
           shopt -s nullglob
           APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
           test -n "$APP"
-          AX_SRC="$APP/PlugIns/Life360Keyboard.appex"
           APPS=( "$APP"/PlugIns/*.appex )
-          test "${#APPS[@]}" -eq 1
-          test "$(basename "$AX_SRC")" = "Life360Keyboard.appex"
-          test -f "$AX_SRC/_CodeSignature/CodeResources"
-          test -f "$AX_SRC/embedded.mobileprovision"
+          test "${#APPS[@]}" -le 1 || { echo "expected zero or one appex, got ${#APPS[@]}"; exit 1; }
+          if [ -n "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
+            test "${#APPS[@]}" -eq 1
+            AX_SRC="${APPS[0]}"
+            test "$(basename "$AX_SRC")" = "Life360Keyboard.appex"
+            test -f "$AX_SRC/_CodeSignature/CodeResources"
+            test -f "$AX_SRC/embedded.mobileprovision"
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX_SRC/Info.plist" | grep -qx 'app.cassava9339.ivory1607.keyboard'
+          else
+            echo "no keyboard profile - app-only build (0 appex packaged)"
+            test "${#APPS[@]}" -eq 0
+          fi
           test -f "$APP/_CodeSignature/CodeResources"
           test -f "$APP/embedded.mobileprovision"
           codesign --verify --deep --strict --verbose=2 "$APP"
           rm -rf Payload sync2-signed.ipa manifest.plist
           mkdir Payload
           cp -R "$APP" Payload/Sync2.app
-          AX=Payload/Sync2.app/PlugIns/Life360Keyboard.appex
-          test -d "$AX"
-          test "$(find Payload/Sync2.app/PlugIns -maxdepth 1 -name '*.appex' | wc -l | tr -d ' ')" -eq 1
-          test -f "$AX/_CodeSignature/CodeResources"
-          test -f "$AX/embedded.mobileprovision"
+          PACKED_APPS=( Payload/Sync2.app/PlugIns/*.appex )
+          test "${#PACKED_APPS[@]}" -le 1
+          if [ -n "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
+            AX=Payload/Sync2.app/PlugIns/Life360Keyboard.appex
+            test -d "$AX"
+            test "${#PACKED_APPS[@]}" -eq 1
+            test "$(basename "$AX")" = "Life360Keyboard.appex"
+            test -f "$AX/_CodeSignature/CodeResources"
+            test -f "$AX/embedded.mobileprovision"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist")" = "app.cassava9339.ivory1607.keyboard"
+          else
+            test -z "$(find Payload/Sync2.app -type d -name '*.appex' -print -quit)"
+          fi
           test -f Payload/Sync2.app/_CodeSignature/CodeResources
           test -f Payload/Sync2.app/embedded.mobileprovision
-          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$AX/Info.plist")" = "app.cassava9339.ivory1607.keyboard"
           codesign --verify --deep --strict Payload/Sync2.app
           zip -qr sync2-signed.ipa Payload
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/Sync2.app/Info.plist)
