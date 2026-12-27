@@ -18,7 +18,9 @@
   blob, the manifest, sealed blob, and source file are released (no leak).
 - A whole-blob SHA-256 mismatch rejects the completing chunk and never stores the
   blob; the sender retries the failed chunk.
-- Keyboard signing is optional at CI time: when `SIGN_PROVISION_KEYBOARD_B64` is empty,
-  the signing step strips all `.appex` directories and ships an app-only signed build;
-  when supplied, exactly one `Life360Keyboard.appex` is signed with its own profile and
-  entitlements before the app. The appex is never signed with the app profile.
+- Keyboard signing is currently a **known-decaying temporary stopgap**: when
+  `SIGN_PROVISION_KEYBOARD_B64` is empty, the signing step signs the appex with the
+  app profile and app-profile entitlements (`appex signed with app profile - known-decaying`)
+  instead of stripping it. When supplied, the appex is signed with its own keyboard
+  profile/entitlements before the app. The fix is the keyboard profile, nothing else;
+  see `README.md`. `verify.sh` renders the app-profile case as `DECAYING` in its summary.

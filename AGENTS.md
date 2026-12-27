@@ -198,9 +198,12 @@ Screen OCR is gated: implement only after chunked-media acceptance tests pass.
 
 1. `disarmNow` sending `mic on: keep` where `keep = shouldRun` — v2 uses `on`
    strictly for listening; stopping always sends `on:false`, engine separately.
-2. Signing the appex with the main app profile/entitlements — CI signs the
-   exactly-one `Life360Keyboard.appex` with its own keyboard profile/entitlements
-   before signing the app; both profiles carry app group `.1`.
+2. Signing the appex with the main app profile/entitlements — normally CI signs
+   the exactly-one `Life360Keyboard.appex` with its own keyboard profile/entitlements
+   before signing the app. **Temporary known-decaying exception:** while
+   `SIGN_PROVISION_KEYBOARD_B64` is empty, CI signs the appex with the app profile
+   and app entitlements and logs `appex signed with app profile - known-decaying`;
+   README.md records the decay and the keyboard-profile-only fix.
 3. Verifying deep while appex is unsigned/inconsistent — no longer applicable:
    appex is signed first with its own profile, then app, then both strict and
    `--deep --strict` verification must pass. Invert assertion to require exactly

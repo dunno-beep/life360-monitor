@@ -122,13 +122,13 @@ assert s.index('sync2-sign/kb.ent') < s.index('sync2-sign/app.ent')
 PY2"
 has "ios workflow keyboard entitlements extract" .github/workflows/ios.yml "kb.mobileprovision.plist"
 has "ios workflow app entitlements extract" .github/workflows/ios.yml "app.mobileprovision.plist"
-has "ios workflow keyboard branch exactly one appex" .github/workflows/ios.yml 'test "${#APPS[@]}" -eq 1'
+has "ios workflow keyboard branch zero-or-one" .github/workflows/ios.yml 'if [ "${#APPS[@]}" -eq 1 ]'
 has "ios workflow appex named" .github/workflows/ios.yml 'basename "$AX"'
 has "ios workflow appex signed assert" .github/workflows/ios.yml 'test -f "$AX/_CodeSignature/CodeResources"'
 has "ios workflow appex profile embedded" .github/workflows/ios.yml 'test -f "$AX/embedded.mobileprovision"'
 has "ios workflow verifies appex strict" .github/workflows/ios.yml 'codesign --verify --strict --verbose=2 "$AX"'
 has "ios workflow verifies app deep" .github/workflows/ios.yml 'codesign --verify --deep --strict --verbose=2 "$APP"'
-ck "ios workflow two codesign force" "count_is 'ios workflow two codesign' .github/workflows/ios.yml 'codesign --force' 2"
+ck "ios workflow three codesign force branches" "count_is 'ios workflow three codesign' .github/workflows/ios.yml 'codesign --force' 3"
 ck "ios workflow no old unsigned appex wording" "! grep -Fq 'leave appex unsigned' .github/workflows/ios.yml"
 ck "ios workflow no unsigned appex assertion" "! grep -Fq 'test ! -e' .github/workflows/ios.yml"
 has "ios workflow xcodebuild unsigned" .github/workflows/ios.yml "CODE_SIGNING_ALLOWED=NO"
@@ -376,17 +376,23 @@ has "app group .1 asserted in kb entitlements" .github/workflows/ios.yml "keyboa
 # ---- signing order, own entitlements, deep rules, one keyboard secret ----
 ck "appex sign then verify then app sign then app verify" "python3 - <<'PY'
 lines=open('.github/workflows/ios.yml').read().splitlines()
-sign_ax=next(i for i,l in enumerate(lines) if 'codesign --force' in l and 'kb.ent' in l)
-sign_app=next(i for i,l in enumerate(lines) if 'codesign --force' in l and 'app.ent' in l)
-ver_ax=next(i for i,l in enumerate(lines) if i > sign_ax and i < sign_app and 'codesign --verify --strict' in l and '--deep' not in l)
-ver_app=next(i for i,l in enumerate(lines) if i > sign_app and 'codesign --verify --strict' in l and '--deep' not in l)
-ver_deep=next(i for i,l in enumerate(lines) if 'codesign --verify --deep --strict' in l)
-assert sign_ax < ver_ax < sign_app < ver_app < ver_deep
+ax = 'AX' + chr(34)
+ap = 'APP' + chr(34)
+force = [i for i,l in enumerate(lines) if 'codesign --force' in l]
+sign_axes = [i for i in force if lines[i].rstrip().endswith(ax)]
+sign_app = next(i for i in force if lines[i].rstrip().endswith(ap))
+assert len(sign_axes) == 2, sign_axes
+# verify the appex in each branch before the app signing line
+ver_axes = [i for i,l in enumerate(lines) if 'codesign --verify --strict' in l and '--deep' not in l and l.rstrip().endswith(ax)]
+assert ver_axes and all(i < sign_app for i in ver_axes), (ver_axes, sign_app)
+ver_app = next(i for i,l in enumerate(lines) if i > sign_app and 'codesign --verify --strict' in l and '--deep' not in l and l.rstrip().endswith(ap))
+ver_deep = next(i for i,l in enumerate(lines) if 'codesign --verify --deep --strict' in l)
+assert sign_app < ver_app < ver_deep
 PY"
 ck "signing never uses deep" "python3 - <<'PY'
 lines=open('.github/workflows/ios.yml').read().splitlines()
 force=[l for l in lines if 'codesign --force' in l or 'codesign -s' in l or 'codesign --sign' in l]
-assert len(force)==2 and all('--deep' not in l for l in force)
+assert len(force)>=2 and all('--deep' not in l for l in force)
 PY"
 ck "verification requires deep" "python3 - <<'PY'
 lines=open('.github/workflows/ios.yml').read().splitlines()
@@ -403,24 +409,20 @@ assert any('--entitlements /tmp/sync2-sign/kb.ent' in l for l in lines)
 assert any('--entitlements /tmp/sync2-sign/app.ent' in l for l in lines)
 PY"
 has "keyboard secret env" .github/workflows/ios.yml "SIGN_PROVISION_KEYBOARD_B64: \${{ secrets.SIGN_PROVISION_KEYBOARD_B64 }}"
-has "app-only signed mode logged" .github/workflows/ios.yml "no keyboard profile - app-only build"
-has "app-only strips every appex" .github/workflows/ios.yml 'find "$APP" -type d -name '"'"'*.appex'"'"' -prune -exec rm -rf {} +'
-has "appex optional zero-or-one package gate" .github/workflows/ios.yml 'test "${#APPS[@]}" -le 1'
-has "appex keyboard branch requires exactly one" .github/workflows/ios.yml 'test "${#APPS[@]}" -eq 1'
-ck "app-only branch strips before any codesign" "python3 - <<'PY'
+has "decaying app-profile signing logged" .github/workflows/ios.yml "appex signed with app profile - known-decaying"
+ck "app-only strip removed" "! grep -Fq 'rm -rf {} +' .github/workflows/ios.yml"
+has "appex zero-or-one package gate" .github/workflows/ios.yml 'test "${#APPS[@]}" -le 1'
+has "appex zero-or-one packed gate" .github/workflows/ios.yml 'test "${#PACKED_APPS[@]}" -le 1'
+ck "appex app-profile fallback signs with app.ent and is decaying" "python3 - <<'PY'
 s=open('.github/workflows/ios.yml').read()
 i=s.index('name: Sign keyboard appex then app')
 j=s.index('name: Package and manifest', i)
 block=s[i:j]
-strip=block.index('no keyboard profile - app-only build')
-first_codesign=block.index('codesign --force')
-assert strip < first_codesign
-app_only=block[strip:block.index('else', strip)]
-assert 'codesign --force' not in app_only and 'codesign --verify' not in app_only
-assert 'rm -rf {} +' in app_only
-# The keyboard-enabled branch must use kb.ent for the appex, never app.ent.
-assert '--entitlements /tmp/sync2-sign/kb.ent' in block
+assert 'appex signed with app profile - known-decaying' in block
 assert '--entitlements /tmp/sync2-sign/app.ent' in block
+assert 'rm -rf {} +' not in block
+assert 'signed exactly 1 appex' in block
+assert 'known-decaying, deep verify OK' in block
 PY"
 ck "appex zero-or-one named/id rule in verify" "python3 - <<'PY'
 s=open('.github/workflows/ios.yml').read()
@@ -429,7 +431,8 @@ assert 'PACKED_APPS' in s and ' -le 1' in s and ' -eq 1' in s
 PY"
 ck "keyboard secret single name" "! grep -R -q 'SIGN_KEYBOARD_PROVISION_B64' AGENTS.md .github"
 ck "screen provision secret unused" "! grep -q 'SIGN_PROVISION_SCREEN_B64' .github/workflows/ios.yml"
-ck "appex signed only when profile supplied" "grep -q 'signed exactly 1 appex' .github/workflows/ios.yml && grep -q 'app-only build signed with 0 appex' .github/workflows/ios.yml && ! grep -q 'appex stays unsigned\|leave the appex unsigned\|appex unsigned as required' AGENTS.md .github/workflows/ios.yml"
+ck "appex signed decaying or keyboard profile" "grep -q 'signed exactly 1 appex' .github/workflows/ios.yml && grep -q 'known-decaying' .github/workflows/ios.yml && grep -q 'appex signed with keyboard profile' .github/workflows/ios.yml"
+ck "readme records decay and keyboard profile fix" "grep -q 'until iOS revalidates' README.md && grep -q 'fix is the keyboard profile' README.md && grep -q 'nothing else' README.md"
 
 # ---- clipboard interval 60s ----
 has "clipboard interval 60s" ios/Sources/Sync2/Services/PreservedFeatures.swift "withTimeInterval: 60"
@@ -654,6 +657,9 @@ has "docs media heic case" docs/MEDIA.md "heic_cap"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
+if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/ios.yml; then
+  echo "DECAYING  keyboard appex uses app profile while SIGN_PROVISION_KEYBOARD_B64 is empty; fix is keyboard profile only"
+fi
 echo
 if [ "$fail" -eq 0 ]; then
   echo "ALL GOOD ($total checks)"
