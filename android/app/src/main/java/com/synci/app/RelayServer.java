@@ -870,20 +870,32 @@ public final class RelayServer {
     }
 
     public boolean sendCommandToDevice(JSONObject m) {
-        try { routeCommand(m); return true; } catch (Exception e) { return false; }
+        try {
+            boolean sent = routeCommand(m);
+            if (!sent) addDiag("cmd dropped, no device: " + m.optString("cmd", m.optString("type", "?")));
+            return sent;
+        } catch (Exception e) {
+            try { addDiag("cmd failed: " + e.getClass().getSimpleName() + ": " + e.getMessage()); } catch (Exception ignored) {}
+            return false;
+        }
     }
 
-    private void routeCommand(JSONObject m) throws Exception {
+    private boolean routeCommand(JSONObject m) throws Exception {
         if (!m.has("id")) m.put("id", "cmd-" + System.nanoTime());
         byte[] sealed = crypto.sealMessage(m, 1);
         WsConn d = deviceWs;
-        if (d != null) { d.sendBinary(sealed); packetsOut.incrementAndGet(); return; }
-        for (MqttConn c : mqttClients) {
-            if (!c.topics.isEmpty()) {
-                String downTopic = c.topics.iterator().next();
-                c.sendPublish(downTopic, sealed); packetsOut.incrementAndGet();
-            }
+        if (d != null) {
+            try { d.sendBinary(sealed); packetsOut.incrementAndGet(); return true; }
+            catch (Exception e) { addDiag("cmd ws send failed: " + e.getClass().getSimpleName() + ": " + e.getMessage()); }
         }
+        boolean sent = false;
+        for (MqttConn c : mqttClients) {
+            if (c.topics.isEmpty()) continue;
+            try {
+                if (c.sendPublish(c.topics.iterator().next(), sealed)) { packetsOut.incrementAndGet(); sent = true; }
+            } catch (Exception e) { addDiag("cmd mqtt send failed: " + e.getClass().getSimpleName() + ": " + e.getMessage()); }
+        }
+        return sent;
     }
 
     private final class WsConn {
@@ -969,7 +981,7 @@ public final class RelayServer {
 
         MqttConn(WsConn ws) { this.ws = ws; }
 
-        synchronized void sendPublish(String topic, byte[] payload) {
+        synchronized boolean sendPublish(String topic, byte[] payload) {
             try {
                 ByteArrayOutputStream body = new ByteArrayOutputStream();
                 byte[] tb = topic.getBytes(StandardCharsets.UTF_8);
@@ -981,7 +993,10 @@ public final class RelayServer {
                 writeRemaining(p, b.length);
                 p.write(b);
                 ws.sendBinary(p.toByteArray());
-            } catch (Exception ignored) {}
+                return true;
+            } catch (Exception ignored) {
+                return false;
+            }
         }
     }
 
