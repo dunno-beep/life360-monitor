@@ -1,6 +1,8 @@
 package com.synci.app;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -29,6 +31,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         try { RelayService.start(this); } catch (Exception ignored) {}
         RelayWatchdog.schedule(this);
+        checkOldPackageOnce();
         requestBatteryExemption();
         web = new WebView(this);
         web.addJavascriptInterface(new Bridge(), "Android");
@@ -50,6 +53,28 @@ public class MainActivity extends Activity {
         RelayService.setUiListener(uiListener);
         setContentView(web);
         handler.postDelayed(this::loadRelay, 250);
+    }
+
+    private void checkOldPackageOnce() {
+        try {
+            SharedPreferences prefs = getSharedPreferences("sync2", MODE_PRIVATE);
+            if (prefs.getBoolean("old_pkg_checked", false)) return;
+            prefs.edit().putBoolean("old_pkg_checked", true).apply();
+            boolean oldPresent;
+            try {
+                getPackageManager().getPackageInfo("com.you.life360monitor", 0);
+                oldPresent = true;
+            } catch (PackageManager.NameNotFoundException e) {
+                oldPresent = false;
+            }
+            if (oldPresent) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Old app still installed")
+                        .setMessage("Uninstall com.you.life360monitor before installing com.synci.app, then re-pair and redo the battery exemption.")
+                        .setPositiveButton("OK", null)
+                        .show();
+            }
+        } catch (Exception ignored) {}
     }
 
     private void requestBatteryExemption() {

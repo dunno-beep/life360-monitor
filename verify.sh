@@ -702,6 +702,12 @@ has "relay statusText" android/app/src/main/java/com/synci/app/RelayServer.java 
 has "relay uiState" android/app/src/main/java/com/synci/app/RelayServer.java "public JSONObject uiState()"
 has "lifecycle evidence counters" docs/RELAY_LIFECYCLE.md "relayUptimeSeconds"
 
+has "old package warning" android/app/src/main/java/com/synci/app/MainActivity.java '"com.you.life360monitor"'
+has "old package first run check" android/app/src/main/java/com/synci/app/MainActivity.java 'old_pkg_checked'
+has "readme migration old uninstall" README.md "Uninstall the old APK"
+has "readme migration re-pair" README.md "Re-pair"
+has "readme migration battery exemption" README.md "Redo the battery optimization exemption"
+
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
 if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/ios.yml; then

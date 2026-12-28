@@ -33,6 +33,17 @@ exact same zero-or-one appex rule (`Life360Keyboard.appex`, bundle id
 `app.cassava9339.ivory1607.keyboard`). `verify.sh` prints a `DECAYING` warning while
 the app-profile fallback is active.
 
+## Identity and migration
+
+The new Android app id is `com.synci.app`; the old app id was
+`com.you.life360monitor`. Before installing the new APK:
+1. **Uninstall the old APK** (`com.you.life360monitor`).
+2. **Re-pair** the new app.
+3. **Redo the battery optimization exemption.**
+
+`MainActivity` performs a first-run check and shows a warning dialog if the old
+package is still installed.
+
 ## Media acceptance
 
 See `docs/MEDIA.md` and `docs/LIMITS.md`. `--target device` is the release gate;
