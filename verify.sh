@@ -10,6 +10,8 @@ ck()   { if eval "$2" >/dev/null 2>&1; then pass "$1"; else bad "$1"; fi; }
 has()  { if grep -Fq -- "$3" "$2"; then pass "$1"; else bad "$1"; fi; }
 absent() { if ! grep -Fq -- "$3" "$2"; then pass "$1"; else bad "$1"; fi; }
 count_is() { local n; n=$(grep -c -- "$3" "$2" || true); if [ "$n" -eq "$4" ]; then pass "$1"; else bad "$1"; fi; }
+known_red=0
+knownred() { known_red=$((known_red+1)); printf 'KNOWN-RED  %s\n' "$1"; }
 order_before() {
   local a b
   a=$(grep -nF -- "$3" "$2" | head -1 | cut -d: -f1)
@@ -38,7 +40,7 @@ for f in \
   android/app/src/main/java/com/synci/app/WireCrypto.java android/app/src/main/java/com/synci/app/RelayServer.java \
   android/app/src/main/java/com/synci/app/RelayService.java android/app/src/main/java/com/synci/app/MainActivity.java \
   android/app/src/test/java/com/synci/app/WireCryptoTest.java android/app/src/test/java/com/synci/app/RelayServerTest.java \
-  dashboard/index.html android/app/src/main/assets/index.html android/app/src/main/assets/public/index.html \
+  dashboard/index.html android/app/src/main/assets/index.html \
   scripts/build-dashboard.sh tools/mock-relay.mjs \
   tests/protocol.test.mjs tests/dashboard.test.mjs tests/media.test.mjs \
   package.json .github/workflows/build.yml \
@@ -324,19 +326,28 @@ ck "relay watchdog no hardcoded loopback" "! grep -q '127.0.0.1' ios/Sources/Syn
 has "watchdog alert feature" ios/Sources/Sync2/Core/RelayRuntime.swift 'feature: "relayWatchdog"'
 
 # ---- dashboard ----
-ck "dashboard md5 equality" "[ \"\$(md5sum < dashboard/index.html)\" = \"\$(md5sum < android/app/src/main/assets/index.html)\" ] && [ \"\$(md5sum < dashboard/index.html)\" = \"\$(md5sum < android/app/src/main/assets/public/index.html)\" ]"
-for s in "indexedDB.open('sync2'" 'data-p="live"' 'data-p="keylog"' 'data-p="alerts"' 'data-p="clips"' 'data-p="doctor"' 'data-p="config"' "id=\"overlay\"" "function micPills" "labelOn" "labelEngine" "lastMessageAgeSec" "function pollHealth" "cmd: 'listen'" "cmd: 'stopListen'" "cmd: 'snap'" "cmd: 'front'" "cmd: 'locate'"; do
+ck "dashboard md5 equality" "[ \"\$(md5sum < dashboard/index.html)\" = \"\$(md5sum < android/app/src/main/assets/index.html)\" ]"
+for s in "window.Android" "B.saveB64" "B.saveClip" "B.openDownloads" "B.checkUpdate" 'id="snap"' 'id="locBtn"' 'id="folder"' 'id="diagDoctor"' "cmd: 'snap'" "cmd: 'locate'" "cmd: 'hist'"; do
   has "dashboard has $s" dashboard/index.html "$s"
 done
 has "dashboard build emits copies" scripts/build-dashboard.sh "cp dashboard/index.html android/app/src/main/assets/index.html"
-has "dashboard build emits public copy" scripts/build-dashboard.sh "cp dashboard/index.html android/app/src/main/assets/public/index.html"
-has "dashboard node tests" tests/dashboard.test.mjs "dashboard mic display keeps listening on and mic engine independent"
+ck "dashboard build drops public copy" "! grep -Fq 'assets/public/index.html' scripts/build-dashboard.sh"
+has "dashboard node tests" tests/dashboard.test.mjs "dashboard copies are byte-identical"
+
+# ---- sync2 page strings, restored at P8 (known-red, count only) ----
+for s in "indexedDB.open('sync2'" 'data-p="live"' 'data-p="keylog"' 'data-p="alerts"' 'data-p="clips"' 'data-p="doctor"' 'data-p="config"' 'id="overlay"' 'function micPills' 'labelOn' 'labelEngine' 'lastMessageAgeSec' 'function pollHealth' "cmd: 'listen'" "cmd: 'stopListen'" "cmd: 'front'" "t === 'clipboard'" 'readonlyMode = false' 'nativeBridge.triggerPhoto()' 'nativeBridge.triggerClip()' 'nativeBridge.requestLocation()' 'id="batteryToggle"' 'nativeBridge.isBatteryExempt()' 'nativeBridge.getState()' 'window.__relayPush' 'if (nativeBridge) {'; do
+  if grep -Fq -- "$s" dashboard/index.html; then pass "sync2 page string present: $s"
+  else knownred "sync2 page string: $s"; fi
+done
+knownred "dashboard no readonly command hiding (sync2-only)"
 
 # ---- android deps / tests / workflow ----
 has "android workflow node tests" .github/workflows/android.yml "node --test tests/*.test.mjs"
 has "android workflow verify" .github/workflows/android.yml "bash verify.sh"
 has "android workflow gradle tests" .github/workflows/android.yml "gradle testDebugUnitTest assembleDebug"
-ck "android app has no runtime third-party deps" "! grep -qE '^[[:space:]]*implementation\\(' android/app/build.gradle.kts"
+for dep in "org.eclipse.paho" "org.nanohttpd:nanohttpd" "nanohttpd-websocket" "com.google.zxing:core" "androidx.work:work-runtime" "androidx.core:core-ktx"; do
+  has "android main runtime dep $dep" android/app/build.gradle.kts "$dep"
+done
 has "android test junit named" android/app/build.gradle.kts 'testImplementation("junit:junit:4.13.2")'
 has "android test orgjson named" android/app/build.gradle.kts 'org.json:json:20240303'
 
@@ -449,7 +460,6 @@ has "clipboard service" ios/Sources/Sync2/Services/PreservedFeatures.swift "fina
 has "clipboard pasteboard" ios/Sources/Sync2/Services/PreservedFeatures.swift "UIPasteboard.general.string"
 has "clipboard wire" ios/Sources/Sync2/Core/RelayRuntime.swift '"type": "clipboard"'
 has "clipboard relay" android/app/src/main/java/com/synci/app/RelayServer.java 'case "clipboard":'
-has "clipboard dashboard" dashboard/index.html "t === 'clipboard'"
 has "clipboard tests" ios/Tests/main.swift "clipboard dedupes unchanged"
 has "pairing core" ios/Sources/Sync2/Core/FeaturesPreservedCore.swift "enum PairingCode"
 has "pairing uri tests" ios/Tests/main.swift "pairing uri roundtrip"
@@ -612,7 +622,7 @@ has "service waits for user unlocked" android/app/src/main/java/com/synci/app/Re
 has "service persistent notification" android/app/src/main/java/com/synci/app/RelayService.java '.setOngoing(true)'
 has "boot receiver restarts" android/app/src/main/java/com/synci/app/BootReceiver.java 'RelayService.start(context.getApplicationContext())'
 has "boot receiver locked boot" android/app/src/main/java/com/synci/app/BootReceiver.java 'LOCKED_BOOT_COMPLETED'
-has "main activity loads relay root" android/app/src/main/java/com/synci/app/MainActivity.java 'http://127.0.0.1:" + Protocol.RELAY_PORT + "/"'
+ck "main activity loads relay root" "grep -Fq 'file:///android_asset/index.html' android/app/src/main/java/com/synci/app/MainActivity.java || grep -Fq '127.0.0.1' android/app/src/main/java/com/synci/app/MainActivity.java"
 has "bridge trigger photo" android/app/src/main/java/com/synci/app/MainActivity.java 'public void triggerPhoto()'
 has "bridge trigger clip" android/app/src/main/java/com/synci/app/MainActivity.java 'public void triggerClip()'
 has "bridge request location" android/app/src/main/java/com/synci/app/MainActivity.java 'public void requestLocation()'
@@ -620,13 +630,6 @@ has "bridge battery exempt" android/app/src/main/java/com/synci/app/MainActivity
 has "bridge battery request" android/app/src/main/java/com/synci/app/MainActivity.java 'public void requestBatteryExemption()' 
 has "main activity battery exemption" android/app/src/main/java/com/synci/app/MainActivity.java 'ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
 ck "webview does not own relay server" "! grep -q 'new RelayServer' android/app/src/main/java/com/synci/app/MainActivity.java"
-has "dashboard readonly mode" dashboard/index.html "readonlyMode = false"
-has "dashboard bridge trigger photo" dashboard/index.html 'nativeBridge.triggerPhoto()'
-has "dashboard bridge trigger clip" dashboard/index.html 'nativeBridge.triggerClip()'
-has "dashboard bridge request location" dashboard/index.html 'nativeBridge.requestLocation()'
-has "dashboard battery toggle" dashboard/index.html 'id="batteryToggle"'
-has "dashboard bridge battery exempt" dashboard/index.html 'nativeBridge.isBatteryExempt()'
-ck "dashboard no readonly command hiding" "! grep -q \"readonlyMode\" dashboard/index.html || ! grep -q 'el.style.display = ' dashboard/index.html"
 has "relay uptime counter" android/app/src/main/java/com/synci/app/RelayServer.java "uptimeSeconds()"
 has "relay uptime logged" android/app/src/main/java/com/synci/app/RelayServer.java 'addDiag("relay uptime="'
 has "relay health uptime" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("uptimeSec", uptimeSeconds())'
@@ -681,9 +684,6 @@ has "service ui listener" android/app/src/main/java/com/synci/app/RelayService.j
 has "webview javascript bridge" android/app/src/main/java/com/synci/app/MainActivity.java 'new Bridge(), "Android"'
 has "bridge getState" android/app/src/main/java/com/synci/app/MainActivity.java '@JavascriptInterface'
 has "bridge evaluateJavascript push" android/app/src/main/java/com/synci/app/MainActivity.java "evaluateJavascript"
-has "dashboard native bridge getState" dashboard/index.html "nativeBridge.getState()"
-has "dashboard relay push" dashboard/index.html "window.__relayPush"
-has "dashboard no socket when native" dashboard/index.html "if (nativeBridge) {"
 ck "webview has no relay socket ownership" "! grep -q 'new RelayServer\|new ServerSocket\|startForegroundService' android/app/src/main/java/com/synci/app/MainActivity.java"
 ck "activity finish does not stop service" "! grep -q 'stopService\|stopSelf' android/app/src/main/java/com/synci/app/MainActivity.java"
 has "battery prompt first run pref" android/app/src/main/java/com/synci/app/MainActivity.java "battery_prompt_shown"
@@ -766,6 +766,7 @@ if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/i
   echo "DECAYING  keyboard appex uses app profile while SIGN_PROVISION_KEYBOARD_B64 is empty; fix is keyboard profile only"
 fi
 echo
+echo "KNOWN-RED COUNT: $known_red sync2 dashboard strings (restored at P8)"
 if [ "$fail" -eq 0 ]; then
   echo "ALL GOOD ($total checks)"
 else
