@@ -130,6 +130,23 @@ if let capped = cappedJpeg {
     expect(HeicCap.cappedJpeg(from: capped) == nil, "JPEG passthrough is rejected")
 }
 
+
+// MARK: audio capture WAV validation / segmentation proof
+let clip30 = WAVCore.encodePCM16Mono([Int16](repeating: 0, count: 16000 * 30), sampleRate: 16000)
+expect(WAVCore.isValidWAV(clip30), "30 s clip passes isWAV")
+let clipTmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("clip-test-\(UUID().uuidString).wav")
+try clip30.write(to: clipTmpURL)
+expect(WAVCore.isValidWAVFile(clipTmpURL), "30 s WAV file passes isValidWAVFile")
+try? FileManager.default.removeItem(at: clipTmpURL)
+expect((WAVCore.durationSeconds(clip30) ?? 0) > 29.9 && (WAVCore.durationSeconds(clip30) ?? 0) < 30.1, "30 s WAV duration")
+let segA = WAVCore.encodePCM16Mono([Int16](repeating: 1, count: 16000 * 25), sampleRate: 16000)
+let segB = WAVCore.encodePCM16Mono([Int16](repeating: -1, count: 16000 * 12), sampleRate: 16000)
+expect(WAVCore.isValidWAV(segA) && WAVCore.isValidWAV(segB), "interruption yields two valid WAV segments")
+expect(!WAVCore.isValidWAV(Data(clip30.prefix(clip30.count / 2))), "truncated interrupt segment rejected by isWAV")
+let clipStore = MemoryCryptoStore()
+let sealedClipFile = try crypto.sealBlob(clip30, store: clipStore)
+expect(sealedClipFile.count == clip30.count + 28, "sealed clip size matches WAV file + GCM overhead")
+
 // MARK: preserved features: app group store, clipboard, pairing/QR core, media blob crypto/config
 let groupSuite = "sync2.test.\(UUID().uuidString)"
 let groupStore = AppGroupStore(suiteName: groupSuite)

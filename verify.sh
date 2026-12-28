@@ -708,6 +708,23 @@ has "readme migration old uninstall" README.md "Uninstall the old APK"
 has "readme migration re-pair" README.md "Re-pair"
 has "readme migration battery exemption" README.md "Redo the battery optimization exemption"
 
+has "clip recorder AVAudioRecorder file" ios/Sources/Sync2/Services/ClipFileRecorder.swift "AVAudioRecorder"
+has "clip recorder container path" ios/Sources/Sync2/Services/ClipFileRecorder.swift 'appendingPathComponent("clips"'
+has "clip recorder 16k mono pcm" ios/Sources/Sync2/Services/ClipFileRecorder.swift "WAVCore.captureSampleRate"
+has "clip recorder wav validator" ios/Sources/Sync2/Services/ClipFileRecorder.swift "WAVCore.isValidWAV(data)"
+has "clip recorder delete invalid" ios/Sources/Sync2/Services/ClipFileRecorder.swift "failed isWAV validation; deleted"
+has "clip recorder 60s segment" ios/Sources/Sync2/Services/ClipFileRecorder.swift "WAVCore.maxClipSeconds"
+has "mic mixWithOthers" ios/Sources/Sync2/Services/MicService.swift ".mixWithOthers"
+has "mic interruption notification" ios/Sources/Sync2/Services/MicService.swift "AVAudioSession.interruptionNotification"
+has "mic interruption resume" ios/Sources/Sync2/Services/MicService.swift "shouldResume"
+has "mic route change notification" ios/Sources/Sync2/Services/MicService.swift "AVAudioSession.routeChangeNotification"
+has "wav validator core" ios/Sources/Sync2/Core/WAVCore.swift "static func isValidWAV"
+has "wav isWAV test" ios/Tests/main.swift "30 s clip passes isWAV"
+has "wav two segments test" ios/Tests/main.swift "interruption yields two valid WAV segments"
+has "wav truncated rejected test" ios/Tests/main.swift "truncated interrupt segment rejected"
+has "audio docs cell call" docs/AUDIO_CAPTURE.md "cellular call cannot be captured"
+has "sealed file size match test" ios/Tests/main.swift "sealed clip size matches WAV file"
+
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
 if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/ios.yml; then

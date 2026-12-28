@@ -87,8 +87,9 @@ final class Sync2Runtime {
             self.wire?.sendEphemeral(["type": "pcm", "b64": data.base64EncodedString(),
                                       "on": snap.on ? 1 : 0, "engine": snap.engine ? 1 : 0])
         }
-        mic.onClip = { [weak self] data, seconds in
-            let name = "clip-\(Int(Date().timeIntervalSince1970))-\(String(UUID().uuidString.prefix(4)).lowercased()).wav"
+        mic.onClip = { [weak self] data, seconds, url in
+            Diag.shared.log("clip enqueue path=\(url.path) bytes=\(data.count) seconds=\(String(format: "%.2f", seconds))")
+            let name = url.lastPathComponent.isEmpty ? "clip-\(Int(Date().timeIntervalSince1970)).wav" : url.lastPathComponent
             self?.mediaUploader?.enqueue(kind: "clip", name: name, data: data, seconds: seconds)
         }
         mic.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "mic", title: title, reason: reason, ok: ok) }

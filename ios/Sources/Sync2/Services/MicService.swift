@@ -1,10 +1,10 @@
 import Foundation
 import AVFoundation
 
-final class MicService {
+final class MicService: NSObject {
     var onState: ((MicSnapshot) -> Void)?
     var onPCM: (([Int16]) -> Void)?
-    var onClip: ((Data, Double) -> Void)?
+    var onClip: ((Data, Double, URL) -> Void)?
     var onAlert: ((String, String, Bool) -> Void)?
 
     private let q = DispatchQueue(label: "sync2.mic")
@@ -12,7 +12,8 @@ final class MicService {
     private let engine = AVAudioEngine()
     private let session = AVAudioSession.sharedInstance()
     private let downsampler = PCMDownsampler()
-    private let recorder = ClipRecorder()
+    private let clipRecorder = ClipFileRecorder()
+    private var observers: [NSObjectProtocol] = []
     private var machine = MicStateMachine(mode: .onDemand)
     private let lock = NSLock()
     private var _snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: .onDemand)
@@ -34,6 +35,44 @@ final class MicService {
         lock.lock(); defer { lock.unlock() }
         return _snapshot
     }
+
+    override init() {
+        super.init()
+        clipRecorder.onSegment = { [weak self] data, seconds, url in
+            Diag.shared.log("clip file ready path=\(url.path) bytes=\(data.count) seconds=\(String(format: "%.2f", seconds))")
+            self?.onClip?(data, seconds, url)
+        }
+        clipRecorder.onError = { [weak self] reason in
+            Diag.shared.log("clip capture error: \(reason)")
+            self?.onAlert?("Clip capture failed", reason, false)
+        }
+        registerAudioObservers()
+    }
+
+    deinit {
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+    }
+
+    private func registerAudioObservers() {
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: nil) { [weak self] n in
+            guard let self, let info = n.userInfo,
+                  let raw = (info[AVAudioSessionInterruptionTypeKey] as? NSNumber)?.uintValue,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .began {
+                self.clipRecorder.handleInterruptionBegan()
+            } else if type == .ended {
+                let optsRaw = (info[AVAudioSessionInterruptionOptionKey] as? NSNumber)?.uintValue ?? 0
+                let opts = AVAudioSession.InterruptionOptions(rawValue: optsRaw)
+                self.clipRecorder.handleInterruptionEnded(shouldResume: opts.contains(.shouldResume))
+            }
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) { [weak self] _ in
+            self?.clipRecorder.handleRouteChange()
+        })
+    }
+
+
 
     func requestIfNeeded() {
         guard PermissionPolicy.shouldRequest(authStatus) else { return }
@@ -123,7 +162,8 @@ final class MicService {
         var activated = false
         for attempt in 1...3 {
             do {
-                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
+                // .mixWithOthers allows clip playback without tearing down recording; calls still take the mic.
+                try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
                 try session.setActive(true)
                 activated = true
                 break
@@ -156,7 +196,6 @@ final class MicService {
         }
         audioLock.lock()
         downsampler.reset(sampleRate: fmt.sampleRate)
-        if captureClips { recorder.begin() } else { recorder.cancel() }
         audioLock.unlock()
         engine.prepare()
         input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buffer, _ in
@@ -174,6 +213,7 @@ final class MicService {
             activationFailedLocked("engine start failed: \(error.localizedDescription)")
             return
         }
+        if captureClips { clipRecorder.start() }
         let tr = machine.handle(.activated)
         emit(tr)
     }
@@ -197,17 +237,10 @@ final class MicService {
         } else {
             Diag.shared.log(before.diagLine)
         }
+        clipRecorder.stop()
         teardownEngineLocked()
-        let clip: (data: Data, seconds: Double, peak: Int)?
-        audioLock.lock()
-        clip = recorder.finish()
-        audioLock.unlock()
         let stopped = machine.handle(.stopped)
         emit(stopped)
-        if let clip, clip.peak > 0 {
-            Diag.shared.log("clip ready seconds=\(String(format: "%.2f", clip.seconds)) bytes=\(clip.data.count) peak=\(clip.peak)")
-            onClip?(clip.data, clip.seconds)
-        }
     }
 
     private func teardownEngineLocked() {
@@ -224,7 +257,6 @@ final class MicService {
         guard snapshot.engine else { return }
         audioLock.lock()
         let samples = downsampler.process(buffer)
-        if !samples.isEmpty, snapshot.on { recorder.append(samples) }
         audioLock.unlock()
         guard !samples.isEmpty else { return }
         onPCM?(samples)
