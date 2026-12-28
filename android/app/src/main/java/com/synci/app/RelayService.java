@@ -119,6 +119,7 @@ public class RelayService extends Service {
             ready = true;
             server.setStateListener(new Runnable() { @Override public void run() { updateNotificationAndUi(); } });
             updateNotificationAndUi();
+            RelayWatchdog.schedule(this); // re-arm after unlock; locked alarms may be skipped
         } catch (Exception e) {
             ready = false;
         }

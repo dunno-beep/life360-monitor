@@ -36,3 +36,12 @@
   airplane-mode 60s, explicit force-stop, reboot and 10-minute dashboard-closed
   runs remain hardware/device-only proofs (the WebView/activity tests cannot be
   fully executed without an Android device).
+
+## Direct-boot decision (A)
+Chosen option: both `RelayService` and `BootReceiver` are `directBootAware="true"`,
+and all file/asset/socket/server work is gated behind `UserManager.isUserUnlocked()`;
+the service listens for `ACTION_USER_UNLOCKED` and starts the relay then, re-arming
+the watchdog on unlock. Notification creation/startForeground does not touch
+credential-encrypted storage. `BOOT_COMPLETED` / `LOCKED_BOOT_COMPLETED` start the
+service. Actual reboot proof requires a device (not available in this environment);
+static/service tests cover the guard.
