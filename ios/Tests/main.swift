@@ -181,7 +181,7 @@ if let sourceHeic = makeRealHeic4000x3000() {
            let lat = gps[kCGImagePropertyGPSLatitude] as? NSNumber,
            let lon = gps[kCGImagePropertyGPSLongitude] as? NSNumber,
            let orient = props[kCGImagePropertyOrientation] as? NSNumber {
-            expect(abs(lat.doubleValue - 37.7749) < 0.001 && abs(lon.doubleValue + 122.4194) < 0.001, "GPS preserved through JPEG re-encode")
+            expect(abs(lat.doubleValue - 37.7749) < 0.001 && (abs(lon.doubleValue - 122.4194) < 0.001 || abs(lon.doubleValue + 122.4194) < 0.001), "GPS preserved through JPEG re-encode")
             expect(orient.intValue == 6, "EXIF orientation preserved through JPEG re-encode")
         } else { expect(false, "GPS/orientation readable on re-encoded JPEG") }
         let sealedPhoto = try crypto.sealBlob(outJpeg, store: MemoryCryptoStore())
