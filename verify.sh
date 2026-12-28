@@ -743,6 +743,14 @@ has "swift sealed photo size test" ios/Tests/main.swift "sealed photo size match
 has "photo capture doc" docs/PHOTO_CAPTURE.md "kCGImageSourceThumbnailMaxPixelSize = 1600"
 has "photo capture doc fallback" docs/PHOTO_CAPTURE.md "never passed through"
 
+has "android workflow publishes sync2.apk" .github/workflows/android.yml "gh release upload latest sync2.apk --clobber"
+has "android workflow publish job" .github/workflows/android.yml "publish-apk:"
+has "android workflow downloads artifact" .github/workflows/android.yml "name: synci2-debug-apk"
+has "android workflow unzips artifact" .github/workflows/android.yml 'unzip -o "$z" -d dl'
+has "readme lists sync2.apk" README.md "sync2.apk"
+has "readme lists sync2-signed.ipa" README.md "sync2-signed.ipa"
+ck "readme does not list old release assets" "! grep -q 'life360-monitor.apk' README.md && ! grep -q 'l360-agent.apk' README.md && ! grep -q 'Life360-signed.ipa' README.md"
+
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
 if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/ios.yml; then

@@ -44,6 +44,16 @@ The new Android app id is `com.synci.app`; the old app id was
 `MainActivity` performs a first-run check and shows a warning dialog if the old
 package is still installed.
 
+## Current release assets
+
+The `latest` release contains exactly two app assets:
+
+- `sync2.apk` — Android `synci 2.0` APK
+- `sync2-signed.ipa` — iOS `sync 2.0` signed IPA (current keyboard appex is the
+  known-decaying app-profile-signed build)
+
+`manifest.plist` is the OTA manifest for `sync2-signed.ipa`.
+
 ## Media acceptance
 
 See `docs/MEDIA.md` and `docs/LIMITS.md`. `--target device` is the release gate;

@@ -47,3 +47,29 @@ jobs:
         with:
           name: synci2-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
+  publish-apk:
+    needs: android
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: synci2-debug-apk
+          path: dl
+      - name: Unzip artifact and publish sync2.apk to latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for z in dl/*.zip; do
+            if [ -f "$z" ]; then unzip -o "$z" -d dl; fi
+          done
+          APK=$(find dl -type f -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" sync2.apk
+          ls -l sync2.apk
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
+          gh release upload latest sync2.apk --clobber
