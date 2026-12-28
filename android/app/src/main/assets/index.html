@@ -33,6 +33,7 @@ input,select{background:#0c141d;color:var(--text);border:1px solid var(--line);b
   <button class="btn" id="listenBtn">Listen</button>
   <button class="btn" id="stopBtn">Stop</button>
   <button class="btn" id="snapBtn">Snap</button>
+  <button class="btn" id="clipBtn">Clip</button>
   <button class="btn" id="frontBtn">Front</button>
   <button class="btn" id="locateBtn">Locate</button>
 </header>
@@ -56,7 +57,7 @@ input,select{background:#0c141d;color:var(--text);border:1px solid var(--line);b
   <section id="pane-alerts" class="pane"><div class="card"><div class="row"><b>Alerts</b><span id="alertCount" class="muted">0</span></div><div id="alerts"></div></div></section>
   <section id="pane-clips" class="pane"><div class="card"><div class="row"><b>Clips</b><span id="clipCount" class="muted">0</span></div><div id="clips"></div></div></section>
   <section id="pane-doctor" class="pane"><div class="card"><b>Doctor</b><pre id="doctorBox">waiting</pre></div></section>
-  <section id="pane-config" class="pane"><div class="card"><b>Config</b><p class="muted">Protocol: sync2 wire v1. Toggles live on the iOS hidden settings screen (5 taps top-left in 3s).</p><pre id="configBox">-</pre></div></section>
+  <section id="pane-config" class="pane"><div class="card"><b>Config</b><p class="muted">Protocol: sync2 wire v1. Toggles live on the iOS hidden settings screen (5 taps top-left in 3s).</p><label class="row"><input type="checkbox" id="batteryToggle"> Battery optimization exemption <span id="batteryState" class="muted">-</span></label><pre id="configBox">-</pre></div></section>
 </main>
 <div id="overlay"><div id="overlayBox"><div class="row"><b id="overTitle"></b><span class="grow"></span><button class="btn" id="overClose">Close</button></div><pre id="overBody"></pre></div></div>
 <script>
@@ -126,7 +127,7 @@ function wsURL() {
   return relayBase().replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(state.token);
 }
 function send(obj) {
-  if (readonlyMode || nativeBridge) return false; // read-only local-state client (Android WebView)
+  if (readonlyMode) return false;
   var p = Object.assign({}, obj);
   if (ws && ws.readyState === 1) { ws.send(JSON.stringify(p)); return true; }
   return false;
@@ -330,11 +331,14 @@ $('clips').addEventListener('click', function (e) {
 });
 $('overClose').onclick = function () { $('overlay').classList.remove('on'); };
 $('overlay').onclick = function (e) { if (e.target === $('overlay')) $('overlay').classList.remove('on'); };
-$('listenBtn').onclick = function () { send({ id: 'ui-listen-' + Date.now(), type: 'cmd', cmd: 'listen', seconds: 300 }); };
-$('stopBtn').onclick = function () { send({ id: 'ui-stop-' + Date.now(), type: 'cmd', cmd: 'stopListen' }); };
-$('snapBtn').onclick = function () { send({ id: 'ui-snap-' + Date.now(), type: 'cmd', cmd: 'snap' }); };
-$('frontBtn').onclick = function () { send({ id: 'ui-front-' + Date.now(), type: 'cmd', cmd: 'front' }); };
-$('locateBtn').onclick = function () { send({ id: 'ui-locate-' + Date.now(), type: 'cmd', cmd: 'locate' }); };
+$('listenBtn').onclick = function () { if (nativeBridge && nativeBridge.triggerListen) nativeBridge.triggerListen(300); else send({ id: 'ui-listen-' + Date.now(), type: 'cmd', cmd: 'listen', seconds: 300 }); };
+$('stopBtn').onclick = function () { if (nativeBridge && nativeBridge.stopListen) nativeBridge.stopListen(); else send({ id: 'ui-stop-' + Date.now(), type: 'cmd', cmd: 'stopListen' }); };
+$('snapBtn').onclick = function () { if (nativeBridge && nativeBridge.triggerPhoto) nativeBridge.triggerPhoto(); else send({ id: 'ui-snap-' + Date.now(), type: 'cmd', cmd: 'snap' }); };
+$('clipBtn').onclick = function () { if (nativeBridge && nativeBridge.triggerClip) nativeBridge.triggerClip(); else send({ id: 'ui-clip-' + Date.now(), type: 'cmd', cmd: 'listen', seconds: 5 }); };
+$('frontBtn').onclick = function () { if (nativeBridge && nativeBridge.triggerFront) nativeBridge.triggerFront(); else send({ id: 'ui-front-' + Date.now(), type: 'cmd', cmd: 'front' }); };
+$('locateBtn').onclick = function () { if (nativeBridge && nativeBridge.requestLocation) nativeBridge.requestLocation(); else send({ id: 'ui-locate-' + Date.now(), type: 'cmd', cmd: 'locate' }); };
+function refreshBatteryToggle() { if (nativeBridge && nativeBridge.isBatteryExempt) { try { var ex = nativeBridge.isBatteryExempt(); $('batteryToggle').checked = ex; $('batteryState').textContent = ex ? 'exempt' : 'not exempt'; } catch (e) {} } }
+$('batteryToggle').onchange = function () { if (nativeBridge && nativeBridge.requestBatteryExemption) { nativeBridge.requestBatteryExemption(); setTimeout(refreshBatteryToggle, 500); } };
 Promise.all([idbGet('keys'), idbGet('alerts'), idbGet('clips'), idbGet('loc'), idbGet('clipboard')]).then(function (vals) {
   if (Array.isArray(vals[0])) { vals[0].forEach(function (k) { state.keyIds.add(k.id); }); state.keys = vals[0]; }
   if (Array.isArray(vals[1])) state.alerts = vals[1];
@@ -343,11 +347,9 @@ Promise.all([idbGet('keys'), idbGet('alerts'), idbGet('clips'), idbGet('loc'), i
   if (vals[4]) { state.clipboard = String(vals[4]); $('clipboardBox').textContent = state.clipboard; }
   renderKeylog(); renderAlerts(); renderClips(); renderLive();
 });
-if (readonlyMode) {
-  ['listenBtn','stopBtn','snapBtn','frontBtn','locateBtn'].forEach(function (id) { var el = $(id); if (el) el.style.display = 'none'; });
-}
 if (nativeBridge) {
   requestNativeState();
+  refreshBatteryToggle();
 } else {
   connectWS();
   pollHealth();

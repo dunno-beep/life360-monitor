@@ -192,7 +192,7 @@ jobs:
             else
               # TEMPORARY KNOWN-DECAYING STOPGAP: ship keyboard with app profile
               # until SIGN_PROVISION_KEYBOARD_B64 is supplied.
-              echo "appex signed with app profile - known-decaying"
+              echo "appex signed with app profile - known-decaying, needs keyboard profile"
               cp /tmp/sync2-app.mobileprovision "$AX/embedded.mobileprovision"
               codesign --force --sign "$ID" --timestamp=none --entitlements /tmp/sync2-sign/app.ent "$AX"
               EXPECT_EX_APPID="LJ2439J8P7.app.cassava9339.ivory1607"
@@ -220,7 +220,7 @@ jobs:
             if [ -n "${SIGN_PROVISION_KEYBOARD_B64:-}" ]; then
               echo "signed exactly 1 appex: $AX (own profile/entitlements) then app, deep verify OK"
             else
-              echo "signed exactly 1 appex: $AX (app profile/entitlements) - known-decaying, deep verify OK"
+              echo "signed exactly 1 appex: $AX (app profile/entitlements) then app, deep verify OK"
             fi
           else
             test -z "$(find "$APP" -type d -name '*.appex' -print -quit)"
@@ -245,7 +245,7 @@ jobs:
             PACK_APPID=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' /tmp/sync2-pack-kb.plist)
             case "$PACK_APPID" in
               "LJ2439J8P7.app.cassava9339.ivory1607.keyboard") echo "packaging keyboard appex with keyboard profile" ;;
-              "LJ2439J8P7.app.cassava9339.ivory1607") echo "packaging keyboard appex with app profile - known-decaying" ;;
+              "LJ2439J8P7.app.cassava9339.ivory1607") echo "packaging keyboard appex with app profile" ;;
               *) echo "unexpected appex profile appid $PACK_APPID"; exit 1 ;;
             esac
           fi

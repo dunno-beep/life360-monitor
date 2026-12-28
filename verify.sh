@@ -418,11 +418,10 @@ s=open('.github/workflows/ios.yml').read()
 i=s.index('name: Sign keyboard appex then app')
 j=s.index('name: Package and manifest', i)
 block=s[i:j]
-assert 'appex signed with app profile - known-decaying' in block
+assert block.count('appex signed with app profile - known-decaying, needs keyboard profile') == 1
 assert '--entitlements /tmp/sync2-sign/app.ent' in block
 assert 'rm -rf {} +' not in block
 assert 'signed exactly 1 appex' in block
-assert 'known-decaying, deep verify OK' in block
 PY"
 ck "appex zero-or-one named/id rule in verify" "python3 - <<'PY'
 s=open('.github/workflows/ios.yml').read()
@@ -604,15 +603,30 @@ has "manifest connected device permission" android/app/src/main/AndroidManifest.
 has "manifest battery exemption permission" android/app/src/main/AndroidManifest.xml 'REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
 has "service connectedDevice foreground" android/app/src/main/java/com/synci/app/RelayService.java 'FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE'
 has "service START_STICKY" android/app/src/main/java/com/synci/app/RelayService.java 'return START_STICKY;'
-has "service task removed hook" android/app/src/main/java/com/synci/app/RelayService.java 'public void onTaskRemoved'
+ck "onTaskRemoved watchdog removed" "! grep -q 'onTaskRemoved' android/app/src/main/java/com/synci/app/RelayService.java"
+has "service directBootAware" android/app/src/main/AndroidManifest.xml 'android:name=".RelayService"' 
+has "boot receiver directBootAware" android/app/src/main/AndroidManifest.xml 'android:name=".BootReceiver"'
+has "manifest service directBootAware flag" android/app/src/main/AndroidManifest.xml 'android:directBootAware="true"'
+has "service unlock gate" android/app/src/main/java/com/synci/app/RelayService.java 'isUserUnlocked()'
+has "service waits for user unlocked" android/app/src/main/java/com/synci/app/RelayService.java 'Intent.ACTION_USER_UNLOCKED' 
 has "service persistent notification" android/app/src/main/java/com/synci/app/RelayService.java '.setOngoing(true)'
 has "boot receiver restarts" android/app/src/main/java/com/synci/app/BootReceiver.java 'RelayService.start(context.getApplicationContext())'
 has "boot receiver locked boot" android/app/src/main/java/com/synci/app/BootReceiver.java 'LOCKED_BOOT_COMPLETED'
-has "main activity readonly webview" android/app/src/main/java/com/synci/app/MainActivity.java '?readonly=1'
+has "main activity loads relay root" android/app/src/main/java/com/synci/app/MainActivity.java 'http://127.0.0.1:" + Protocol.RELAY_PORT + "/"'
+has "bridge trigger photo" android/app/src/main/java/com/synci/app/MainActivity.java 'public void triggerPhoto()'
+has "bridge trigger clip" android/app/src/main/java/com/synci/app/MainActivity.java 'public void triggerClip()'
+has "bridge request location" android/app/src/main/java/com/synci/app/MainActivity.java 'public void requestLocation()'
+has "bridge battery exempt" android/app/src/main/java/com/synci/app/MainActivity.java 'public boolean isBatteryExempt()'
+has "bridge battery request" android/app/src/main/java/com/synci/app/MainActivity.java 'public void requestBatteryExemption()' 
 has "main activity battery exemption" android/app/src/main/java/com/synci/app/MainActivity.java 'ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS'
 ck "webview does not own relay server" "! grep -q 'new RelayServer' android/app/src/main/java/com/synci/app/MainActivity.java"
 has "dashboard readonly mode" dashboard/index.html "readonlyMode = false"
-has "dashboard readonly suppresses send" dashboard/index.html "if (readonlyMode || nativeBridge) return false"
+has "dashboard bridge trigger photo" dashboard/index.html 'nativeBridge.triggerPhoto()'
+has "dashboard bridge trigger clip" dashboard/index.html 'nativeBridge.triggerClip()'
+has "dashboard bridge request location" dashboard/index.html 'nativeBridge.requestLocation()'
+has "dashboard battery toggle" dashboard/index.html 'id="batteryToggle"'
+has "dashboard bridge battery exempt" dashboard/index.html 'nativeBridge.isBatteryExempt()'
+ck "dashboard no readonly command hiding" "! grep -q \"readonlyMode\" dashboard/index.html || ! grep -q 'el.style.display = ' dashboard/index.html"
 has "relay uptime counter" android/app/src/main/java/com/synci/app/RelayServer.java "uptimeSeconds()"
 has "relay uptime logged" android/app/src/main/java/com/synci/app/RelayServer.java 'addDiag("relay uptime="'
 has "relay health uptime" android/app/src/main/java/com/synci/app/RelayServer.java 'o.put("uptimeSec", uptimeSeconds())'

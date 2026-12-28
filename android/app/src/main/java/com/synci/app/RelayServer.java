@@ -854,6 +854,10 @@ public final class RelayServer {
         }
     }
 
+    public boolean sendCommandToDevice(JSONObject m) {
+        try { routeCommand(m); return true; } catch (Exception e) { return false; }
+    }
+
     private void routeCommand(JSONObject m) throws Exception {
         if (!m.has("id")) m.put("id", "cmd-" + System.nanoTime());
         byte[] sealed = crypto.sealMessage(m, 1);

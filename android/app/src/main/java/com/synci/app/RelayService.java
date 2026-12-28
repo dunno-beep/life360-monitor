@@ -7,9 +7,12 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.os.UserManager;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.os.Build;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -22,6 +25,8 @@ public class RelayService extends Service {
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
     private String lastNotificationText = "";
     private PowerManager.WakeLock wakeLock;
+    private BroadcastReceiver unlockReceiver;
+    private boolean receiverRegistered = false;
 
     public static boolean isReady() {
         return ready && server != null;
@@ -35,6 +40,19 @@ public class RelayService extends Service {
         RelayServer s = server;
         if (s == null) return "{}";
         try { return s.uiState().toString(); } catch (Exception e) { return "{}"; }
+    }
+
+    public static boolean sendCommand(String cmd, int seconds) {
+        RelayServer s = server;
+        if (s == null) return false;
+        try {
+            org.json.JSONObject m = new org.json.JSONObject();
+            m.put("type", "cmd");
+            m.put("cmd", cmd);
+            m.put("id", "ui-" + System.nanoTime());
+            if (seconds > 0) m.put("seconds", seconds);
+            return s.sendCommandToDevice(m);
+        } catch (Exception e) { return false; }
     }
 
     public static void start(Context ctx) {
@@ -54,7 +72,7 @@ public class RelayService extends Service {
             ch.setShowBadge(false);
             nm.createNotificationChannel(ch);
         }
-        Notification n = buildNotification("relay: down · 0 queued");
+        Notification n = buildNotification("relay: locked");
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         } else {
@@ -65,6 +83,28 @@ public class RelayService extends Service {
             wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "synci:relay");
             wakeLock.acquire();
         }
+        unlockReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent intent) {
+                if (intent != null && Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) startServerIfNeeded();
+            }
+        };
+        IntentFilter uf = new IntentFilter(Intent.ACTION_USER_UNLOCKED);
+        try { registerReceiver(unlockReceiver, uf); receiverRegistered = true; } catch (Exception ignored) {}
+        startServerIfNeeded();
+        RelayWatchdog.schedule(this);
+        scheduleUptimeLog();
+    }
+
+    private boolean userUnlocked() {
+        try {
+            UserManager um = getSystemService(UserManager.class);
+            return um == null || um.isUserUnlocked();
+        } catch (Exception e) { return false; }
+    }
+
+    private synchronized void startServerIfNeeded() {
+        if (server != null || ready) return;
+        if (!userUnlocked()) return;
         try {
             server = new RelayServer(new File(getFilesDir(), "clips"), Protocol.RELAY_PORT, path -> {
                 try (InputStream in = getAssets().open(path)) {
@@ -82,8 +122,6 @@ public class RelayService extends Service {
         } catch (Exception e) {
             ready = false;
         }
-        RelayWatchdog.schedule(this);
-        scheduleUptimeLog();
     }
 
     private Notification buildNotification(String text) {
@@ -131,36 +169,16 @@ public class RelayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (!ready) {
-            try {
-                if (server == null) {
-                    server = new RelayServer(new File(getFilesDir(), "clips"), Protocol.RELAY_PORT, path -> {
-                        try (InputStream in = getAssets().open(path)) {
-                            ByteArrayOutputStream out = new ByteArrayOutputStream();
-                            byte[] buf = new byte[8192];
-                            int r;
-                            while ((r = in.read(buf)) >= 0) out.write(buf, 0, r);
-                            return out.toByteArray();
-                        }
-                    }, BuildConfig.HARNESS);
-                }
-                server.start();
-                ready = true;
-            } catch (Exception ignored) {}
-        }
+        startServerIfNeeded();
         RelayWatchdog.schedule(this);
         return START_STICKY;
     }
 
     @Override
-    public void onTaskRemoved(Intent rootIntent) {
-        RelayWatchdog.scheduleSoon(this);
-        super.onTaskRemoved(rootIntent);
-    }
-
-    @Override
     public void onDestroy() {
         ready = false;
+        if (receiverRegistered && unlockReceiver != null) { try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {} }
+        receiverRegistered = false;
         if (server != null) { server.setStateListener(null); server.stop(); server = null; }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();

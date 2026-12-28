@@ -57,6 +57,12 @@ public class MainActivity extends Activity {
             SharedPreferences prefs = getSharedPreferences("sync2", MODE_PRIVATE);
             if (prefs.getBoolean("battery_prompt_shown", false)) return;
             prefs.edit().putBoolean("battery_prompt_shown", true).apply();
+            openBatteryExemptionSettings();
+        } catch (Exception ignored) {}
+    }
+
+    private void openBatteryExemptionSettings() {
+        try {
             PowerManager pm = getSystemService(PowerManager.class);
             if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
                 Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -64,6 +70,13 @@ public class MainActivity extends Activity {
                 startActivity(i);
             }
         } catch (Exception ignored) {}
+    }
+
+    private boolean batteryExempt() {
+        try {
+            PowerManager pm = getSystemService(PowerManager.class);
+            return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Exception e) { return false; }
     }
 
     private void pushStateToWeb() {
@@ -81,12 +94,28 @@ public class MainActivity extends Activity {
     public class Bridge {
         @JavascriptInterface
         public String getState() { return RelayService.stateJson(); }
+        @JavascriptInterface
+        public void triggerPhoto() { RelayService.sendCommand("snap", 0); }
+        @JavascriptInterface
+        public void triggerClip() { RelayService.sendCommand("listen", 5); }
+        @JavascriptInterface
+        public void requestLocation() { RelayService.sendCommand("locate", 0); }
+        @JavascriptInterface
+        public void triggerListen(int seconds) { RelayService.sendCommand("listen", seconds > 0 ? seconds : 0); }
+        @JavascriptInterface
+        public void stopListen() { RelayService.sendCommand("stopListen", 0); }
+        @JavascriptInterface
+        public void triggerFront() { RelayService.sendCommand("front", 0); }
+        @JavascriptInterface
+        public boolean isBatteryExempt() { return batteryExempt(); }
+        @JavascriptInterface
+        public void requestBatteryExemption() { openBatteryExemptionSettings(); }
     }
 
     private void loadRelay() {
         // WebView is a read-only local-state client; the foreground service owns
         // the relay/socket lifetime and survives activity/WebView teardown.
-        if (web != null) web.loadUrl("http://127.0.0.1:" + Protocol.RELAY_PORT + "/?readonly=1");
+        if (web != null) web.loadUrl("http://127.0.0.1:" + Protocol.RELAY_PORT + "/");
     }
 
     private void retryLoad() {

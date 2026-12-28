@@ -8,22 +8,24 @@ build-gated device media harness.
 
 While `SIGN_PROVISION_KEYBOARD_B64` is pending/empty, the iOS signing workflow
 **signs `Life360Keyboard.appex` with the app profile and the app profile's
-entitlements**. It logs at sign time:
+entitlements, before signing the app**. It logs exactly one sign-time line:
 
 ```text
-appex signed with app profile - known-decaying
+appex signed with app profile - known-decaying, needs keyboard profile
 ```
 
-This is a temporary decaying stopgap only. The keyboard may survive reboot/re-sign
-only until iOS revalidates the extension/profile mismatch, at which point iOS will
-disable or drop it. **The fix is the keyboard profile (`SIGN_PROVISION_KEYBOARD_B64`)
-with its own privileges/entitlements and app group `.1`, nothing else.**
+The keyboard works only until iOS revalidates the extension — on reboot, re-sign,
+or iOS's own extension/profile check. iOS may then disable or drop the keyboard.
+**The fix is the keyboard profile (`SIGN_PROVISION_KEYBOARD_B64`) with its own
+profile/entitlements and app group `.1`, and nothing else.** A reboot requires a
+reinstall for the keyboard to work again.
 
-Device acceptance to measure the decay (not assume it): with the decaying build,
-open the keyboard and confirm keys log to the relay, reboot the iPhone, then confirm
-whether keys still log / whether iOS removed or disabled the keyboard. Record the
-observed outcome. Until that device run is performed and reported, the decay is
-pending, not assumed.
+Device acceptance (measure, do not assume): install, enable the keyboard and Full
+Access, type in three apps, confirm keystrokes land attributed to the right app,
+confirm keystrokes from password fields are not captured, reboot and record whether
+the keyboard remains in Settings → Keyboards, then reinstall after reboot and confirm
+it works again. Until this device run is performed, the lifetime is unmeasured and
+must not be claimed stable.
 
 When the keyboard profile is supplied, the workflow signs the appex with its own
 profile/entitlements (logging `appex signed with keyboard profile`) and keeps the
