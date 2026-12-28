@@ -217,7 +217,11 @@ public final class DeviceHarness {
         int nh = Math.max(1, (int) Math.round(h * scale));
         Object scaled = bitmapClass.getMethod("createScaledBitmap", bitmapClass, int.class, int.class, boolean.class).invoke(null, bmp, nw, nh, true);
         Class<?> fmt = Class.forName("android.graphics.Bitmap$CompressFormat");
-        Object jpegFmt = Enum.valueOf(fmt.asSubclass(Enum.class), "JPEG");
+        Object jpegFmt = null;
+        for (Object c : fmt.getEnumConstants()) {
+            if ("JPEG".equals(String.valueOf(c))) jpegFmt = c;
+        }
+        if (jpegFmt == null) throw new Exception("JPEG compress format unavailable");
         int[] qs = {85, 70, 55, 40, 30, 20, 12, 7};
         for (int q : qs) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
