@@ -132,7 +132,6 @@ public class RelayService extends Service {
                 .setSmallIcon(android.R.drawable.presence_online)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
-                .setSilent(true)
                 .setCategory(Notification.CATEGORY_SERVICE)
                 .build();
     }
