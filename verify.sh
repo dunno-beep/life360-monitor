@@ -622,7 +622,7 @@ has "service waits for user unlocked" android/app/src/main/java/com/synci/app/Re
 has "service persistent notification" android/app/src/main/java/com/synci/app/RelayService.java '.setOngoing(true)'
 has "boot receiver restarts" android/app/src/main/java/com/synci/app/BootReceiver.java 'RelayService.start(context.getApplicationContext())'
 has "boot receiver locked boot" android/app/src/main/java/com/synci/app/BootReceiver.java 'LOCKED_BOOT_COMPLETED'
-ck "main activity loads relay root" "grep -Fq 'file:///android_asset/index.html' android/app/src/main/java/com/synci/app/MainActivity.java || grep -Fq '127.0.0.1' android/app/src/main/java/com/synci/app/MainActivity.java"
+has "main activity loads relay root" android/app/src/main/java/com/synci/app/MainActivity.java 'file:///android_asset/index.html'
 has "bridge trigger photo" android/app/src/main/java/com/synci/app/MainActivity.java 'public void triggerPhoto()'
 has "bridge trigger clip" android/app/src/main/java/com/synci/app/MainActivity.java 'public void triggerClip()'
 has "bridge request location" android/app/src/main/java/com/synci/app/MainActivity.java 'public void requestLocation()'

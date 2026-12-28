@@ -42,6 +42,17 @@ public class RelayService extends Service {
         try { return s.uiState().toString(); } catch (Exception e) { return "{}"; }
     }
 
+    public static boolean sendRaw(String json) {
+        RelayServer s = server;
+        if (s == null) return false;
+        try {
+            org.json.JSONObject obj = new org.json.JSONObject(json);
+            return s.sendCommandToDevice(obj);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     public static boolean sendCommand(String cmd, int seconds) {
         RelayServer s = server;
         if (s == null) return false;
