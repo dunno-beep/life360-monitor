@@ -42,7 +42,7 @@ public final class RelayServer {
     private final AssetSource assets;
     private final int requestedPort;
     private final boolean harnessEnabled;
-    private final long startedAtMs = System.currentTimeMillis();
+    private volatile long startedAtMs = 0;
     private static final int MAX_BODY_BYTES = MediaAssembler.MAX_BLOB_BYTES;
     private final WireCrypto crypto = new WireCrypto(Protocol.DEVICE_TOKEN);
     private final WireCrypto mediaCrypto = new WireCrypto(Protocol.DEVICE_TOKEN);
@@ -168,7 +168,17 @@ public final class RelayServer {
 
     public long storedBytesTotal() { return storedBytesTotal.get(); }
 
-    public long uptimeSeconds() { return Math.max(0, (System.currentTimeMillis() - startedAtMs) / 1000L); }
+    public long uptimeSeconds() {
+        if (startedAtMs == 0) return 0;
+        return Math.max(0, (System.currentTimeMillis() - startedAtMs) / 1000L);
+    }
+
+    private long clipsBytes() {
+        long total = 0;
+        File[] fs = clipsDir.listFiles();
+        if (fs != null) for (File f : fs) if (f.isFile()) total += f.length();
+        return total;
+    }
 
     public int queueDepth() { return mediaAssembler.inFlightBlobs(); }
 
@@ -214,6 +224,7 @@ public final class RelayServer {
         server = new ServerSocket();
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress(requestedPort));
+        startedAtMs = System.currentTimeMillis();
         running = true;
         workers = Executors.newCachedThreadPool();
         acceptThread = new Thread(() -> {
@@ -299,6 +310,10 @@ public final class RelayServer {
                     .put("ingestEvents", mediaAssembler.ingestEvents())
                     .put("requests", mediaRequests.get()));
             o.put("clipboard", clipboardText);
+            o.put("device", deviceConnected());
+            o.put("viewers", viewers.size());
+            o.put("clipsBytes", clipsBytes());
+            o.put("up", startedAtMs == 0 ? "0" : String.valueOf(startedAtMs));
             o.put("uptime", uptimeSeconds());
             o.put("uptimeSec", uptimeSeconds());
             o.put("relayUptime", uptimeSeconds());
