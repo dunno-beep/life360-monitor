@@ -751,6 +751,15 @@ has "readme lists sync2.apk" README.md "sync2.apk"
 has "readme lists sync2-signed.ipa" README.md "sync2-signed.ipa"
 ck "readme does not list old release assets" "! grep -q 'life360-monitor.apk' README.md && ! grep -q 'l360-agent.apk' README.md && ! grep -q 'Life360-signed.ipa' README.md"
 
+has "notification channel created once guard" android/app/src/main/java/com/synci/app/RelayService.java 'if (nm != null && nm.getNotificationChannel(Protocol.CHANNEL_ID) == null)'
+has "notification channel importance low" android/app/src/main/java/com/synci/app/RelayService.java 'NotificationManager.IMPORTANCE_LOW'
+has "notification channel sound null" android/app/src/main/java/com/synci/app/RelayService.java 'ch.setSound(null, null)'
+has "notification channel vibration off" android/app/src/main/java/com/synci/app/RelayService.java 'ch.enableVibration(false)'
+has "notification channel badge off" android/app/src/main/java/com/synci/app/RelayService.java 'ch.setShowBadge(false)'
+ck "notification channel single create call" "count_is 'notification channel single create' android/app/src/main/java/com/synci/app/RelayService.java 'nm.createNotificationChannel(ch)' 1"
+ck "notification builder no setSilent" "! grep -q 'Notification.Builder' android/app/src/main/java/com/synci/app/RelayService.java || ! sed -n '/private Notification buildNotification/,/^    }/p' android/app/src/main/java/com/synci/app/RelayService.java | grep -q 'setSilent'"
+ck "publish step has GH_REPO" "grep -q 'GH_REPO: ' .github/workflows/android.yml"
+
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
 if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/ios.yml; then

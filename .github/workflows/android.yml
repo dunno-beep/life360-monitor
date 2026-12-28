@@ -62,6 +62,7 @@ jobs:
       - name: Unzip artifact and publish sync2.apk to latest
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           for z in dl/*.zip; do
