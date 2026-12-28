@@ -72,11 +72,12 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (!request.isForMainFrame()) return;
                 retryLoad();
             }
             @Override
             public void onPageFinished(WebView view, String url) {
-                retries = 0;
+                if (url != null && url.contains("index.html")) retries = 0;
                 pushStateToWeb();
             }
         });
@@ -170,7 +171,7 @@ public class MainActivity extends Activity {
 
     private void loadRelay() {
         if (web != null && !destroyed) {
-            web.loadUrl("file:///android_asset/index.html?v=" + BuildConfig.VERSION_CODE);
+            web.loadUrl("file:///android_asset/index.html?v=" + versionCode());
         }
     }
 
@@ -219,14 +220,14 @@ public class MainActivity extends Activity {
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm == null) return;
-            if (nm.getNotificationChannel("l360") == null) {
-                NotificationChannel ch = new NotificationChannel("l360", "synci", NotificationManager.IMPORTANCE_MIN);
+            if (nm.getNotificationChannel(Protocol.CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(Protocol.CHANNEL_ID, "synci", NotificationManager.IMPORTANCE_MIN);
                 ch.setSound(null, null);
                 ch.enableVibration(false);
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
-            Notification n = new Notification.Builder(this, "l360")
+            Notification n = new Notification.Builder(this, Protocol.CHANNEL_ID)
                     .setContentTitle(title)
                     .setContentText(body)
                     .setSmallIcon(android.R.drawable.presence_online)
