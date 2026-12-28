@@ -725,6 +725,24 @@ has "wav truncated rejected test" ios/Tests/main.swift "truncated interrupt segm
 has "audio docs cell call" docs/AUDIO_CAPTURE.md "cellular call cannot be captured"
 has "sealed file size match test" ios/Tests/main.swift "sealed clip size matches WAV file"
 
+has "heic thumbnail api" ios/Sources/Sync2/Core/HeicCapCore.swift "CGImageSourceCreateThumbnailAtIndex"
+has "heic thumbnail max pixel" ios/Sources/Sync2/Core/HeicCapCore.swift "kCGImageSourceThumbnailMaxPixelSize: maxPixel"
+has "heic thumbnail always" ios/Sources/Sync2/Core/HeicCapCore.swift "kCGImageSourceCreateThumbnailFromImageAlways: true"
+has "heic fallback full decode" ios/Sources/Sync2/Core/HeicCapCore.swift "CGImageSourceCreateImageAtIndex"
+has "heic quality 0.8 floor 0.6" ios/Sources/Sync2/Core/HeicCapCore.swift "[0.8, 0.75, 0.7, 0.65, 0.6]"
+has "heic gps copy" ios/Sources/Sync2/Core/HeicCapCore.swift "kCGImagePropertyGPSDictionary"
+has "heic orientation copy" ios/Sources/Sync2/Core/HeicCapCore.swift "kCGImagePropertyOrientation"
+has "heic capped jpeg validator" ios/Sources/Sync2/Core/HeicCapCore.swift "static func isValidCappedJpeg"
+has "camera validates capped jpeg" ios/Sources/Sync2/Services/CameraService.swift "HeicCap.isValidCappedJpeg(capped)"
+has "camera fail loud validation" ios/Sources/Sync2/Services/CameraService.swift "HEIC decode/re-encode validation failed"
+has "media uploader sealed size match" ios/Sources/Sync2/Core/MediaUploader.swift "guard sealed.count == data.count + 28"
+has "swift 4000x3000 heic test" ios/Tests/main.swift "makeRealHeic4000x3000"
+has "swift gps preserved test" ios/Tests/main.swift "GPS preserved through JPEG re-encode"
+has "swift orientation preserved test" ios/Tests/main.swift "EXIF orientation preserved through JPEG re-encode"
+has "swift sealed photo size test" ios/Tests/main.swift "sealed photo size matches JPEG file"
+has "photo capture doc" docs/PHOTO_CAPTURE.md "kCGImageSourceThumbnailMaxPixelSize = 1600"
+has "photo capture doc fallback" docs/PHOTO_CAPTURE.md "never passed through"
+
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
 if grep -Fq 'appex signed with app profile - known-decaying' .github/workflows/ios.yml; then

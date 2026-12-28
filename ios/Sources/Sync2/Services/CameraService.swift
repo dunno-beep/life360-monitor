@@ -161,9 +161,9 @@ final class CameraService: NSObject, AVCapturePhotoCaptureDelegate, AVCaptureVid
                 return
             }
             guard let data = photo.fileDataRepresentation(), HeicCap.isHEIC(data),
-                  let capped = HeicCap.cappedJpeg(from: data) else {
+                  let capped = HeicCap.cappedJpeg(from: data), HeicCap.isValidCappedJpeg(capped) else {
                 if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }
-                self.failLocked("HEIC decode/re-encode failed")
+                self.failLocked("HEIC decode/re-encode validation failed")
                 return
             }
             if !self.liveEnabled, self.session.isRunning { self.session.stopRunning() }

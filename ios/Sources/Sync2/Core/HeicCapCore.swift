@@ -31,40 +31,68 @@ enum HeicCap {
         return (w.intValue, h.intValue)
     }
 
-    /// Real HEIC decode -> one JPEG re-encode path with edge/byte caps. Never
-    /// passthrough: input must be HEIC and output must be a valid JPEG.
+    static func isValidCappedJpeg(_ data: Data) -> Bool {
+        guard isJPEG(data), !isHEIC(data), data.count <= maxJpegBytes else { return false }
+        guard let dim = dimensions(data), max(dim.width, dim.height) <= maxLongEdge else { return false }
+        return true
+    }
+
+    private static func thumbnail(from src: CGImageSource, maxPixel: Int) -> CGImage? {
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: false,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        if let thumb = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+            return thumb
+        }
+        // Fallback: decode the full source image and scale it; never passthrough source bytes.
+        guard let full = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let longest = max(full.width, full.height)
+        let scale = min(1.0, Double(maxPixel) / Double(max(longest, 1)))
+        let w = max(1, Int((Double(full.width) * scale).rounded()))
+        let h = max(1, Int((Double(full.height) * scale).rounded()))
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(full, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
+    }
+
+    private static func encodeJPEG(_ image: CGImage, quality: Double, sourceProps: [CFString: Any]) -> Data? {
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
+        if let exif = sourceProps[kCGImagePropertyExifDictionary] { props[kCGImagePropertyExifDictionary] = exif }
+        if let gps = sourceProps[kCGImagePropertyGPSDictionary] { props[kCGImagePropertyGPSDictionary] = gps }
+        if let orientation = sourceProps[kCGImagePropertyOrientation] { props[kCGImagePropertyOrientation] = orientation }
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    /// Decode HEIC via ImageIO thumbnail (or full-image fallback), re-encode JPEG
+    /// with quality stepping 0.8 -> 0.6 floor, downscaling further at the floor if
+    /// needed. Never returns original bytes. Preserves EXIF orientation and GPS.
     static func cappedJpeg(from heicData: Data) -> Data? {
         guard isHEIC(heicData),
-              let src = CGImageSourceCreateWithData(heicData as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-        let origW = image.width
-        let origH = image.height
-        guard origW > 0, origH > 0 else { return nil }
-        var scale = min(1.0, Double(maxLongEdge) / Double(max(origW, origH)))
-        let qualities: [Double] = [0.85, 0.7, 0.55, 0.4, 0.3, 0.2, 0.12, 0.07]
-        for _ in 0..<5 {
-            let w = max(1, Int((Double(origW) * scale).rounded()))
-            let h = max(1, Int((Double(origH) * scale).rounded()))
-            guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
-            ctx.interpolationQuality = .high
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            guard let scaled = ctx.makeImage() else { return nil }
-            for q in qualities {
-                let out = NSMutableData()
-                guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { continue }
-                let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: q]
-                CGImageDestinationAddImage(dest, scaled, props as CFDictionary)
-                guard CGImageDestinationFinalize(dest) else { continue }
-                let data = out as Data
-                if data.count <= maxJpegBytes && isJPEG(data) && !isHEIC(data) {
-                    if let dim = dimensions(data), max(dim.width, dim.height) <= maxLongEdge {
+              let src = CGImageSourceCreateWithData(heicData as CFData, nil) else { return nil }
+        let sourceProps = (CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]) ?? [:]
+        let qualities: [Double] = [0.8, 0.75, 0.7, 0.65, 0.6]
+        var maxPixel = maxLongEdge
+        for _ in 0..<6 {
+            guard let img = thumbnail(from: src, maxPixel: maxPixel) else { return nil }
+            if max(img.width, img.height) <= maxLongEdge {
+                for q in qualities {
+                    if let data = encodeJPEG(img, quality: q, sourceProps: sourceProps),
+                       isValidCappedJpeg(data) {
                         return data
                     }
                 }
             }
-            scale *= 0.72
+            maxPixel = max(320, Int(Double(maxPixel) * 0.75))
         }
         return nil
     }

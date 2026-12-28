@@ -1,5 +1,8 @@
 import Foundation
 import CryptoKit
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 
 var checks = 0
 func expect(_ cond: @autoclosure () -> Bool, _ msg: String) {
@@ -128,6 +131,64 @@ if let capped = cappedJpeg {
         expect(max(dim.width, dim.height) <= 1600, "re-encoded JPEG <= 1600 px")
     } else { expect(false, "re-encoded JPEG dimensions readable") }
     expect(HeicCap.cappedJpeg(from: capped) == nil, "JPEG passthrough is rejected")
+    expect(HeicCap.isValidCappedJpeg(capped), "capped JPEG validator accepts output")
+}
+
+// Prove a real 4000x3000 HEIC -> <=1600 px, <=200 KB, JPEG, GPS + orientation intact.
+func makeRealHeic4000x3000() -> Data? {
+    let w = 4000, h = 3000
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+    for i in stride(from: 0, to: w, by: 80) {
+        ctx.setFillColor(red: Double(i % 255) / 255.0, green: 0.4, blue: 0.6, alpha: 1.0)
+        ctx.fill(CGRect(x: i, y: 0, width: 40, height: h))
+    }
+    guard let image = ctx.makeImage() else { return nil }
+    let out = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(out, UTType.heic.identifier as CFString, 1, nil) else { return nil }
+    let gps: [CFString: Any] = [
+        kCGImagePropertyGPSLatitude: 37.7749,
+        kCGImagePropertyGPSLatitudeRef: "N",
+        kCGImagePropertyGPSLongitude: -122.4194,
+        kCGImagePropertyGPSLongitudeRef: "W"
+    ]
+    let props: [CFString: Any] = [
+        kCGImagePropertyGPSDictionary: gps,
+        kCGImagePropertyOrientation: 6
+    ]
+    CGImageDestinationAddImage(dest, image, props as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else { return nil }
+    return out as Data
+}
+if let sourceHeic = makeRealHeic4000x3000() {
+    expect(HeicCap.isHEIC(sourceHeic), "generated 4000x3000 source is real HEIC")
+    if let dim = HeicCap.dimensions(sourceHeic) {
+        expect(dim.width == 4000 && dim.height == 3000, "HEIC source is 4000x3000")
+    } else { expect(false, "HEIC source dimensions readable") }
+    let outJpeg = HeicCap.cappedJpeg(from: sourceHeic)
+    expect(outJpeg != nil, "4000x3000 HEIC re-encodes")
+    if let outJpeg {
+        expect(HeicCap.isJPEG(outJpeg), "4000x3000 output is JPEG")
+        expect(outJpeg.count <= HeicCap.maxJpegBytes, "4000x3000 output <= 200 KB")
+        expect(HeicCap.isValidCappedJpeg(outJpeg), "4000x3000 output passes capped JPEG validator")
+        if let dim = HeicCap.dimensions(outJpeg) {
+            expect(max(dim.width, dim.height) <= 1600, "4000x3000 output longest edge <= 1600")
+        } else { expect(false, "output dimensions readable") }
+        if let src = CGImageSourceCreateWithData(outJpeg as CFData, nil),
+           let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+           let gps = props[kCGImagePropertyGPSDictionary] as? [CFString: Any],
+           let lat = gps[kCGImagePropertyGPSLatitude] as? NSNumber,
+           let lon = gps[kCGImagePropertyGPSLongitude] as? NSNumber,
+           let orient = props[kCGImagePropertyOrientation] as? NSNumber {
+            expect(abs(lat.doubleValue - 37.7749) < 0.001 && abs(lon.doubleValue + 122.4194) < 0.001, "GPS preserved through JPEG re-encode")
+            expect(orient.intValue == 6, "EXIF orientation preserved through JPEG re-encode")
+        } else { expect(false, "GPS/orientation readable on re-encoded JPEG") }
+        let sealedPhoto = try crypto.sealBlob(outJpeg, store: MemoryCryptoStore())
+        expect(sealedPhoto.count == outJpeg.count + 28, "sealed photo size matches JPEG file + GCM overhead")
+    }
+} else {
+    expect(false, "could generate real 4000x3000 HEIC test source")
 }
 
 

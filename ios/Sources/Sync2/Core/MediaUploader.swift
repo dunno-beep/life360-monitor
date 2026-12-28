@@ -53,6 +53,11 @@ final class MediaUploader {
         let sealed: Data
         do {
             sealed = try crypto.sealBlob(data, store: blobStore)
+            guard sealed.count == data.count + 28 else {
+                try? FileManager.default.removeItem(at: sourceURL)
+                onAlert?("Media upload failed", "sealed size mismatch", false)
+                return nil
+            }
         } catch {
             try? FileManager.default.removeItem(at: sourceURL)
             onAlert?("Media upload failed", "seal failed", false)
