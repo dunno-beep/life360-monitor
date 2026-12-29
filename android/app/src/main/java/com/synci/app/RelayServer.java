@@ -346,6 +346,8 @@ public final class RelayServer {
         }
     }
 
+    public void logDiag(String line) { try { addDiag(line); } catch (Exception ignored) {} }
+
     private void addDiag(String line) throws Exception {
         if (line == null) return;
         String trimmed = line.length() > 1000 ? line.substring(0, 1000) : line;

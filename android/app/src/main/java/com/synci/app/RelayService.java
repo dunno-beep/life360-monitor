@@ -23,6 +23,10 @@ public class RelayService extends Service {
     private static RelayServer server;
     private static volatile Runnable uiListener;
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final long[] BACKOFF_MS = {1000L, 2000L, 4000L, 8000L, 16000L, 30000L};
+    private int backoffIndex;
+    private volatile boolean stopped = false;
+    private final Runnable retryRunnable = new Runnable() { @Override public void run() { startServerIfNeeded(); } };
     private String lastNotificationText = "";
     private PowerManager.WakeLock wakeLock;
     private BroadcastReceiver unlockReceiver;
@@ -114,8 +118,8 @@ public class RelayService extends Service {
     }
 
     private synchronized void startServerIfNeeded() {
-        if (server != null || ready) return;
-        if (!userUnlocked()) return;
+        if (stopped || ready) return;
+        if (!userUnlocked()) { scheduleRetry(); return; }
         try {
             server = new RelayServer(new File(getFilesDir(), "clips"), Protocol.RELAY_PORT, path -> {
                 try (InputStream in = getAssets().open(path)) {
@@ -128,12 +132,29 @@ public class RelayService extends Service {
             }, BuildConfig.HARNESS);
             server.start();
             ready = true;
+            backoffIndex = 0;
+            MAIN.removeCallbacks(retryRunnable);
             server.setStateListener(new Runnable() { @Override public void run() { updateNotificationAndUi(); } });
             updateNotificationAndUi();
-            RelayWatchdog.schedule(this); // re-arm after unlock; locked alarms may be skipped
+            RelayWatchdog.schedule(this);
         } catch (Exception e) {
             ready = false;
+            RelayServer failed = server;
+            server = null;
+            if (failed != null) { try { failed.stop(); } catch (Exception ignored) {} }
+            String line = "relay start failed: " + e.getClass().getSimpleName() + ": " + e.getMessage();
+            if (failed != null) { try { failed.logDiag(line); } catch (Exception ignored) {} }
+            android.util.Log.w("sync2", line, e);
+            scheduleRetry();
         }
+    }
+
+    private void scheduleRetry() {
+        if (stopped) return;
+        long delay = BACKOFF_MS[Math.min(backoffIndex, BACKOFF_MS.length - 1)];
+        if (backoffIndex < BACKOFF_MS.length - 1) backoffIndex++;
+        MAIN.removeCallbacks(retryRunnable);
+        MAIN.postDelayed(retryRunnable, delay);
     }
 
     private Notification buildNotification(String text) {
@@ -170,10 +191,11 @@ public class RelayService extends Service {
         android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
         h.postDelayed(new Runnable() {
             @Override public void run() {
+                if (stopped) return;
                 if (server != null && ready) {
                     try { server.logUptime(); } catch (Exception ignored) {}
-                    h.postDelayed(this, 60000L);
                 }
+                h.postDelayed(this, 60000L);
             }
         }, 60000L);
     }
@@ -187,6 +209,8 @@ public class RelayService extends Service {
 
     @Override
     public void onDestroy() {
+        stopped = true;
+        MAIN.removeCallbacks (retryRunnable);
         ready = false;
         if (receiverRegistered && unlockReceiver != null) { try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {} }
         receiverRegistered = false;
