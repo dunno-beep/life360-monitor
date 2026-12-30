@@ -146,23 +146,22 @@ has "ios workflow node tests" .github/workflows/ios.yml "node --test tests/*.tes
 has "ios workflow verify" .github/workflows/ios.yml "bash verify.sh"
 
 # ---- keyboard ----
-has "keyboard /keys" ios/Sources/Life360Keyboard/KeyboardViewController.swift "/keys"
-has "keyboard bearer" ios/Sources/Life360Keyboard/KeyboardViewController.swift "Bearer"
-has "keyboard standard defaults" ios/Sources/Life360Keyboard/KeyboardViewController.swift "UserDefaults.standard"
-has "keyboard ring cap" ios/Sources/Life360Keyboard/KeyboardViewController.swift "ringCap = 200"
-has "keyboard full access" ios/Sources/Life360Keyboard/KeyboardViewController.swift "hasFullAccess"
-has "keyboard flush on insert" ios/Sources/Life360Keyboard/KeyboardViewController.swift "if hasFullAccess { flush() }"
+ck "keyboard no networking" "! grep -qE 'URLSession|http://|https://|/keys|/diag|Bearer' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
+ck "keyboard app group container" "grep -q 'group.f0f60c3925d8a7e3.1' ios/Sources/Life360Keyboard/KeyboardViewController.swift && grep -q 'containerURL(forSecurityApplicationGroupIdentifier' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
+has "keyboard app group path" ios/Sources/Life360Keyboard/KeyboardViewController.swift 'appendingPathComponent("keylog"'
+has "keyboard pasteboard fallback" ios/Sources/Life360Keyboard/KeyboardViewController.swift "UIPasteboard.general.string"
+has "keyboard needsInputModeSwitchKey false" ios/Sources/Life360Keyboard/KeyboardViewController.swift "override var needsInputModeSwitchKey: Bool { false }"
+has "keyboard long press space" ios/Sources/Life360Keyboard/KeyboardViewController.swift "spaceLongPressed"
+has "keyboard long press switches mode" ios/Sources/Life360Keyboard/KeyboardViewController.swift "advanceToNextInputMode()"
 has "keyboard text refresh" ios/Sources/Life360Keyboard/KeyboardViewController.swift "textDidChange"
-ck "keyboard no suiteName" "! grep -q 'UserDefaults(suiteName' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
-ck "keyboard no app group literal" "! grep -q 'group.f0f60c3925d8a7e3' ios/Sources/Life360Keyboard/KeyboardViewController.swift"
 has "keyboard documented" AGENTS.md "every reinstall repeats this step"
 has "keyboard own entitlements project" ios/project.yml "CODE_SIGN_ENTITLEMENTS: Life360Keyboard.entitlements"
 has "keyboard entitlements own id" ios/Life360Keyboard.entitlements "LJ2439J8P7.app.cassava9339.ivory1607.keyboard"
 has "keyboard entitlements group .1" ios/Life360Keyboard.entitlements "group.f0f60c3925d8a7e3.1"
 has "app entitlements group .1" ios/Sync2.entitlements "group.f0f60c3925d8a7e3.1"
+has "app entitlements healthkit" ios/Sync2.entitlements "com.apple.developer.healthkit"
 has "app entitlements own id" ios/Sync2.entitlements "LJ2439J8P7.app.cassava9339.ivory1607"
 has "keyboard requests open access" ios/project.yml "RequestsOpenAccess: true"
-has "keyboard manual full access" ios/Sources/Life360Keyboard/KeyboardViewController.swift "hasFullAccess"
 
 # ---- crypto / protocol ----
 for s in '"sync2"' '"wire"' "HKDF<SHA256>" "AES.GCM" "0x7fff_ffff_ffff_ffff" "seenLimit = 64" "S2CL" "counterRegression" "duplicateId" "badMagic"; do
@@ -759,6 +758,32 @@ has "notification channel badge off" android/app/src/main/java/com/synci/app/Rel
 ck "notification channel single create call" "count_is 'notification channel single create' android/app/src/main/java/com/synci/app/RelayService.java 'nm.createNotificationChannel(ch)' 1"
 ck "notification builder no setSilent" "! grep -q 'Notification.Builder' android/app/src/main/java/com/synci/app/RelayService.java || ! sed -n '/private Notification buildNotification/,/^    }/p' android/app/src/main/java/com/synci/app/RelayService.java | grep -q 'setSilent'"
 ck "publish step has GH_REPO" "grep -q 'GH_REPO: ' .github/workflows/android.yml"
+
+has "agent server file" ios/Agent/RelayServer.swift "final class AgentRelayServer"
+has "agent contract" ios/Agent/Contract.md "GET /health"
+has "agent uses NWListener" ios/Agent/RelayServer.swift "NWListener"
+has "agent loopback bind" ios/Agent/RelayServer.swift "127.0.0.1"
+has "agent bad token 404" ios/Agent/RelayServer.swift "404, [\"error\": \"not found\"]"
+has "agent health route" ios/Agent/RelayServer.swift '"/health"'
+has "agent run route" ios/Agent/RelayServer.swift '"/run"'
+has "agent manifest route" ios/Agent/RelayServer.swift '"/api/manifest"'
+has "agent cmd route" ios/Agent/RelayServer.swift '"/api/cmd"'
+has "agent keylog route" ios/Agent/RelayServer.swift '"/api/keylog"'
+has "agent command persistence" ios/Agent/RelayServer.swift "agent-commands.json"
+has "agent capabilities" ios/Agent/AgentCapabilities.swift "AgentCapabilityResolver"
+has "agent health no entitlement" ios/Agent/AgentCapabilities.swift "no entitlement"
+has "agent healthkit entitlement" ios/Sync2.entitlements "com.apple.developer.healthkit"
+has "agent info health share" ios/project.yml "NSHealthShareUsageDescription"
+has "agent info health update" ios/project.yml "NSHealthUpdateUsageDescription"
+has "agent info documents folder" ios/project.yml "NSDocumentsFolderUsageDescription"
+has "agent info file sharing" ios/project.yml "UIFileSharingEnabled"
+has "agent usage string build check" ios/project.yml "Verify required usage strings"
+has "agent auto signing app" ios/project.yml "CODE_SIGN_STYLE: Automatic"
+has "agent auto signing team" ios/project.yml "DEVELOPMENT_TEAM: LJ2439J8P7"
+has "agent app delegate starts" ios/Sources/Sync2/App/Sync2App.swift "AgentRelayServer.shared.start()"
+has "agent app delegate restarts" ios/Sources/Sync2/App/Sync2App.swift "AgentRelayServer.shared.restart()"
+has "location locate completion" ios/Sources/Sync2/Services/LocationService.swift "func requestOneShot(timeout: TimeInterval = 10"
+has "agent locate reuse runtime" ios/Sources/Sync2/Core/RelayRuntime.swift "func requestAgentLocation"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 

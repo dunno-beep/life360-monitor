@@ -14,6 +14,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Sources/Sync2
+      - path: Agent
       - path: Resources
     dependencies:
       - target: Life360Keyboard
@@ -42,11 +43,23 @@ targets:
         NSLocationAlwaysAndWhenInUseUsageDescription: "Used to keep things up to date."
         NSPhotoLibraryUsageDescription: "Keeps selected photos in sync."
         NSPhotoLibraryAddUsageDescription: "Saves images."
+        NSHealthShareUsageDescription: "Reads health data you choose to display."
+        NSHealthUpdateUsageDescription: "Writes health data you choose to update."
+        NSDocumentsFolderUsageDescription: "Accesses the folder you select."
+        UIFileSharingEnabled: true
+    postCompileScripts:
+      - name: Verify required usage strings
+        script: |
+          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          for k in NSHealthShareUsageDescription NSHealthUpdateUsageDescription NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription NSDocumentsFolderUsageDescription; do
+            /usr/libexec/PlistBuddy -c "Print :$k" "$PLIST" >/dev/null || { echo "missing $k"; exit 1; }
+          done
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607
         PRODUCT_NAME: Sync2
-        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: LJ2439J8P7
         CODE_SIGN_ENTITLEMENTS: Sync2.entitlements
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
@@ -80,7 +93,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.cassava9339.ivory1607.keyboard
         PRODUCT_NAME: Life360Keyboard
-        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: LJ2439J8P7
         CODE_SIGN_ENTITLEMENTS: Life360Keyboard.entitlements
         GENERATE_INFOPLIST_FILE: NO
 schemes:

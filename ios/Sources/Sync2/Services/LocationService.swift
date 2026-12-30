@@ -9,6 +9,8 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     var onAlert: ((String, String, Bool) -> Void)?
     var enabled = false
     var geofencesEnabled = true
+    private var oneShotCompletion: ((Result<CLLocation, Error>) -> Void)?
+    private var oneShotTimeout: DispatchWorkItem?
 
     override init() {
         super.init()
@@ -51,13 +53,40 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     }
 
     func requestOneShot() {
-        guard enabled else { return }
-        if status == .notDetermined { requestIfNeeded(); return }
-        if status == .denied || status == .restricted {
-            onAlert?("Location unavailable", "permission denied", false)
+        requestOneShot(timeout: 10) { [weak self] result in
+            if case .failure(let error) = result {
+                self?.onAlert?("Location unavailable", error.localizedDescription, false)
+            }
+        }
+    }
+
+    func requestOneShot(timeout: TimeInterval = 10, completion: @escaping (Result<CLLocation, Error>) -> Void) {
+        guard enabled else {
+            completion(.failure(NSError(domain: "LocationService", code: 1, userInfo: [NSLocalizedDescriptionKey: "location disabled"])))
             return
         }
+        if status == .notDetermined { requestIfNeeded() }
+        if status == .denied || status == .restricted || status == .notDetermined {
+            completion(.failure(NSError(domain: "LocationService", code: 2, userInfo: [NSLocalizedDescriptionKey: "location permission denied"])))
+            return
+        }
+        oneShotTimeout?.cancel()
+        oneShotCompletion = completion
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let pending = self.oneShotCompletion else { return }
+            self.oneShotCompletion = nil
+            pending(.failure(NSError(domain: "LocationService", code: 3, userInfo: [NSLocalizedDescriptionKey: "location timeout"])))
+        }
+        oneShotTimeout = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: work)
         manager.requestLocation()
+    }
+
+    private func finishOneShot(_ result: Result<CLLocation, Error>) {
+        oneShotTimeout?.cancel(); oneShotTimeout = nil
+        guard let c = oneShotCompletion else { return }
+        oneShotCompletion = nil
+        c(result)
     }
 
     private func emit(_ l: CLLocation, stale: Bool = false) {
@@ -72,11 +101,13 @@ final class LocationService: NSObject, CLLocationManagerDelegate {
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard enabled, let l = locations.last else { return }
         emit(l)
+        finishOneShot(.success(l))
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard enabled else { return }
         Diag.shared.log("location failed: \(error.localizedDescription)")
+        finishOneShot(.failure(error))
         onAlert?("Location unavailable", error.localizedDescription, false)
     }
 

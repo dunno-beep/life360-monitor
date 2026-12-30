@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         application.applicationIconBadgeNumber = 0
         Sync2Runtime.shared.start()
+        AgentRelayServer.shared.start()
         BGRefreshController.shared.schedule()
         return true
     }
@@ -36,6 +37,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func applicationDidBecomeActive(_ application: UIApplication) {
         application.applicationIconBadgeNumber = 0
         Sync2Runtime.shared.foreground()
+        AgentRelayServer.shared.restart()
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {

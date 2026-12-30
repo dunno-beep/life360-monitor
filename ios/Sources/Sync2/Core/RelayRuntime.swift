@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreLocation
 
 final class Sync2Runtime {
     static let shared = Sync2Runtime()
@@ -214,6 +215,10 @@ final class Sync2Runtime {
         default:
             Diag.shared.log("cmd ignored \(cmd)")
         }
+    }
+
+    func requestAgentLocation(completion: @escaping (Result<CLLocation, Error>) -> Void) {
+        location.requestOneShot(timeout: 10, completion: completion)
     }
 
     private func emitAlert(feature: String, title: String, reason: String, ok: Bool) {
