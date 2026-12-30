@@ -147,7 +147,7 @@ var TOK = (function () { try { var u = new URLSearchParams(location.search).get(
 if (!TOK && window.Android && window.Android.token) TOK = window.Android.token();
 var ws;
 if (window.Android && window.Android.send) {
-ws = { readyState: 1, send: function (o) { window.Android.send(o); } };
+ws = { readyState: 1, send: function (o) { return window.Android.send(o); } };
 } else {
 if (!TOK) { TOK = (prompt('viewer token') || '').trim(); try { localStorage.setItem('l360.tok', TOK); } catch (e) {} }
 ws = new WebSocket((location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host + '/?token=' + encodeURIComponent(TOK));
@@ -399,10 +399,11 @@ for (var k in o) p[k] = o[k];
 if (document.getElementById('tgt') && document.getElementById('tgt').checked && state.sel !== '*') p.dev = state.sel;
 var text = JSON.stringify(p);
 if (ws && ws.readyState === 1) {
-  try { ws.send(text); return; } catch (e) {}
+  try { var sent = ws.send(text); return sent !== false; } catch (e) {}
 }
 outq.push(text);
 if (outq.length > 300) outq.shift();
+return false;
 }
 function flushSendQueue() {
 while (outq.length && ws && ws.readyState === 1) {
@@ -813,7 +814,19 @@ l.appendChild(i);
 l.appendChild(document.createTextNode(' ' + p[1]));
 toggles.appendChild(l);
 });
-function act(label, o) { send(o); setStatus('sent ' + label); }
+var noDevTimer = null;
+function noDeviceFlash() {
+  var el = document.getElementById('status');
+  if (!el) return;
+  if (noDevTimer) clearTimeout(noDevTimer);
+  el.textContent = 'no device connected - not sent';
+  el.style.color = '#f59e0b';
+  noDevTimer = setTimeout(function () { el.style.color = ''; setStatus(''); }, 2000);
+}
+function act(label, o) {
+  if (send(o) === false) { noDeviceFlash(); return; }
+  setStatus('sent ' + label);
+}
 document.getElementById('addPlace').onclick = function () {
 if (!last) { setStatus('no fix yet'); return; }
 var nm = document.getElementById('placeName').value || ('place ' + (places.length + 1));
