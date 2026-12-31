@@ -51,7 +51,7 @@ targets:
     postCompileScripts:
       - name: Verify required usage strings
         script: |
-          PLIST="${TARGET_BUILD_DIR}/${INFOPLIST_PATH}"
+          PLIST="${SRCROOT}/Generated/Sync2-Info.plist"
           for k in NSHealthShareUsageDescription NSHealthUpdateUsageDescription NSLocationWhenInUseUsageDescription NSLocationAlwaysAndWhenInUseUsageDescription NSDocumentsFolderUsageDescription; do
             /usr/libexec/PlistBuddy -c "Print :$k" "$PLIST" >/dev/null || { echo "missing $k"; exit 1; }
           done
