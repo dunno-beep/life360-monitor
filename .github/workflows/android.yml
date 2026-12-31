@@ -74,3 +74,5 @@ jobs:
           ls -l sync2.apk
           gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
           gh release upload latest sync2.apk --clobber
+          echo "${{ github.run_number }}" > version.txt
+          gh release upload latest version.txt --clobber

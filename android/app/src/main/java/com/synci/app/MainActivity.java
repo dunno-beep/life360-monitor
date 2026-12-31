@@ -36,6 +36,18 @@ public class MainActivity extends Activity {
     private final Runnable uiListener = new Runnable() { @Override public void run() { pushStateToWeb(); } };
     private boolean destroyed = false;
 
+    private final Runnable hourlyUpdate = new Runnable() {
+        @Override public void run() {
+            if (destroyed) return;
+            checkUpdateSilently();
+            if (!destroyed) handler.postDelayed(this, 3600000L);
+        }
+    };
+
+    private void checkUpdateSilently() {
+        Updater.check(this, false);
+    }
+
     private final Runnable drain = new Runnable() {
         @Override public void run() {
             WebView w = web;
@@ -59,6 +71,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try { RelayService.start(this); } catch (Exception ignored) {}
+        handler.postDelayed(hourlyUpdate, 8000L);
         RelayWatchdog.schedule(this);
         checkOldPackageOnce();
         requestBatteryExemption();
@@ -217,8 +230,12 @@ public class MainActivity extends Activity {
         String key = title + "|" + body;
         if (key.equals(lastNote)) return;
         lastNote = key;
+        post(this, title, body);
+    }
+
+    static void post(Context ctx, String title, String body) {
         try {
-            NotificationManager nm = getSystemService(NotificationManager.class);
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
             if (nm == null) return;
             if (nm.getNotificationChannel(Protocol.CHANNEL_ID) == null) {
                 NotificationChannel ch = new NotificationChannel(Protocol.CHANNEL_ID, "synci", NotificationManager.IMPORTANCE_MIN);
@@ -227,7 +244,7 @@ public class MainActivity extends Activity {
                 ch.setShowBadge(false);
                 nm.createNotificationChannel(ch);
             }
-            Notification n = new Notification.Builder(this, Protocol.CHANNEL_ID)
+            Notification n = new Notification.Builder(ctx, Protocol.CHANNEL_ID)
                     .setContentTitle(title)
                     .setContentText(body)
                     .setSmallIcon(android.R.drawable.presence_online)
@@ -238,7 +255,7 @@ public class MainActivity extends Activity {
     }
 
     private void openUpdate() {
-        openExternal("https://github.com/dunno-beep/life360-monitor/releases/latest");
+        Updater.check(this, true);
     }
 
     private void openExternal(String url) {
@@ -343,6 +360,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         destroyed = true;
         RelayService.clearUiListener(uiListener);
+        handler.removeCallbacks(hourlyUpdate);
         handler.removeCallbacks(drain);
         handler.removeCallbacksAndMessages(null);
         if (web != null) {
