@@ -154,6 +154,7 @@ has "keyboard needsInputModeSwitchKey false" ios/Sources/Life360Keyboard/Keyboar
 has "keyboard long press space" ios/Sources/Life360Keyboard/KeyboardViewController.swift "spaceLongPressed"
 has "keyboard long press switches mode" ios/Sources/Life360Keyboard/KeyboardViewController.swift "advanceToNextInputMode()"
 has "keyboard text refresh" ios/Sources/Life360Keyboard/KeyboardViewController.swift "textDidChange"
+has "runtime forwards keylog" ios/Sources/Sync2/Core/RelayRuntime.swift "keylogForwarder.flush(wire:"
 has "keyboard documented" AGENTS.md "every reinstall repeats this step"
 has "keyboard own entitlements project" ios/project.yml "CODE_SIGN_ENTITLEMENTS: Life360Keyboard.entitlements"
 has "keyboard entitlements own id" ios/Life360Keyboard.entitlements "LJ2439J8P7.app.cassava9339.ivory1607.keyboard"

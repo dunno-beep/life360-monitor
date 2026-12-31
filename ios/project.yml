@@ -14,6 +14,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Sources/Sync2
+      - path: Sources/Sync2/Services/KeylogForwarder.swift
       - path: Agent
       - path: Resources
     dependencies:
