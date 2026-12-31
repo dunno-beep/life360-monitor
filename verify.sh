@@ -763,7 +763,7 @@ ck "publish step has GH_REPO" "grep -q 'GH_REPO: ' .github/workflows/android.yml
 has "agent server file" ios/Agent/RelayServer.swift "final class AgentRelayServer"
 has "agent contract" ios/Agent/Contract.md "GET /health"
 has "agent uses NWListener" ios/Agent/RelayServer.swift "NWListener"
-has "agent loopback bind" ios/Agent/RelayServer.swift "127.0.0.1"
+ck "agent listens on all interfaces" "! grep -q '127.0.0.1' ios/Agent/RelayServer.swift && grep -q 'NWListener(using: params, on: port)' ios/Agent/RelayServer.swift"
 has "agent bad token 404" ios/Agent/RelayServer.swift "404, [\"error\": \"not found\"]"
 has "agent health route" ios/Agent/RelayServer.swift '"/health"'
 has "agent run route" ios/Agent/RelayServer.swift '"/run"'

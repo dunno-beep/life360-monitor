@@ -31,13 +31,16 @@ final class Sync2Runtime {
         guard !started else { return }
         started = true
         let endpoint = EndpointPolicy.resolve(EndpointPolicy.currentNode()) ?? AppConfig.defaultTailnetHost
+        if let diagBase = AppConfig.baseURL(host: endpoint) {
+            Diag.shared.client = DiagHTTPClient(baseURL: diagBase, token: AppConfig.deviceToken)
+        }
         guard let base = AppConfig.baseURL(host: endpoint),
               let wsURL = URL(string: "ws://\(endpoint):\(AppConfig.relayPort)\(AppConfig.wsPath)"),
               let mqttURL = URL(string: "ws://\(endpoint):\(AppConfig.relayPort)\(AppConfig.mqttPath)") else {
+            Diag.shared.log("start aborted: invalid url for endpoint=\(endpoint)")
             return
         }
         baseURL = base
-        Diag.shared.client = DiagHTTPClient(baseURL: base, token: AppConfig.deviceToken)
         Diag.shared.log("boot device=\(AppConfig.deviceId) endpoint=\(endpoint)")
 
         let transport = TransportFacade.live(webSocketURL: wsURL, mqttURL: mqttURL, token: AppConfig.deviceToken)

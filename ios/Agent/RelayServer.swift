@@ -73,7 +73,6 @@ final class AgentRelayServer {
         if listener != nil { return }
         guard let port = NWEndpoint.Port(rawValue: UInt16(AppConfig.relayPort)) else { return }
         let params = NWParameters.tcp
-        params.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: port)
         do {
             let l = try NWListener(using: params, on: port)
             l.stateUpdateHandler = { [weak self] state in

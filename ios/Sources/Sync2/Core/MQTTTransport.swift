@@ -178,7 +178,11 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
     func send(_ data: Data) {
         q.async {
             guard self.ready, let t = self.task else { return }
-            t.send(.data(MqttCodec.publish(topic: self.upTopic, payload: data))) { _ in }
+            t.send(.data(MqttCodec.publish(topic: self.upTopic, payload: data))) { err in
+                if let err {
+                    Diag.shared.log("transport failed kind=mqtt reason=send error=\(err.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -196,7 +200,7 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
         var items = comps?.queryItems ?? []
         items.append(URLQueryItem(name: "t", value: token))
         comps?.queryItems = items
-        guard let finalURL = comps?.url else { failCurrent() ; return }
+        guard let finalURL = comps?.url else { failCurrent(reason: "invalid url"); return }
         var req = URLRequest(url: finalURL)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let s = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
@@ -211,8 +215,8 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
         guard task === t, !awaitingConnack, !awaitingSuback, !ready else { return }
         awaitingConnack = true
         t.send(.data(MqttCodec.connect(clientId: clientId))) { [weak self] err in
-            guard err != nil else { return }
-            self?.q.async { self?.failed(t) }
+            guard let err else { return }
+            self?.q.async { self?.failed(t, reason: "connect send error=\(err.localizedDescription)") }
         }
     }
 
@@ -229,8 +233,8 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
                     @unknown default: break
                     }
                     self.listen(t)
-                case .failure:
-                    self.failed(t)
+                case .failure(let error):
+                    self.failed(t, reason: "read error=\(error.localizedDescription)")
                 }
             }
         }
@@ -245,19 +249,21 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
     private func handle(_ p: MqttPacket, _ t: URLSessionWebSocketTask) {
         switch p.type {
         case 2:
-            guard p.body.count >= 2, p.body[p.body.startIndex + 1] == 0 else { failed(t); return }
+            guard p.body.count >= 2 else { failed(t, reason: "bad connack"); return }
+            let code = Int(p.body[p.body.startIndex + 1])
+            guard code == 0 else { failed(t, reason: "connack refused code=\(code)"); return }
             awaitingConnack = false
             guard !ready, !awaitingSuback else { return }
             awaitingSuback = true
             t.send(.data(MqttCodec.subscribe(packetId: 1, topic: downTopic))) { [weak self] err in
-                guard err != nil else { return }
-                self?.q.async { self?.failed(t) }
+                guard let err else { return }
+                self?.q.async { self?.failed(t, reason: "subscribe send error=\(err.localizedDescription)") }
             }
         case 9:
-            guard awaitingSuback, p.body.count >= 3 else { failed(t); return }
+            guard awaitingSuback, p.body.count >= 3 else { failed(t, reason: "bad suback"); return }
             let bad = p.body.dropFirst(2).contains(0x80)
             awaitingSuback = false
-            guard !bad else { failed(t); return }
+            guard !bad else { failed(t, reason: "suback refused"); return }
             attempts = 0
             setReady(true)
             schedulePing(t)
@@ -280,16 +286,25 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
         timer.setEventHandler { [weak self] in
             guard let self, self.ready, self.task === t else { return }
             t.send(.data(MqttCodec.pingreq())) { [weak self] err in
-                guard err != nil else { return }
-                self?.q.async { self?.failed(t) }
+                guard let err else { return }
+                self?.q.async { self?.failed(t, reason: "ping error=\(err.localizedDescription)") }
             }
         }
         timer.resume()
         pingTimer = timer
     }
 
-    private func failed(_ t: URLSessionWebSocketTask) {
+    private func logFailure(_ t: URLSessionWebSocketTask, reason: String) {
+        var line = "transport failed kind=mqtt reason=\(reason)"
+        if let http = t.response as? HTTPURLResponse {
+            line += " httpStatus=\(http.statusCode)"
+        }
+        Diag.shared.log(line)
+    }
+
+    private func failed(_ t: URLSessionWebSocketTask, reason: String = "unknown") {
         guard task === t else { return }
+        logFailure(t, reason: reason)
         task = nil
         pingTimer?.cancel(); pingTimer = nil
         session?.invalidateAndCancel(); session = nil
@@ -300,7 +315,8 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
         scheduleReconnect()
     }
 
-    private func failCurrent() {
+    private func failCurrent(reason: String) {
+        Diag.shared.log("transport failed kind=mqtt reason=\(reason)")
         setReady(false)
         scheduleReconnect()
     }
@@ -327,11 +343,18 @@ final class MQTTTransport: NSObject, ManagedTransport, URLSessionWebSocketDelega
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        q.async { self.failed(webSocketTask) }
+        let text = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        q.async {
+            self.failed(webSocketTask, reason: "close code=\(closeCode.rawValue) reason=\(text)")
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let ws = task as? URLSessionWebSocketTask else { return }
-        q.async { self.failed(ws) }
+        q.async {
+            guard self.task === ws, !self.stopped else { return }
+            let reason = error.map { "didComplete error=\($0.localizedDescription)" } ?? "didComplete"
+            self.failed(ws, reason: reason)
+        }
     }
 }

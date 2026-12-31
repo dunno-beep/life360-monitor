@@ -51,7 +51,11 @@ final class WebSocketTransport: NSObject, ManagedTransport, URLSessionWebSocketD
     func send(_ data: Data) {
         q.async {
             guard self.up, let t = self.task else { return }
-            t.send(.data(data)) { _ in }
+            t.send(.data(data)) { err in
+                if let err {
+                    Diag.shared.log("transport failed kind=webSocket reason=send error=\(err.localizedDescription)")
+                }
+            }
         }
     }
 
@@ -92,8 +96,8 @@ final class WebSocketTransport: NSObject, ManagedTransport, URLSessionWebSocketD
                     }
                     if let data { self.onReceive?(data) }
                     self.listen(t)
-                case .failure:
-                    self.failed(t)
+                case .failure(let error):
+                    self.failed(t, reason: "read error=\(error.localizedDescription)")
                 }
             }
         }
@@ -106,16 +110,25 @@ final class WebSocketTransport: NSObject, ManagedTransport, URLSessionWebSocketD
         timer.setEventHandler { [weak self] in
             guard let self, self.up, let t = self.task else { return }
             t.sendPing { [weak self] err in
-                guard err != nil else { return }
-                self?.q.async { self?.failed(t) }
+                guard let err else { return }
+                self?.q.async { self?.failed(t, reason: "ping error=\(err.localizedDescription)") }
             }
         }
         timer.resume()
         pingTimer = timer
     }
 
-    private func failed(_ t: URLSessionWebSocketTask) {
+    private func logFailure(_ t: URLSessionWebSocketTask, reason: String) {
+        var line = "transport failed kind=webSocket reason=\(reason)"
+        if let http = t.response as? HTTPURLResponse {
+            line += " httpStatus=\(http.statusCode)"
+        }
+        Diag.shared.log(line)
+    }
+
+    private func failed(_ t: URLSessionWebSocketTask, reason: String = "unknown") {
         guard task === t else { return }
+        logFailure(t, reason: reason)
         task = nil
         pingTimer?.cancel(); pingTimer = nil
         session?.invalidateAndCancel(); session = nil
@@ -147,11 +160,18 @@ final class WebSocketTransport: NSObject, ManagedTransport, URLSessionWebSocketD
     }
 
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didCloseWith closeCode: URLSessionWebSocketTask.CloseCode, reason: Data?) {
-        q.async { self.failed(webSocketTask) }
+        let text = reason.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+        q.async {
+            self.failed(webSocketTask, reason: "close code=\(closeCode.rawValue) reason=\(text)")
+        }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let ws = task as? URLSessionWebSocketTask else { return }
-        q.async { self.failed(ws) }
+        q.async {
+            guard self.task === ws, !self.stopped else { return }
+            let reason = error.map { "didComplete error=\($0.localizedDescription)" } ?? "didComplete"
+            self.failed(ws, reason: reason)
+        }
     }
 }
