@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import UserNotifications
 import CoreLocation
 import HealthKit
@@ -23,17 +24,11 @@ enum AgentCapabilityResolver {
     }
 
     static func hasHealthEntitlement() -> Bool {
-        // SecTask APIs are unavailable on iOS. Read the embedded provisioning
-        // profile that automatic signing puts in the app bundle and verify the
-        // HealthKit entitlement is present and true.
-        let profile = Bundle.main.bundleURL.appendingPathComponent("embedded.mobileprovision")
-        guard let data = try? Data(contentsOf: profile) else { return false }
-        let key = Data("<key>com.apple.developer.healthkit</key>".utf8)
-        guard let range = data.range(of: key) else { return false }
-        let tail = data[range.upperBound..<min(data.count, range.upperBound + 64)]
-        guard let text = String(data: tail, encoding: .isoLatin1) else { return false }
-        let compact = text.filter { !$0.isWhitespace }
-        return compact.hasPrefix("<true/>") || compact.hasPrefix("<true></true>")
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.healthkit" as CFString, nil)
+        if let b = value as? Bool { return b }
+        if let n = value as? NSNumber { return n.boolValue }
+        return false
     }
 
     static func notifications(completion: @escaping (AgentCapability) -> Void) {
