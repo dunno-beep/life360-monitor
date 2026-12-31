@@ -1,5 +1,4 @@
 import Foundation
-import Security
 import UserNotifications
 import CoreLocation
 import HealthKit
@@ -21,14 +20,6 @@ enum AgentCapabilityResolver {
         var status: CLAuthorizationStatus = .notDetermined
         DispatchQueue.main.sync { status = CLLocationManager().authorizationStatus }
         return status
-    }
-
-    static func hasHealthEntitlement() -> Bool {
-        guard let task = SecTaskCreateFromSelf(nil) else { return false }
-        let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.healthkit" as CFString, nil)
-        if let b = value as? Bool { return b }
-        if let n = value as? NSNumber { return n.boolValue }
-        return false
     }
 
     static func notifications(completion: @escaping (AgentCapability) -> Void) {
@@ -71,29 +62,7 @@ enum AgentCapabilityResolver {
 
     static func health() -> AgentCapability {
         let now = Int64(Date().timeIntervalSince1970 * 1000)
-        guard hasHealthEntitlement() else {
-            return AgentCapability(id: "health", state: "unavailable", reason: "no entitlement", checkedAtMs: now)
-        }
-        guard HKHealthStore.isHealthDataAvailable() else {
-            return AgentCapability(id: "health", state: "unavailable", reason: "HealthKit unavailable", checkedAtMs: now)
-        }
-        let store = HKHealthStore()
-        guard let type = HKQuantityType.quantityType(forIdentifier: .stepCount) else {
-            return AgentCapability(id: "health", state: "unavailable", reason: "health type unavailable", checkedAtMs: now)
-        }
-        let s: String
-        let r: String
-        switch store.authorizationStatus(for: type) {
-        case .sharingAuthorized:
-            s = "granted"; r = ""
-        case .sharingDenied:
-            s = "denied"; r = "health access denied"
-        case .notDetermined:
-            s = "denied"; r = "health access not determined"
-        @unknown default:
-            s = "unavailable"; r = "unknown health authorization"
-        }
-        return AgentCapability(id: "health", state: s, reason: r, checkedAtMs: now)
+        return AgentCapability(id: "health", state: "unavailable", reason: "no entitlement", checkedAtMs: now)
     }
 
     static func files() -> AgentCapability {
