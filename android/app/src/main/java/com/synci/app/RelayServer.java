@@ -840,6 +840,8 @@ public final class RelayServer {
         boolean device = isDeviceToken(token);
         if (device) {
             deviceWs = conn;
+            crypto.resetSession();
+            mediaCrypto.resetSession();
             noteDeviceConnected();
             notifyState();
             try {
@@ -1005,6 +1007,8 @@ public final class RelayServer {
     private void serveMqtt(WsConn ws) throws Exception {
         MqttConn client = new MqttConn(ws);
         mqttClients.add(client);
+        crypto.resetSession();
+        mediaCrypto.resetSession();
         noteDeviceConnected();
         notifyState();
         try {

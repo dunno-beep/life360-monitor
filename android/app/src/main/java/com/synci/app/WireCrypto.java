@@ -36,6 +36,12 @@ public final class WireCrypto {
         this.key = hkdf(token.getBytes(StandardCharsets.UTF_8), "sync2".getBytes(StandardCharsets.UTF_8), "wire");
     }
 
+    public synchronized void resetSession() {
+        high[0] = 0;
+        high[1] = 0;
+        seen.clear();
+    }
+
     private static byte[] hkdf(byte[] ikm, byte[] salt, String info) {
         try {
             Mac extract = Mac.getInstance("HmacSHA256");
