@@ -32,6 +32,15 @@ public final class WireCrypto {
         }
     }
 
+    public static final class OpenedMessage {
+        public final JSONObject object;
+        public final boolean duplicate;
+        public OpenedMessage(JSONObject object, boolean duplicate) {
+            this.object = object;
+            this.duplicate = duplicate;
+        }
+    }
+
     public WireCrypto(String token) {
         this.key = hkdf(token.getBytes(StandardCharsets.UTF_8), "sync2".getBytes(StandardCharsets.UTF_8), "wire");
     }
@@ -82,20 +91,35 @@ public final class WireCrypto {
         }
     }
 
-    public JSONObject openMessage(byte[] frame, int expectedDirection) throws CryptoException {
+    private static final class ClassifiedMessage {
+        final JSONObject object;
+        final long counter;
+        final String id;
+        final boolean duplicate;
+        final boolean idSeen;
+        ClassifiedMessage(JSONObject object, long counter, String id, boolean duplicate, boolean idSeen) {
+            this.object = object;
+            this.counter = counter;
+            this.id = id;
+            this.duplicate = duplicate;
+            this.idSeen = idSeen;
+        }
+    }
+
+    private ClassifiedMessage classify(byte[] frame, int expectedDirection) throws CryptoException {
         if (frame == null || frame.length < 12 + 16) throw new CryptoException("malformed");
+        byte[] nonce = Arrays.copyOfRange(frame, 0, 12);
+        ByteBuffer nb = ByteBuffer.wrap(nonce);
+        long tagged = nb.getLong();
+        int dir = (int) ((tagged >>> 63) & 1);
+        long counter = tagged & 0x7fffffffffffffffL;
+        int zero = nb.getInt();
+        if (zero != 0) throw new CryptoException("malformed");
+        int expected = expectedDirection & 1;
+        if (dir != expected) throw new CryptoException("badDirection");
+        long highWater = high[expected];
+        if (counter < highWater) throw new CryptoException("counterRegression");
         try {
-            byte[] nonce = Arrays.copyOfRange(frame, 0, 12);
-            ByteBuffer nb = ByteBuffer.wrap(nonce);
-            long tagged = nb.getLong();
-            int dir = (int) ((tagged >>> 63) & 1);
-            long counter = tagged & 0x7fffffffffffffffL;
-            int zero = nb.getInt();
-            if (zero != 0) throw new CryptoException("malformed");
-            if (dir != (expectedDirection & 1)) throw new CryptoException("badDirection");
-            synchronized (this) {
-                if (counter <= high[dir]) throw new CryptoException("counterRegression");
-            }
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
             byte[] plain;
@@ -105,21 +129,41 @@ public final class WireCrypto {
                 throw new CryptoException("decryptFailed");
             }
             JSONObject obj = new JSONObject(new String(plain, StandardCharsets.UTF_8));
-            synchronized (this) {
-                if (counter > high[dir]) high[dir] = counter;
-                String id = obj.optString("id", "");
-                if (!id.isEmpty()) {
-                    if (seen.contains(id)) throw new CryptoException("duplicateId");
-                    seen.addLast(id);
-                    while (seen.size() > SEEN_LIMIT) seen.removeFirst();
-                }
+            String id = obj.optString("id", "");
+            boolean seenId = !id.isEmpty() && seen.contains(id);
+            if (counter == highWater) {
+                if (seenId) return new ClassifiedMessage(obj, counter, id, true, true);
+                throw new CryptoException("counterRegression");
             }
-            return obj;
+            return new ClassifiedMessage(obj, counter, id, false, seenId);
         } catch (CryptoException e) {
             throw e;
         } catch (Exception e) {
             throw new CryptoException("decryptFailed");
         }
+    }
+
+    public synchronized OpenedMessage openMessageDetailed(byte[] frame, int expectedDirection) throws CryptoException {
+        ClassifiedMessage classified = classify(frame, expectedDirection);
+        if (classified.duplicate) {
+            return new OpenedMessage(classified.object, true);
+        }
+        high[expectedDirection & 1] = classified.counter;
+        if (classified.idSeen) throw new CryptoException("duplicateId");
+        commitId(classified.id);
+        return new OpenedMessage(classified.object, false);
+    }
+
+    public synchronized void commitId(String id) {
+        if (id == null || id.isEmpty()) return;
+        if (!seen.contains(id)) seen.addLast(id);
+        while (seen.size() > SEEN_LIMIT) seen.removeFirst();
+    }
+
+    public JSONObject openMessage(byte[] frame, int expectedDirection) throws CryptoException {
+        OpenedMessage opened = openMessageDetailed(frame, expectedDirection);
+        if (opened.duplicate) throw new CryptoException("duplicateId");
+        return opened.object;
     }
 
     // Whole blob sealed once; the direction-0 counter increments exactly once per blob.

@@ -168,7 +168,9 @@ final class WireSession {
     private func receive(_ data: Data) {
         q.async {
             do {
-                let obj = try self.crypto.openMessage(data, direction: 1, store: self.store)
+                let opened = try self.crypto.openMessageDetailed(data, direction: 1, store: self.store)
+                if opened.duplicate { return }
+                let obj = opened.object
                 if (obj["type"] as? String) == "ack", let id = obj["id"] as? String {
                     self.cancelTimers()
                     _ = self.outbox.ack(id: id)

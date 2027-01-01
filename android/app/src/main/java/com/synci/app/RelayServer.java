@@ -85,6 +85,9 @@ public final class RelayServer {
     private final List<String> keywords = new ArrayList<>(List.of("password", "bank", "code", "otp"));
     private final List<WsConn> viewers = new CopyOnWriteArrayList<>();
     private final List<MqttConn> mqttClients = new CopyOnWriteArrayList<>();
+    private final Map<String, byte[]> ackCache = new LinkedHashMap<String, byte[]>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) { return size() > 256; }
+    };
     private volatile WsConn deviceWs;
     private final Set<Socket> sockets = Collections.synchronizedSet(new HashSet<>());
 
@@ -519,16 +522,34 @@ public final class RelayServer {
         return ack;
     }
 
+    private void sendAckFor(JSONObject m, RawReply reply) throws Exception {
+        if (reply == null) return;
+        String id = m.optString("id", "");
+        byte[] sealed = null;
+        if (!id.isEmpty()) {
+            synchronized (ackCache) { sealed = ackCache.get(id); }
+        }
+        if (sealed == null) {
+            JSONObject ack = ackFor(m);
+            if (ack == null) return;
+            sealed = crypto.sealMessage(ack, 1);
+            if (!id.isEmpty()) {
+                synchronized (ackCache) { ackCache.put(id, sealed); }
+            }
+        }
+        reply.send(sealed);
+        packetsOut.incrementAndGet();
+    }
+
     private void processRawDevice(byte[] frame, RawReply reply) {
         packetsIn.incrementAndGet();
         try {
-            JSONObject m = crypto.openMessage(frame, 0);
-            processDeviceMessage(m);
-            notifyState();
-            JSONObject ack = ackFor(m);
-            if (ack != null && reply != null) {
-                try { reply.send(crypto.sealMessage(ack, 1)); packetsOut.incrementAndGet(); } catch (Exception ignored) {}
+            WireCrypto.OpenedMessage opened = crypto.openMessageDetailed(frame, 0);
+            if (!opened.duplicate) {
+                processDeviceMessage(opened.object);
+                notifyState();
             }
+            try { sendAckFor(opened.object, reply); } catch (Exception ignored) {}
             return;
         } catch (Exception sealedFailure) {
             // Fall through: chunked-media control envelopes are plaintext JSON
@@ -614,7 +635,7 @@ public final class RelayServer {
                 out.flush();
                 WsConn conn = new WsConn(s, in, out);
                 if (path.equals(Protocol.WS_PATH)) serveWs(conn, token);
-                else serveMqtt(conn);
+                else serveMqtt(conn, token);
                 return;
             }
 
@@ -1019,13 +1040,16 @@ public final class RelayServer {
         }
     }
 
-    private void serveMqtt(WsConn ws) throws Exception {
+    private void serveMqtt(WsConn ws, String token) throws Exception {
+        boolean device = isDeviceToken(token);
         MqttConn client = new MqttConn(ws);
-        mqttClients.add(client);
-        crypto.resetSession();
-        mediaCrypto.resetSession();
-        noteDeviceConnected();
-        notifyState();
+        if (device) {
+            mqttClients.add(client);
+            crypto.resetSession();
+            mediaCrypto.resetSession();
+            noteDeviceConnected();
+            notifyState();
+        }
         try {
             ws.read((opcode, payload) -> {
                 if (opcode != 2) return;
@@ -1052,8 +1076,10 @@ public final class RelayServer {
                 if (off < all.length) client.rx.write(java.util.Arrays.copyOfRange(all, off, all.length));
             });
         } finally {
-            mqttClients.remove(client);
-            notifyState();
+            if (device) {
+                mqttClients.remove(client);
+                notifyState();
+            }
         }
     }
 

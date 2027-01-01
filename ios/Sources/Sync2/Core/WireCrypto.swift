@@ -10,6 +10,11 @@ enum WireCryptoError: Error, Equatable {
     case duplicateId
 }
 
+struct OpenedMessage {
+    let object: [String: Any]
+    let duplicate: Bool
+}
+
 protocol CryptoStateStore: AnyObject {
     func takeCounter(direction: UInt8) -> UInt64
     func highWater(direction: UInt8) -> UInt64
@@ -142,12 +147,21 @@ final class WireCrypto {
         return out
     }
 
-    func openMessage(_ frame: Data, direction: UInt8, store: CryptoStateStore) throws -> [String: Any] {
+    private struct ClassifiedMessage {
+        let object: [String: Any]
+        let counter: UInt64
+        let id: String
+        let duplicate: Bool
+        let idSeen: Bool
+    }
+
+    private func classify(_ frame: Data, direction: UInt8, store: CryptoStateStore) throws -> ClassifiedMessage {
         guard frame.count >= 12 + 16 else { throw WireCryptoError.malformed }
         let nonceData = frame.prefix(12)
         let parsed = try Self.parseNonce(Data(nonceData))
         guard parsed.direction == (direction & 1) else { throw WireCryptoError.badDirection }
-        guard parsed.counter > store.highWater(direction: direction) else { throw WireCryptoError.counterRegression }
+        let high = store.highWater(direction: direction)
+        if parsed.counter < high { throw WireCryptoError.counterRegression }
         guard let nonce = try? AES.GCM.Nonce(data: Data(nonceData)) else { throw WireCryptoError.malformed }
         let ct = frame.subdata(in: 12..<(frame.count - 16))
         let tag = frame.subdata(in: (frame.count - 16)..<frame.count)
@@ -158,15 +172,40 @@ final class WireCrypto {
         guard let obj = try? JSONSerialization.jsonObject(with: plain) as? [String: Any] else {
             throw WireCryptoError.malformed
         }
-        store.setHighWater(direction: direction, parsed.counter)
-        if let id = obj["id"] as? String, !id.isEmpty {
-            var seen = store.seenIds()
-            if seen.contains(id) { throw WireCryptoError.duplicateId }
-            seen.append(id)
-            if seen.count > Self.seenLimit { seen.removeFirst(seen.count - Self.seenLimit) }
-            store.setSeenIds(seen)
+        let id = obj["id"] as? String ?? ""
+        let seen = !id.isEmpty && store.seenIds().contains(id)
+        if parsed.counter == high {
+            if seen { return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: true, idSeen: true) }
+            throw WireCryptoError.counterRegression
         }
-        return obj
+        return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: seen)
+    }
+
+    func openMessageDetailed(_ frame: Data, direction: UInt8, store: CryptoStateStore) throws -> OpenedMessage {
+        let classified = try classify(frame, direction: direction, store: store)
+        if classified.duplicate {
+            return OpenedMessage(object: classified.object, duplicate: true)
+        }
+        store.setHighWater(direction: direction, classified.counter)
+        if classified.idSeen {
+            throw WireCryptoError.duplicateId
+        }
+        commitId(classified.id, store: store)
+        return OpenedMessage(object: classified.object, duplicate: false)
+    }
+
+    func commitId(_ id: String, store: CryptoStateStore) {
+        guard !id.isEmpty else { return }
+        var seen = store.seenIds()
+        if !seen.contains(id) { seen.append(id) }
+        if seen.count > Self.seenLimit { seen.removeFirst(seen.count - Self.seenLimit) }
+        store.setSeenIds(seen)
+    }
+
+    func openMessage(_ frame: Data, direction: UInt8, store: CryptoStateStore) throws -> [String: Any] {
+        let opened = try openMessageDetailed(frame, direction: direction, store: store)
+        if opened.duplicate { throw WireCryptoError.duplicateId }
+        return opened.object
     }
 
     // Whole media blob: counter increments exactly once per blob. The returned
