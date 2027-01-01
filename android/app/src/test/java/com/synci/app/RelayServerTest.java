@@ -258,6 +258,30 @@ public class RelayServerTest {
         }
     }
 
+    @Test public void deviceMicFrameIsBroadcastToViewers() throws Exception {
+        try (Socket ws = openDeviceWs(); Socket viewer = openWs(Protocol.VIEWER_TOKEN, 4000)) {
+            ws.setSoTimeout(4000);
+            viewer.setSoTimeout(4000);
+            InputStream vin = viewer.getInputStream();
+            JSONObject snap = new JSONObject(new String(readFrame(vin), StandardCharsets.UTF_8));
+            assertEquals("snapshot", snap.getString("type"));
+            OutputStream out = ws.getOutputStream();
+            WireCrypto client = new WireCrypto(Protocol.DEVICE_TOKEN);
+            JSONObject mic = new JSONObject().put("id", "mic-test").put("type", "mic")
+                    .put("on", true).put("engine", false).put("state", "arming").put("started", 1700000000.5);
+            writeClientFrame(out, 2, client.sealMessage(mic, 0));
+            JSONObject msg = new JSONObject(new String(readFrame(vin), StandardCharsets.UTF_8));
+            assertEquals("mic", msg.getString("type"));
+            assertTrue(msg.getBoolean("on"));
+            assertFalse(msg.getBoolean("engine"));
+            assertEquals("arming", msg.getString("state"));
+            assertEquals(1700000000.5, msg.getDouble("started"), 0.001);
+            JSONObject health = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
+            assertEquals("arming", health.getJSONObject("mic").getString("state"));
+            assertTrue(health.getJSONObject("mic").getBoolean("on"));
+        }
+    }
+
     private static long nonceCounter(byte[] frame) {
         ByteBuffer nb = ByteBuffer.wrap(frame, 0, 12);
         long tagged = nb.getLong();

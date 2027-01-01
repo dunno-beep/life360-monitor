@@ -86,6 +86,11 @@ final class Sync2Runtime {
 
         mic.onState = { [weak self] snap in
             self?.keepAlive.update(enabled: true, micEngineRunning: snap.engine || snap.state != .idle)
+            self?.wire?.sendEphemeral(["type": "mic",
+                                       "on": snap.on,
+                                       "engine": snap.engine,
+                                       "state": snap.state.rawValue,
+                                       "started": snap.on ? snap.startedAt : 0.0])
         }
         mic.onPCM = { [weak self] samples in
             guard let self, let data = Self.pcmData(samples) else { return }

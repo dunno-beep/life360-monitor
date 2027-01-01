@@ -589,12 +589,16 @@ if (bar) bar.style.display = m.on ? 'flex' : 'none';
 var hb = document.getElementById('hb');
 if (hb) hb.style.background = m.on ? '#ef4444' : '#475569';
 if (m.on) {
-t0 = m.started || Date.now();
+var started = Number(m.started) || 0;
+if (started > 0 && started < 1e12) started *= 1000;
 if (tick === null) {
+t0 = started > 0 ? started : Date.now();
 tick = setInterval(function () {
-var s = Math.floor((Date.now() - t0) / 1000);
+var s = Math.max(0, Math.floor((Date.now() - t0) / 1000));
 document.getElementById('timer').textContent = Math.floor(s / 60) + ':' + pad(s % 60);
 }, 1000);
+} else if (started > 0) {
+t0 = started;
 }
 } else if (tick !== null) { clearInterval(tick); tick = null; }
 }
@@ -687,6 +691,7 @@ return;
 }
 if (m.type === 'snapshot') {
 if (m.connected !== undefined) { lastRelayStatus = m.connected ? 'up' : 'down'; lastRelayNote = ''; renderRelay(); }
+if (m.mic) onSession(m.mic);
 applySettings(m.settings || {});
 setPhoto(m.photo, m.dev);
 (m.alerts || []).forEach(function (a) { addAlert((a.title || '') + (a.reason ? ' - ' + a.reason : ''), a.dev || m.dev, a.ok === false ? 'err' : 'ok', a.at ? a.at * 1000 : 0, { session: a.session, feature: a.feature, id: a.id }); });
@@ -1000,6 +1005,7 @@ window.__relayPush = function (s) {
     if (typeof s === 'string') window.__relay(s); else window.__relay(j);
     if (Array.isArray(j.devices)) j.devices.forEach(addDev);
     var h = j.history || {};
+    if (h.mic) onSession(h.mic);
     if (Array.isArray(h.devices)) h.devices.forEach(addDev);
     if (h.gps && h.gps.lat !== undefined) {
       handle({ type: 'loc', lat: h.gps.lat, lng: h.gps.lng !== undefined ? h.gps.lng : h.gps.lon, dev: h.gps.dev || 'iPhone' });

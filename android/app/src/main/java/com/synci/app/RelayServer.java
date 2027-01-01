@@ -507,6 +507,18 @@ public final class RelayServer {
                 broadcast(m);
                 break;
             }
+            case "mic": case "session": {
+                if ("mic".equals(type)) {
+                    synchronized (lock) {
+                        if (m.has("on")) mic.put("on", m.optBoolean("on", false));
+                        if (m.has("engine")) mic.put("engine", m.optBoolean("engine", false));
+                        if (m.has("state")) mic.put("state", m.optString("state", "unknown"));
+                        if (m.has("started")) mic.put("started", m.optDouble("started", 0));
+                    }
+                }
+                broadcast(m);
+                break;
+            }
             case "call": case "battery": case "power": case "motion": case "photoLoc": case "pcm": case "clip": {
                 broadcast(m);
                 break;

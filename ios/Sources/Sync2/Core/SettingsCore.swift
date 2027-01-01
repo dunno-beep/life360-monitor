@@ -159,9 +159,23 @@ struct MicSnapshot: Equatable {
     let on: Bool
     let engine: Bool
     let mode: MicMode
+    let startedAt: TimeInterval
+
+    init(state: MicState, on: Bool, engine: Bool, mode: MicMode, startedAt: TimeInterval = 0) {
+        self.state = state
+        self.on = on
+        self.engine = engine
+        self.mode = mode
+        self.startedAt = startedAt
+    }
 
     var diagLine: String {
         "mic on=\(on ? 1 : 0) engine=\(engine ? 1 : 0) state=\(state.rawValue) mode=\(mode.rawValue)"
+    }
+
+    var stateMessage: [String: Any] {
+        ["type": "mic", "on": on, "engine": engine, "state": state.rawValue,
+         "started": on ? startedAt : 0.0]
     }
 }
 
@@ -178,7 +192,7 @@ struct MicStateMachine {
     }
 
     mutating func setMode(_ mode: MicMode) {
-        snapshot = MicSnapshot(state: snapshot.state, on: snapshot.on, engine: snapshot.engine, mode: mode)
+        snapshot = MicSnapshot(state: snapshot.state, on: snapshot.on, engine: snapshot.engine, mode: mode, startedAt: snapshot.startedAt)
     }
 
     mutating func handle(_ event: MicEvent) -> MicTransition {
@@ -186,26 +200,28 @@ struct MicStateMachine {
         switch event {
         case .listen:
             if snapshot.state == .idle {
-                snapshot = MicSnapshot(state: .arming, on: true, engine: false, mode: snapshot.mode)
+                snapshot = MicSnapshot(state: .arming, on: true, engine: false, mode: snapshot.mode,
+                                       startedAt: Date().timeIntervalSince1970)
             }
         case .activated:
             if snapshot.state == .arming {
-                snapshot = MicSnapshot(state: .live, on: true, engine: true, mode: snapshot.mode)
+                snapshot = MicSnapshot(state: .live, on: true, engine: true, mode: snapshot.mode,
+                                       startedAt: snapshot.startedAt)
             }
         case .activationFailed(let reason):
             if snapshot.state == .arming {
-                snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: snapshot.mode)
+                snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: snapshot.mode, startedAt: 0)
                 alert = reason
             }
         case .stop:
             if snapshot.state != .idle {
-                snapshot = MicSnapshot(state: .stopping, on: false, engine: false, mode: snapshot.mode)
+                snapshot = MicSnapshot(state: .stopping, on: false, engine: false, mode: snapshot.mode, startedAt: 0)
             }
         case .stopped:
-            snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: snapshot.mode)
+            snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: snapshot.mode, startedAt: 0)
         case .engineFailed(let reason):
             if snapshot.state == .live || snapshot.state == .arming {
-                snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: snapshot.mode)
+                snapshot = MicSnapshot(state: .idle, on: false, engine: false, mode: snapshot.mode, startedAt: 0)
                 alert = reason
             }
         }
