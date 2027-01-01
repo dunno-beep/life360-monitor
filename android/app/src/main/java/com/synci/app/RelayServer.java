@@ -547,6 +547,7 @@ public final class RelayServer {
             WireCrypto.OpenedMessage opened = crypto.openMessageDetailed(frame, 0);
             if (!opened.duplicate) {
                 processDeviceMessage(opened.object);
+                crypto.commitId(opened.object.optString("id", ""));
                 notifyState();
             }
             try { sendAckFor(opened.object, reply); } catch (Exception ignored) {}

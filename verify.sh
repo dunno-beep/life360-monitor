@@ -165,10 +165,10 @@ has "app entitlements own id" ios/Sync2.entitlements "LJ2439J8P7.app.cassava9339
 has "keyboard requests open access" ios/project.yml "RequestsOpenAccess: true"
 
 # ---- crypto / protocol ----
-for s in '"sync2"' '"wire"' "HKDF<SHA256>" "AES.GCM" "0x7fff_ffff_ffff_ffff" "seenLimit = 64" "S2CL" "counterRegression" "duplicateId" "badMagic"; do
+for s in '"sync2"' '"wire"' "HKDF<SHA256>" "AES.GCM" "0x7fff_ffff_ffff_ffff" "seenLimit = 512" "S2CL" "counterRegression" "duplicateId" "badMagic"; do
   has "swift crypto has $s" ios/Sources/Sync2/Core/WireCrypto.swift "$s"
 done
-for s in '"sync2"' '"wire"' "S2CL" "SEEN_LIMIT = 64" "counterRegression" "duplicateId" "badMagic"; do
+for s in '"sync2"' '"wire"' "S2CL" "SEEN_LIMIT = 512" "counterRegression" "duplicateId" "badMagic"; do
   has "java crypto has $s" android/app/src/main/java/com/synci/app/WireCrypto.java "$s"
 done
 ck "swift crypto tests" "grep -q 'crypto roundtrip' ios/Tests/main.swift && grep -q 'tamper rejects' ios/Tests/main.swift && grep -q 'counter regression rejected' ios/Tests/main.swift && grep -q 'replay id rejected' ios/Tests/main.swift && grep -q 'clip magic S2CL' ios/Tests/main.swift && grep -q 'clip tag rejected' ios/Tests/main.swift"

@@ -172,13 +172,17 @@ final class WireSession {
                 if opened.duplicate { return }
                 let obj = opened.object
                 if (obj["type"] as? String) == "ack", let id = obj["id"] as? String {
-                    self.cancelTimers()
-                    _ = self.outbox.ack(id: id)
-                    self.flushLocked()
+                    let accepted = self.outbox.ack(id: id)
+                    self.crypto.commitId(id, store: self.store)
+                    if accepted {
+                        self.cancelTimers()
+                        self.flushLocked()
+                    }
                     return
                 }
                 let cmd = obj
                 DispatchQueue.main.async { self.onCommand?(cmd) }
+                self.crypto.commitId(cmd["id"] as? String ?? "", store: self.store)
             } catch {
                 if let any = try? JSONSerialization.jsonObject(with: data),
                    let plain = any as? [String: Any],

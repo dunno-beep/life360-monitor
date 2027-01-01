@@ -58,9 +58,9 @@ public class WireCryptoTest {
         }
         try {
             dupRecv.openMessage(d1, 0);
-            fail("nonce replay accepted");
+            fail("old replay accepted");
         } catch (WireCrypto.CryptoException e) {
-            assertEquals("counterRegression", e.reason);
+            assertEquals("duplicateId", e.reason);
         }
 
         WireCrypto wrongDir = new WireCrypto("unit-token");
@@ -69,6 +69,23 @@ public class WireCryptoTest {
             fail("wrong direction accepted");
         } catch (WireCrypto.CryptoException e) {
             assertEquals("badDirection", e.reason);
+        }
+    }
+
+    @Test public void seenWindowRejectsReplayAfter300Frames() throws Exception {
+        WireCrypto sender = new WireCrypto("unit-token");
+        WireCrypto receiver = new WireCrypto("unit-token");
+        byte[] first = sender.sealMessage(new JSONObject().put("id", "window-first"), 0);
+        receiver.openMessage(first, 0);
+        for (int i = 0; i < 300; i++) {
+            byte[] f = sender.sealMessage(new JSONObject().put("id", "window-" + i), 0);
+            receiver.openMessage(f, 0);
+        }
+        try {
+            receiver.openMessage(first, 0);
+            fail("first frame replay accepted after 300 frames");
+        } catch (WireCrypto.CryptoException e) {
+            assertEquals("duplicateId", e.reason);
         }
     }
 

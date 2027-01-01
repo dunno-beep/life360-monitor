@@ -89,7 +89,7 @@ let dup2 = try crypto.sealMessage(["id": "same-id", "n": 2], direction: 0, store
 expectThrows(WireCryptoError.duplicateId, "replay id rejected") {
     _ = try crypto.openMessage(dup2, direction: 0, store: replayStore)
 }
-expectThrows(WireCryptoError.counterRegression, "nonce replay rejected") {
+expectThrows(WireCryptoError.duplicateId, "old replay rejected as duplicate") {
     _ = try crypto.openMessage(dup1, direction: 0, store: replayStore)
 }
 let resetStore = MemoryCryptoStore()
@@ -102,12 +102,24 @@ expect(resetStore.highWater(direction: 1) == 0, "session reset clears incoming h
 expect((try? crypto.openMessage(resetFrame, direction: 1, store: resetStore)) != nil, "new session accepts restarted relay counter")
 
 let seenStore = MemoryCryptoStore()
-for i in 0..<70 {
+for i in 0..<520 {
     let f = try crypto.sealMessage(["id": "id-\(i)"], direction: 0, store: seenStore)
     _ = try crypto.openMessage(f, direction: 0, store: seenStore)
 }
-expect(seenStore.seenIds().count == 64, "seen-id set capped at 64")
-expect(seenStore.seenIds().last == "id-69", "seen-id set keeps newest")
+expect(seenStore.seenIds().count == 512, "seen-id set capped at 512")
+expect(seenStore.seenIds().last == "id-519", "seen-id set keeps newest")
+
+let windowStore = MemoryCryptoStore()
+let windowSender = MemoryCryptoStore()
+let windowFirst = try crypto.sealMessage(["id": "window-first"], direction: 0, store: windowSender)
+_ = try crypto.openMessage(windowFirst, direction: 0, store: windowStore)
+for i in 0..<300 {
+    let f = try crypto.sealMessage(["id": "window-\(i)"], direction: 0, store: windowSender)
+    _ = try crypto.openMessage(f, direction: 0, store: windowStore)
+}
+expectThrows(WireCryptoError.duplicateId, "first frame replay after 300 frames rejected as duplicate") {
+    _ = try crypto.openMessage(windowFirst, direction: 0, store: windowStore)
+}
 
 let clipWav = WAVCore.encodePCM16Mono([1, 2, 3, 4], sampleRate: 16000)
 let sealedClip = try crypto.sealClip(clipWav)

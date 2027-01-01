@@ -17,7 +17,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 public final class WireCrypto {
     public static final byte[] CLIP_MAGIC = "S2CL".getBytes(StandardCharsets.US_ASCII);
-    public static final int SEEN_LIMIT = 64;
+    public static final int SEEN_LIMIT = 512;
     private final byte[] key;
     private final long[] next = new long[2];
     private final long[] high = new long[2];
@@ -118,7 +118,6 @@ public final class WireCrypto {
         int expected = expectedDirection & 1;
         if (dir != expected) throw new CryptoException("badDirection");
         long highWater = high[expected];
-        if (counter < highWater) throw new CryptoException("counterRegression");
         try {
             Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
             c.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
@@ -131,11 +130,13 @@ public final class WireCrypto {
             JSONObject obj = new JSONObject(new String(plain, StandardCharsets.UTF_8));
             String id = obj.optString("id", "");
             boolean seenId = !id.isEmpty() && seen.contains(id);
-            if (counter == highWater) {
-                if (seenId) return new ClassifiedMessage(obj, counter, id, true, true);
-                throw new CryptoException("counterRegression");
+            if (seenId) {
+                if (counter == highWater) return new ClassifiedMessage(obj, counter, id, true, true);
+                if (counter > highWater) return new ClassifiedMessage(obj, counter, id, false, true);
+                throw new CryptoException("duplicateId");
             }
-            return new ClassifiedMessage(obj, counter, id, false, seenId);
+            if (counter <= highWater) throw new CryptoException("counterRegression");
+            return new ClassifiedMessage(obj, counter, id, false, false);
         } catch (CryptoException e) {
             throw e;
         } catch (Exception e) {
@@ -150,7 +151,6 @@ public final class WireCrypto {
         }
         high[expectedDirection & 1] = classified.counter;
         if (classified.idSeen) throw new CryptoException("duplicateId");
-        commitId(classified.id);
         return new OpenedMessage(classified.object, false);
     }
 
@@ -163,6 +163,7 @@ public final class WireCrypto {
     public JSONObject openMessage(byte[] frame, int expectedDirection) throws CryptoException {
         OpenedMessage opened = openMessageDetailed(frame, expectedDirection);
         if (opened.duplicate) throw new CryptoException("duplicateId");
+        commitId(opened.object.optString("id", ""));
         return opened.object;
     }
 

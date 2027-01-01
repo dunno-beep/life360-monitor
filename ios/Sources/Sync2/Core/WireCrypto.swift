@@ -47,7 +47,7 @@ final class MemoryCryptoStore: CryptoStateStore {
 
     func seenIds() -> [String] { seen }
 
-    func setSeenIds(_ ids: [String]) { seen = Array(ids.suffix(64)) }
+    func setSeenIds(_ ids: [String]) { seen = Array(ids.suffix(WireCrypto.seenLimit)) }
 }
 
 final class UserDefaultsCryptoStore: CryptoStateStore {
@@ -93,13 +93,13 @@ final class UserDefaultsCryptoStore: CryptoStateStore {
 
     func setSeenIds(_ ids: [String]) {
         lock.lock(); defer { lock.unlock() }
-        defaults.set(Array(ids.suffix(64)), forKey: prefix + "seen")
+        defaults.set(Array(ids.suffix(WireCrypto.seenLimit)), forKey: prefix + "seen")
     }
 }
 
 final class WireCrypto {
     static let clipMagic = Data("S2CL".utf8)
-    static let seenLimit = 64
+    static let seenLimit = 512
     static let wireKey: SymmetricKey = deriveKey(token: AppConfig.deviceToken)
 
     let key: SymmetricKey
@@ -161,7 +161,6 @@ final class WireCrypto {
         let parsed = try Self.parseNonce(Data(nonceData))
         guard parsed.direction == (direction & 1) else { throw WireCryptoError.badDirection }
         let high = store.highWater(direction: direction)
-        if parsed.counter < high { throw WireCryptoError.counterRegression }
         guard let nonce = try? AES.GCM.Nonce(data: Data(nonceData)) else { throw WireCryptoError.malformed }
         let ct = frame.subdata(in: 12..<(frame.count - 16))
         let tag = frame.subdata(in: (frame.count - 16)..<frame.count)
@@ -174,11 +173,17 @@ final class WireCrypto {
         }
         let id = obj["id"] as? String ?? ""
         let seen = !id.isEmpty && store.seenIds().contains(id)
-        if parsed.counter == high {
-            if seen { return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: true, idSeen: true) }
-            throw WireCryptoError.counterRegression
+        if seen {
+            if parsed.counter == high {
+                return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: true, idSeen: true)
+            }
+            if parsed.counter > high {
+                return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: true)
+            }
+            throw WireCryptoError.duplicateId
         }
-        return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: seen)
+        if parsed.counter <= high { throw WireCryptoError.counterRegression }
+        return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: false)
     }
 
     func openMessageDetailed(_ frame: Data, direction: UInt8, store: CryptoStateStore) throws -> OpenedMessage {
@@ -190,7 +195,6 @@ final class WireCrypto {
         if classified.idSeen {
             throw WireCryptoError.duplicateId
         }
-        commitId(classified.id, store: store)
         return OpenedMessage(object: classified.object, duplicate: false)
     }
 
@@ -205,6 +209,7 @@ final class WireCrypto {
     func openMessage(_ frame: Data, direction: UInt8, store: CryptoStateStore) throws -> [String: Any] {
         let opened = try openMessageDetailed(frame, direction: direction, store: store)
         if opened.duplicate { throw WireCryptoError.duplicateId }
+        commitId(opened.object["id"] as? String ?? "", store: store)
         return opened.object
     }
 
