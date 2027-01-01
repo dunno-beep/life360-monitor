@@ -142,6 +142,7 @@ final class Sync2Runtime {
         mediaUploader?.resume()
         keylogForwarder.flush(wire: wire)
         wire?.flush()
+        Updater.shared.checkForUpdate()
     }
 
     func refreshWork() {

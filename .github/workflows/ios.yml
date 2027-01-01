@@ -47,6 +47,7 @@ jobs:
             ios/Sources/Sync2/Core/FeaturesPreservedCore.swift \
             ios/Sources/Sync2/Core/MediaUploader.swift \
             ios/Sources/Sync2/Core/WireSession.swift \
+            ios/Sources/Sync2/Services/Updater.swift \
             ios/Tests/main.swift \
             -o /tmp/sync2-swift-tests
           /tmp/sync2-swift-tests
@@ -68,6 +69,14 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build
+
+      - name: Stamp build number
+        run: |
+          set -euo pipefail
+          APP=$(find ios/build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$APP/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = "${{ github.run_number }}"
 
       - name: Import identity and assert profiles
         env:
@@ -274,6 +283,7 @@ jobs:
           BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Payload/Sync2.app/Info.plist)
           BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' Payload/Sync2.app/Info.plist)
           test "$BID" = "app.cassava9339.ivory1607"
+          test "$BVER" = "${{ github.run_number }}"
           cat > manifest.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -291,7 +301,8 @@ jobs:
           </dict></dict></array></dict>
           </plist>
           PLIST
-          ls -l sync2-signed.ipa manifest.plist
+          echo "${{ github.run_number }}" > ios-version.txt
+          ls -l sync2-signed.ipa manifest.plist ios-version.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -299,6 +310,7 @@ jobs:
           path: |
             sync2-signed.ipa
             manifest.plist
+            ios-version.txt
 
       - name: Publish release
         if: github.event_name != 'pull_request'
@@ -306,7 +318,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view latest >/dev/null 2>&1 || gh release create latest --title latest --notes "rolling build"
-          gh release upload latest sync2-signed.ipa manifest.plist --clobber
+          gh release upload latest sync2-signed.ipa manifest.plist ios-version.txt --clobber
 
       - name: Upload log
         if: always() && github.event_name != 'pull_request'

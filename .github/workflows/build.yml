@@ -49,6 +49,7 @@ jobs:
             ios/Sources/Sync2/Core/FeaturesPreservedCore.swift \
             ios/Sources/Sync2/Core/MediaUploader.swift \
             ios/Sources/Sync2/Core/WireSession.swift \
+            ios/Sources/Sync2/Services/Updater.swift \
             ios/Tests/main.swift \
             -o /tmp/sync2-swift-build-only-tests
           /tmp/sync2-swift-build-only-tests

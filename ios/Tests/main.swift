@@ -568,4 +568,78 @@ expect(mqEcho == mqPayload, "MQTT payload roundtrip")
 mq.disconnect()
 _ = waitUntil(1) { !mq.isUp }
 
+// MARK: updater
+let updaterDefaultsName = "sync2.updater.tests.\(UUID().uuidString)"
+let updaterDefaults = UserDefaults(suiteName: updaterDefaultsName)!
+var updaterPrompts: [URL] = []
+var updaterFetches = 0
+var updaterRemote = "42"
+var updaterLogs: [String] = []
+let updater = Updater(fetcher: { completion in
+    updaterFetches += 1
+    completion(.success(updaterRemote))
+}, opener: { updaterPrompts.append($0) }, defaults: updaterDefaults,
+   lastPromptedKey: "test.lastPromptedBuild", currentBuild: { 41 },
+   isActive: { true }, logger: { updaterLogs.append($0) })
+updater.checkForUpdate()
+expect(updaterPrompts.count == 1, "updater prompts for newer build via fake fetcher")
+let expectedInstallURL = "itms-services://?action=download-manifest&url=https%3A%2F%2Fgithub.com%2Fdunno-beep%2Flife360-monitor%2Freleases%2Fdownload%2Flatest%2Fmanifest.plist"
+expect(updaterPrompts.first?.absoluteString == expectedInstallURL, "updater install URL is percent-encoded")
+updater.checkForUpdate()
+expect(updaterPrompts.count == 1 && updaterFetches == 1, "updater runs once per foreground")
+updater.resetForeground()
+updater.checkForUpdate()
+expect(updaterPrompts.count == 1 && updaterFetches == 2, "updater does not prompt twice for same build")
+let updaterReloaded = Updater(fetcher: { completion in completion(.success("42")) },
+                              opener: { updaterPrompts.append($0) }, defaults: updaterDefaults,
+                              lastPromptedKey: "test.lastPromptedBuild", currentBuild: { 41 },
+                              isActive: { true }, logger: { updaterLogs.append($0) })
+updaterReloaded.checkForUpdate()
+expect(updaterPrompts.count == 1, "prompted build persisted in defaults")
+updaterRemote = "43"
+updater.resetForeground()
+updater.checkForUpdate()
+expect(updaterPrompts.count == 2, "updater prompts once for next newer build")
+var equalPrompts: [URL] = []
+let equalUpdater = Updater(fetcher: { completion in completion(.success("41")) },
+                           opener: { equalPrompts.append($0) }, defaults: updaterDefaults,
+                           lastPromptedKey: "test.equal", currentBuild: { 41 },
+                           isActive: { true }, logger: { _ in })
+equalUpdater.checkForUpdate()
+expect(equalPrompts.isEmpty, "no prompt when remote equals current")
+let olderUpdater = Updater(fetcher: { completion in completion(.success("40")) },
+                           opener: { equalPrompts.append($0) }, defaults: updaterDefaults,
+                           lastPromptedKey: "test.older", currentBuild: { 41 },
+                           isActive: { true }, logger: { _ in })
+olderUpdater.checkForUpdate()
+expect(equalPrompts.isEmpty, "no prompt when remote older than current")
+var inactiveFetches = 0
+var inactiveActive = false
+let inactiveUpdater = Updater(fetcher: { completion in
+    inactiveFetches += 1
+    completion(.success("99"))
+}, opener: { equalPrompts.append($0) }, defaults: updaterDefaults,
+   lastPromptedKey: "test.inactive", currentBuild: { 41 },
+   isActive: { inactiveActive }, logger: { _ in })
+inactiveUpdater.checkForUpdate()
+expect(inactiveFetches == 0 && equalPrompts.isEmpty, "inactive app skips update check")
+inactiveActive = true
+inactiveUpdater.checkForUpdate()
+expect(inactiveFetches == 1 && equalPrompts.count == 1, "skipped update check retries next foreground")
+var failureLogs: [String] = []
+let failureUpdater = Updater(fetcher: { completion in
+    completion(.failure(NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "offline"])))
+}, opener: { equalPrompts.append($0) }, defaults: updaterDefaults,
+   lastPromptedKey: "test.fail", currentBuild: { 41 },
+   isActive: { true }, logger: { failureLogs.append($0) })
+failureUpdater.checkForUpdate()
+expect(failureLogs.count == 1 && equalPrompts.count == 1, "updater logs failure and does not prompt")
+let parseFailUpdater = Updater(fetcher: { completion in completion(.success("not-a-number")) },
+                               opener: { equalPrompts.append($0) }, defaults: updaterDefaults,
+                               lastPromptedKey: "test.parse", currentBuild: { 41 },
+                               isActive: { true }, logger: { failureLogs.append($0) })
+parseFailUpdater.checkForUpdate()
+expect(failureLogs.count == 2 && equalPrompts.count == 1, "updater logs parse failure and does not prompt")
+updaterDefaults.removePersistentDomain(forName: updaterDefaultsName)
+
 fputs("Swift tests passed: \(checks) checks\n", stderr)

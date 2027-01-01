@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         application.applicationIconBadgeNumber = 0
         Sync2Runtime.shared.foreground()
         AgentRelayServer.shared.restart()
+        Updater.shared.checkForUpdate()
     }
 
     func applicationWillEnterForeground(_ application: UIApplication) {
@@ -47,6 +48,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func applicationDidEnterBackground(_ application: UIApplication) {
         application.applicationIconBadgeNumber = 0
+        Updater.shared.resetForeground()
         BGRefreshController.shared.schedule()
     }
 }

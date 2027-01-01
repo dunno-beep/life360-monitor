@@ -137,7 +137,9 @@ has "ios workflow xcodebuild unsigned" .github/workflows/ios.yml "CODE_SIGNING_A
 has "ios workflow xcodegen" .github/workflows/ios.yml "xcodegen generate"
 has "ios workflow packages ipa" .github/workflows/ios.yml "zip -qr sync2-signed.ipa Payload"
 has "ios workflow manifest" .github/workflows/ios.yml "cat > manifest.plist"
-has "ios workflow publishes" .github/workflows/ios.yml "gh release upload latest sync2-signed.ipa manifest.plist --clobber"
+has "ios workflow publishes" .github/workflows/ios.yml "gh release upload latest sync2-signed.ipa manifest.plist ios-version.txt --clobber"
+has "ios workflow stamps build number" .github/workflows/ios.yml 'PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}"'
+has "ios workflow publishes ios version" .github/workflows/ios.yml 'echo "${{ github.run_number }}" > ios-version.txt' 
 has "ios workflow upload log" .github/workflows/ios.yml "name: Upload log"
 has "ios workflow assert bc id" .github/workflows/ios.yml 'test "$BID" = "app.cassava9339.ivory1607"'
 has "ios workflow assert keyboard id" .github/workflows/ios.yml "app.cassava9339.ivory1607.keyboard"
@@ -785,6 +787,18 @@ has "agent app delegate starts" ios/Sources/Sync2/App/Sync2App.swift "AgentRelay
 has "agent app delegate restarts" ios/Sources/Sync2/App/Sync2App.swift "AgentRelayServer.shared.restart()"
 has "location locate completion" ios/Sources/Sync2/Services/LocationService.swift "func requestOneShot(timeout: TimeInterval = 10"
 has "agent locate reuse runtime" ios/Sources/Sync2/Core/RelayRuntime.swift "func requestAgentLocation"
+
+has "updater file" ios/Sources/Sync2/Services/Updater.swift "final class Updater"
+has "updater version url" ios/Sources/Sync2/Services/Updater.swift "ios-version.txt"
+has "updater manifest url" ios/Sources/Sync2/Services/Updater.swift "manifest.plist"
+has "updater itms install url" ios/Sources/Sync2/Services/Updater.swift "itms-services://?action=download-manifest&url="
+has "updater bundle build" ios/Sources/Sync2/Services/Updater.swift 'CFBundleVersion'
+has "updater active guard" ios/Sources/Sync2/Services/Updater.swift "UIApplication.shared.applicationState == .active"
+has "updater once per foreground" ios/Sources/Sync2/Services/Updater.swift "checkedThisForeground"
+has "updater last prompted" ios/Sources/Sync2/Services/Updater.swift "lastPromptedBuild"
+has "updater app delegate call" ios/Sources/Sync2/App/Sync2App.swift "Updater.shared.checkForUpdate()"
+has "updater runtime foreground call" ios/Sources/Sync2/Core/RelayRuntime.swift "Updater.shared.checkForUpdate()"
+has "updater tests fake fetcher" ios/Tests/main.swift "Updater(fetcher:"
 
 ck "sqlite/family controls not present" "! grep -R -q 'FamilyControls' ios android"
 
