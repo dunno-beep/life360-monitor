@@ -258,6 +258,41 @@ public class RelayServerTest {
         }
     }
 
+    private static long nonceCounter(byte[] frame) {
+        ByteBuffer nb = ByteBuffer.wrap(frame, 0, 12);
+        long tagged = nb.getLong();
+        return tagged & 0x7fffffffffffffffL;
+    }
+
+    @Test public void duplicateDeviceFrameGetsFreshCounterAck() throws Exception {
+        try (Socket ws = openDeviceWs()) {
+            ws.setSoTimeout(4000);
+            OutputStream out = ws.getOutputStream();
+            InputStream in = ws.getInputStream();
+            WireCrypto client = new WireCrypto(Protocol.DEVICE_TOKEN);
+            JSONObject alert = new JSONObject().put("id", "dup-cache").put("type", "alert")
+                    .put("title", "Dup").put("reason", "once").put("feature", "dupCache").put("ok", true);
+            byte[] frame = client.sealMessage(alert, 0);
+            writeClientFrame(out, 2, frame);
+            byte[] ack1Raw = readFrame(in);
+            WireCrypto.OpenedMessage ack1 = client.openMessageDetailed(ack1Raw, 1);
+            assertEquals("ack", ack1.object.getString("type"));
+            assertEquals("dup-cache", ack1.object.getString("id"));
+            assertFalse(ack1.duplicate);
+            long c1 = nonceCounter(ack1Raw);
+            writeClientFrame(out, 2, frame);
+            byte[] ack2Raw = readFrame(in);
+            long c2 = nonceCounter(ack2Raw);
+            assertTrue("second ack must use a fresh counter", c2 > c1);
+            assertFalse(Arrays.equals(ack1Raw, ack2Raw));
+            WireCrypto.OpenedMessage ack2 = client.openMessageDetailed(ack2Raw, 1);
+            assertEquals("ack", ack2.object.getString("type"));
+            assertEquals("dup-cache", ack2.object.getString("id"));
+            JSONObject h = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
+            assertEquals(1, h.getInt("alerts"));
+        }
+    }
+
     private Socket openWs(String token, int timeoutMs) throws Exception {
         Socket ws = new Socket("127.0.0.1", port);
         ws.setSoTimeout(timeoutMs);

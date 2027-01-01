@@ -38,12 +38,9 @@ public class WireCryptoTest {
         byte[] f1 = seq.sealMessage(new JSONObject().put("id", "r1"), 0);
         byte[] f2 = seq.sealMessage(new JSONObject().put("id", "r2"), 0);
         recvSeq.openMessage(f2, 0);
-        try {
-            recvSeq.openMessage(f1, 0);
-            fail("counter regression accepted");
-        } catch (WireCrypto.CryptoException e) {
-            assertEquals("counterRegression", e.reason);
-        }
+        JSONObject resynced = recvSeq.openMessage(f1, 0);
+        assertEquals("r1", resynced.getString("id"));
+        assertEquals(1, recvSeq.highWater(0));
 
         WireCrypto dupSend = new WireCrypto("unit-token");
         WireCrypto dupRecv = new WireCrypto("unit-token");

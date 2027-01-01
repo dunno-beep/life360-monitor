@@ -9,6 +9,7 @@ import java.security.SecureRandom;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.function.Consumer;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -23,6 +24,16 @@ public final class WireCrypto {
     private final long[] high = new long[2];
     private final ArrayDeque<String> seen = new ArrayDeque<>();
     private final SecureRandom rng = new SecureRandom();
+    private static volatile Consumer<String> logSink;
+
+    public static void setLogSink(Consumer<String> sink) { logSink = sink; }
+
+    private static void logLine(String line) {
+        Consumer<String> sink = logSink;
+        if (sink != null) {
+            try { sink.accept(line); } catch (Exception ignored) {}
+        }
+    }
 
     public static class CryptoException extends Exception {
         public final String reason;
@@ -132,10 +143,15 @@ public final class WireCrypto {
             boolean seenId = !id.isEmpty() && seen.contains(id);
             if (seenId) {
                 if (counter == highWater) return new ClassifiedMessage(obj, counter, id, true, true);
-                if (counter > highWater) return new ClassifiedMessage(obj, counter, id, false, true);
+                if (counter > highWater) return new ClassifiedMessage(obj, counter, id, true, true);
                 throw new CryptoException("duplicateId");
             }
-            if (counter <= highWater) throw new CryptoException("counterRegression");
+            if (counter <= highWater) {
+                high[expected] = 0;
+                logLine("wire epochResync dir=" + expected + " counter=" + counter);
+                high[expected] = counter;
+                return new ClassifiedMessage(obj, counter, id, false, false);
+            }
             return new ClassifiedMessage(obj, counter, id, false, false);
         } catch (CryptoException e) {
             throw e;
@@ -152,6 +168,10 @@ public final class WireCrypto {
         high[expectedDirection & 1] = classified.counter;
         if (classified.idSeen) throw new CryptoException("duplicateId");
         return new OpenedMessage(classified.object, false);
+    }
+
+    public synchronized long highWater(int direction) {
+        return high[direction & 1];
     }
 
     public synchronized void commitId(String id) {

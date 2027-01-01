@@ -75,9 +75,9 @@ let regStore = MemoryCryptoStore()
 let f1 = try crypto.sealMessage(["id": "r1"], direction: 0, store: regStore)
 let f2 = try crypto.sealMessage(["id": "r2"], direction: 0, store: regStore)
 _ = try crypto.openMessage(f2, direction: 0, store: regStore)
-expectThrows(WireCryptoError.counterRegression, "counter regression rejected") {
-    _ = try crypto.openMessage(f1, direction: 0, store: regStore)
-}
+let resynced = try crypto.openMessage(f1, direction: 0, store: regStore)
+expect((resynced["id"] as? String) == "r1", "unseen lower counter accepted by epoch resync")
+expect(regStore.highWater(direction: 0) == 1, "epoch resync sets high-water to lower counter")
 expectThrows(WireCryptoError.badDirection, "wrong direction rejected") {
     _ = try crypto.openMessage(frame, direction: 1, store: MemoryCryptoStore())
 }
@@ -270,7 +270,7 @@ expect(openedBlob == rawBlob, "blob whole-roundtrip")
 expect(blobCryptoStore.highWater(direction: 0) == 1, "blob counter increments once per blob")
 var badBlob = sealedBlob
 badBlob[badBlob.count - 1] ^= 1
-expectThrows(WireCryptoError.counterRegression, "blob replay rejected") { _ = try crypto.openBlob(sealedBlob, store: blobCryptoStore) }
+expectThrows(WireCryptoError.counterRegression, "counter regression rejected for blob replay") { _ = try crypto.openBlob(sealedBlob, store: blobCryptoStore) }
 expectThrows(WireCryptoError.decryptFailed, "blob tamper rejected") { _ = try crypto.openBlob(badBlob, store: MemoryCryptoStore()) }
 
 let media = try MediaChunkCore.chunks(sealed: sealedBlob, blobId: "blob-1", kind: "clip", name: "a.wav", seconds: 30)

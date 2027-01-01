@@ -85,8 +85,8 @@ public final class RelayServer {
     private final List<String> keywords = new ArrayList<>(List.of("password", "bank", "code", "otp"));
     private final List<WsConn> viewers = new CopyOnWriteArrayList<>();
     private final List<MqttConn> mqttClients = new CopyOnWriteArrayList<>();
-    private final Map<String, byte[]> ackCache = new LinkedHashMap<String, byte[]>(16, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, byte[]> eldest) { return size() > 256; }
+    private final Map<String, JSONObject> ackCache = new LinkedHashMap<String, JSONObject>(16, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, JSONObject> eldest) { return size() > 256; }
     };
     private volatile WsConn deviceWs;
     private final Set<Socket> sockets = Collections.synchronizedSet(new HashSet<>());
@@ -108,6 +108,9 @@ public final class RelayServer {
         this.requestedPort = port;
         this.assets = assets;
         this.harnessEnabled = harnessEnabled;
+        WireCrypto.setLogSink(line -> {
+            try { addDiag(line); } catch (Exception ignored) {}
+        });
         if (!clipsDir.exists()) clipsDir.mkdirs();
         this.mediaAssembler = new MediaAssembler(line -> {
             try { addDiag(line); } catch (Exception ignored) {}
@@ -525,18 +528,18 @@ public final class RelayServer {
     private void sendAckFor(JSONObject m, RawReply reply) throws Exception {
         if (reply == null) return;
         String id = m.optString("id", "");
-        byte[] sealed = null;
+        JSONObject ack = null;
         if (!id.isEmpty()) {
-            synchronized (ackCache) { sealed = ackCache.get(id); }
+            synchronized (ackCache) { ack = ackCache.get(id); }
         }
-        if (sealed == null) {
-            JSONObject ack = ackFor(m);
+        if (ack == null) {
+            ack = ackFor(m);
             if (ack == null) return;
-            sealed = crypto.sealMessage(ack, 1);
             if (!id.isEmpty()) {
-                synchronized (ackCache) { ackCache.put(id, sealed); }
+                synchronized (ackCache) { ackCache.put(id, ack); }
             }
         }
+        byte[] sealed = crypto.sealMessage(ack, 1);
         reply.send(sealed);
         packetsOut.incrementAndGet();
     }

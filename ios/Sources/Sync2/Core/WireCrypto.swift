@@ -178,11 +178,16 @@ final class WireCrypto {
                 return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: true, idSeen: true)
             }
             if parsed.counter > high {
-                return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: true)
+                return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: true, idSeen: true)
             }
             throw WireCryptoError.duplicateId
         }
-        if parsed.counter <= high { throw WireCryptoError.counterRegression }
+        if parsed.counter <= high {
+            store.resetHighWater(direction: direction)
+            Diag.shared.log("wire epochResync dir=\(direction & 1) counter=\(parsed.counter)")
+            store.setHighWater(direction: direction, parsed.counter)
+            return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: false)
+        }
         return ClassifiedMessage(object: obj, counter: parsed.counter, id: id, duplicate: false, idSeen: false)
     }
 
