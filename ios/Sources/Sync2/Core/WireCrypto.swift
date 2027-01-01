@@ -14,6 +14,7 @@ protocol CryptoStateStore: AnyObject {
     func takeCounter(direction: UInt8) -> UInt64
     func highWater(direction: UInt8) -> UInt64
     func setHighWater(direction: UInt8, _ value: UInt64)
+    func resetHighWater(direction: UInt8)
     func seenIds() -> [String]
     func setSeenIds(_ ids: [String])
 }
@@ -33,6 +34,10 @@ final class MemoryCryptoStore: CryptoStateStore {
 
     func setHighWater(direction: UInt8, _ value: UInt64) {
         high[direction] = max(high[direction] ?? 0, value)
+    }
+
+    func resetHighWater(direction: UInt8) {
+        high[direction] = 0
     }
 
     func seenIds() -> [String] { seen }
@@ -69,6 +74,11 @@ final class UserDefaultsCryptoStore: CryptoStateStore {
         let key = prefix + "high.\(direction)"
         let old = UInt64(defaults.string(forKey: key) ?? "0") ?? 0
         if value > old { defaults.set(String(value), forKey: key) }
+    }
+
+    func resetHighWater(direction: UInt8) {
+        lock.lock(); defer { lock.unlock() }
+        defaults.removeObject(forKey: prefix + "high.\(direction)")
     }
 
     func seenIds() -> [String] {

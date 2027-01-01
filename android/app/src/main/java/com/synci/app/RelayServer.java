@@ -44,6 +44,7 @@ public final class RelayServer {
     private final boolean harnessEnabled;
     private volatile long startedAtMs = 0;
     private static final int MAX_BODY_BYTES = MediaAssembler.MAX_BLOB_BYTES;
+    private static final String DEVICE_LABEL = "iPhone";
     private final WireCrypto crypto = new WireCrypto(Protocol.DEVICE_TOKEN);
     private final WireCrypto mediaCrypto = new WireCrypto(Protocol.DEVICE_TOKEN);
     private final MediaAssembler mediaAssembler;
@@ -199,6 +200,7 @@ public final class RelayServer {
         boolean conn = deviceConnected();
         o.put("connected", conn);
         o.put("status", conn ? "up" : "down");
+        o.put("devices", connectedDevices());
         o.put("uptime", uptimeSeconds());
         o.put("relayUptimeSeconds", uptimeSeconds());
         o.put("queueDepth", queueDepth());
@@ -258,6 +260,10 @@ public final class RelayServer {
         synchronized (lock) {
             JSONObject o = new JSONObject();
             o.put("type", "snapshot");
+            o.put("connected", deviceConnected());
+            JSONArray devices = connectedDevices();
+            o.put("devices", devices);
+            if (devices.length() > 0) o.put("dev", DEVICE_LABEL);
             o.put("keys", keys);
             o.put("keyIds", keyIds);
             o.put("keyAts", keyAts);
@@ -311,6 +317,7 @@ public final class RelayServer {
                     .put("requests", mediaRequests.get()));
             o.put("clipboard", clipboardText);
             o.put("device", deviceConnected());
+            o.put("devices", connectedDevices());
             o.put("viewers", viewers.size());
             o.put("clipsBytes", clipsBytes());
             o.put("up", startedAtMs == 0 ? "0" : String.valueOf(startedAtMs));
@@ -339,7 +346,14 @@ public final class RelayServer {
         }
     }
 
+    private JSONArray connectedDevices() {
+        JSONArray a = new JSONArray();
+        if (deviceConnected()) a.put(DEVICE_LABEL);
+        return a;
+    }
+
     private void broadcast(JSONObject m) {
+        try { if (!m.has("dev")) m.put("dev", DEVICE_LABEL); } catch (Exception ignored) {}
         String s = m.toString();
         for (WsConn c : viewers) {
             try { c.sendText(s); } catch (Exception e) { viewers.remove(c); }
@@ -404,6 +418,7 @@ public final class RelayServer {
     }
 
     private void processDeviceMessage(JSONObject m) throws Exception {
+        if (!m.has("dev")) m.put("dev", DEVICE_LABEL);
         String type = m.optString("type", "");
         switch (type) {
             case "loc": {

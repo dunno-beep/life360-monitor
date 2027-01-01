@@ -92,6 +92,14 @@ expectThrows(WireCryptoError.duplicateId, "replay id rejected") {
 expectThrows(WireCryptoError.counterRegression, "nonce replay rejected") {
     _ = try crypto.openMessage(dup1, direction: 0, store: replayStore)
 }
+let resetStore = MemoryCryptoStore()
+let resetSender = MemoryCryptoStore()
+let resetFrame = try crypto.sealMessage(["n": 1], direction: 1, store: resetSender)
+_ = try crypto.openMessage(resetFrame, direction: 1, store: resetStore)
+expect(resetStore.highWater(direction: 1) == 1, "reset test advances high-water")
+resetStore.resetHighWater(direction: 1)
+expect(resetStore.highWater(direction: 1) == 0, "session reset clears incoming high-water")
+expect((try? crypto.openMessage(resetFrame, direction: 1, store: resetStore)) != nil, "new session accepts restarted relay counter")
 
 let seenStore = MemoryCryptoStore()
 for i in 0..<70 {

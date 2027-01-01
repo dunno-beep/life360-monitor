@@ -88,6 +88,10 @@ final class WireSession {
     private func transportChanged(up: Bool) {
         let kind = up ? transport.active : .none
         if up {
+            // A reconnected transport starts a fresh relay session. The relay
+            // resets its receive counters on device connect, so reset the
+            // persisted receive high-water mark for server direction 1 too.
+            store.resetHighWater(direction: 1)
             if lastTransport != kind {
                 _ = outbox.cancelForTransportChange(kind.rawValue)
             }

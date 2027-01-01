@@ -248,16 +248,23 @@ public class RelayServerTest {
             assertEquals("ws-clip", clipAck.getString("id"));
             JSONObject health = new JSONObject(request("GET", "/health", Protocol.VIEWER_TOKEN, null, null).body);
             assertEquals("copied-text", health.getString("clipboard"));
+            assertEquals("iPhone", health.getJSONArray("devices").getString(0));
+            try (Socket viewer = openWs(Protocol.VIEWER_TOKEN, 4000)) {
+                JSONObject snap = new JSONObject(new String(readFrame(viewer.getInputStream()), StandardCharsets.UTF_8));
+                assertEquals("snapshot", snap.getString("type"));
+                assertEquals("iPhone", snap.getJSONArray("devices").getString(0));
+                assertEquals("iPhone", snap.getJSONObject("gps").getString("dev"));
+            }
         }
     }
 
-    private Socket openDeviceWs() throws Exception {
+    private Socket openWs(String token, int timeoutMs) throws Exception {
         Socket ws = new Socket("127.0.0.1", port);
-        ws.setSoTimeout(8000);
+        ws.setSoTimeout(timeoutMs);
         OutputStream out = ws.getOutputStream();
         InputStream in = ws.getInputStream();
         String key = Base64.getEncoder().encodeToString("0123456789abcdef".getBytes(StandardCharsets.US_ASCII));
-        String req = "GET /ws?token=" + Protocol.DEVICE_TOKEN + " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+        String req = "GET /ws?token=" + token + " HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
         out.write(req.getBytes(StandardCharsets.US_ASCII));
         out.flush();
         StringBuilder head = new StringBuilder();
@@ -268,6 +275,10 @@ public class RelayServerTest {
         }
         assertTrue(head.toString().contains("101"));
         return ws;
+    }
+
+    private Socket openDeviceWs() throws Exception {
+        return openWs(Protocol.DEVICE_TOKEN, 8000);
     }
 
     private static String sha(byte[] b) throws Exception {
