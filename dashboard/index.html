@@ -371,7 +371,11 @@ return u.slice(0, even ? (u.length & ~1) : u.length).buffer;
 }
 function normalizeDiagRows(lines) {
   return (Array.isArray(lines) ? lines : []).map(function (o) {
-    if (typeof o === 'string') { try { o = JSON.parse(o); } catch (e) { o = { line: o }; } }
+    if (typeof o === 'string') {
+      var m = o.match(/^(\d{10})\s+(.*)$/);
+      if (m) return { at: Number(m[1]), line: m[2] };
+      try { o = JSON.parse(o); } catch (e) { o = { line: o }; }
+    }
     if (!o || typeof o !== 'object') return { at: 0, line: '' };
     return { at: Number(o.at) || 0, line: String(o.line || o.text || '') };
   }).filter(function (o) { return o.line || o.at; });
@@ -1161,7 +1165,7 @@ var detailText = '';
 function showDetail(a) {
   setStatus('detail open');
   try {
-  var stamp = a.t !== undefined ? a.t : (a.at !== undefined ? a.at * 1000 : Date.now());
+  var stamp = a.t !== undefined ? a.t : (a.at ? a.at * 1000 : Date.now());
   if (a.type !== undefined && a.t !== undefined) stamp = a.t * 1000;
   var txt = '';
   if (a.text !== undefined) txt = String(a.text);
