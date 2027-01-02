@@ -41,7 +41,7 @@ jobs:
       - name: Android JVM tests and APK
         run: |
           cd android
-          gradle testDebugUnitTest assembleDebug
+          gradle testDebugUnitTest assembleDebug -PsynciVersionCode=${{ github.run_number }}
 
       - uses: actions/upload-artifact@v4
         with:

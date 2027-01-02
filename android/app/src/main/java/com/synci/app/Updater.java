@@ -6,7 +6,11 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -24,12 +28,17 @@ public final class Updater {
     private static final String BASE = "https://github.com/dunno-beep/life360-monitor/releases/download/latest/";
     private static final String VERSION_URL = BASE + "version.txt";
     private static final String APK_URL = BASE + "sync2.apk";
-    private static final int TIMEOUT_MS = 8000;
+    private static final int CONNECT_TIMEOUT_MS = 15000;
+    private static final int READ_TIMEOUT_MS = 30000;
     private static final long MIN_APK_BYTES = 100L * 1024L;
     private static final AtomicBoolean running = new AtomicBoolean(false);
     private static final int PROGRESS_NOTIFICATION_ID = 9021;
     private static final int READY_NOTIFICATION_ID = 9022;
     private static final int FAILED_NOTIFICATION_ID = 9023;
+    private static final int PERMISSION_NOTIFICATION_ID = 9024;
+    private static final String PREFS = "sync2";
+    private static final String LAST_ERROR_KEY = "update_last_error";
+    private static final String PENDING_VERSION_KEY = "update_pending_version";
 
     private Updater() {}
 
@@ -47,6 +56,18 @@ public final class Updater {
                     if (nm != null) nm.cancel(9021);
                     return;
                 }
+                if (Build.VERSION.SDK_INT >= 26 && !app.getPackageManager().canRequestPackageInstalls()) {
+                    NotificationManager nm = notifier(app);
+                    if (nm != null) nm.cancel(9021);
+                    SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    prefs.edit().putString(LAST_ERROR_KEY, "unknown_sources").apply();
+                    Intent allow = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + app.getPackageName()));
+                    allow.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    showActionNotice(app, PERMISSION_NOTIFICATION_ID,
+                            "Allow installs for synci", "Allow installs for synci", allow);
+                    return;
+                }
                 File apk = new File(app.getFilesDir(), "update.apk");
                 if (apk.exists()) apk.delete();
                 downloadApk(app, apk, interactive);
@@ -54,9 +75,10 @@ public final class Updater {
                 if (nm != null) nm.cancel(9021);
                 long len = apk.length();
                 if (len < MIN_APK_BYTES) throw new IllegalStateException("apk too small");
+                SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                prefs.edit().putString(PENDING_VERSION_KEY, String.valueOf(latest)).apply();
                 if (interactive) showProgress(app, "Installing version " + latest);
                 install(app, apk);
-                apk.delete();
                 showNotice(app, READY_NOTIFICATION_ID, "Update ready", "Version " + latest + " ready to install", true);
             } catch (Throwable e) {
                 failed = true;
@@ -76,8 +98,8 @@ public final class Updater {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(VERSION_URL).openConnection();
-            c.setConnectTimeout(TIMEOUT_MS);
-            c.setReadTimeout(TIMEOUT_MS);
+            c.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            c.setReadTimeout(READ_TIMEOUT_MS);
             c.setInstanceFollowRedirects(true);
             c.setRequestMethod("GET");
             int code = c.getResponseCode();
@@ -100,8 +122,8 @@ public final class Updater {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(APK_URL).openConnection();
-            c.setConnectTimeout(TIMEOUT_MS);
-            c.setReadTimeout(TIMEOUT_MS);
+            c.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            c.setReadTimeout(READ_TIMEOUT_MS);
             c.setInstanceFollowRedirects(true);
             c.setRequestMethod("GET");
             int code = c.getResponseCode();
@@ -169,6 +191,23 @@ public final class Updater {
         } catch (Exception ignored) {}
     }
 
+    private static void showActionNotice(Context ctx, int id, String title, String text, Intent launch) {
+        try {
+            NotificationManager nm = notifier(ctx);
+            if (nm == null) return;
+            PendingIntent pi = PendingIntent.getActivity(ctx, id, launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new Notification.Builder(ctx, Protocol.CHANNEL_ID)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.presence_online)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build();
+            nm.notify(id, n);
+        } catch (Exception ignored) {}
+    }
+
     private static void showNotice(Context ctx, int id, String title, String text, boolean autoCancel) {
         try {
             NotificationManager nm = notifier(ctx);
@@ -200,10 +239,9 @@ public final class Updater {
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 session.fsync(out);
             }
-            Intent launch = new Intent(ctx, MainActivity.class);
-            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pi = PendingIntent.getActivity(ctx, 0, launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Intent status = new Intent(ctx, InstallReceiver.class).setAction(InstallReceiver.ACTION);
+            PendingIntent pi = PendingIntent.getBroadcast(ctx, 0, status,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
             session.commit(pi.getIntentSender());
             committed = true;
             NotificationManager nm = notifier(ctx);

@@ -5,6 +5,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val synciCode = (findProperty("synciVersionCode") as String?)?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.synci.app"
     compileSdk = 34
@@ -13,8 +15,8 @@ android {
         applicationId = "com.synci.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "2.0.0"
+        versionCode = synciCode
+        versionName = "2.0." + synciCode
         buildConfigField("String", "RELAY", "\"100.94.117.23:8080\"")
         buildConfigField("String", "TOKEN", "\"400e8558139a0b34f7fdddb772040c0d6d4ba53f0e790367\"")
         buildConfigField("String", "VIEWER", "\"675025e1ac34f0e5ef360aaa6c2f7b6d959287e34c005eae\"")
