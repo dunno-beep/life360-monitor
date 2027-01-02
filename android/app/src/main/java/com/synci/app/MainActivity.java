@@ -33,7 +33,13 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private int retries = 0;
     private String lastNote = "";
-    private final Runnable uiListener = new Runnable() { @Override public void run() { pushStateToWeb(); } };
+    private long lastPcmForwardMs = 0;
+    private final Runnable uiListener = new Runnable() {
+        @Override public void run() {
+            pushStateToWeb();
+            pushUiEventsToWeb();
+        }
+    };
     private boolean destroyed = false;
 
     private final Runnable hourlyUpdate = new Runnable() {
@@ -158,6 +164,28 @@ public class MainActivity extends Activity {
             PowerManager pm = getSystemService(PowerManager.class);
             return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         } catch (Exception e) { return false; }
+    }
+
+    private void pushUiEventsToWeb() {
+        if (destroyed) return;
+        handler.post(new Runnable() {
+            @Override public void run() {
+                if (destroyed || web == null) return;
+                String json;
+                while ((json = RelayService.pollUiEvent()) != null) {
+                    try {
+                        JSONObject o = new JSONObject(json);
+                        if ("pcm".equals(o.optString("type"))) {
+                            long now = android.os.SystemClock.elapsedRealtime();
+                            if (now - lastPcmForwardMs < 100) continue;
+                            lastPcmForwardMs = now;
+                        }
+                    } catch (Exception ignored) {}
+                    String js = "window.__msg && window.__msg(" + JSONObject.quote(json) + ")";
+                    try { web.evaluateJavascript(js, null); } catch (Exception ignored) {}
+                }
+            }
+        });
     }
 
     private void pushStateToWeb() {

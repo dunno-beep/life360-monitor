@@ -82,9 +82,12 @@ final class MicService: NSObject {
     func apply(enabled: Bool, mode: MicMode, captureClips: Bool) {
         q.async {
             self.captureClips = captureClips
+            let previousMode = self.machine.snapshot.mode, switchedToOnDemand = previousMode != mode && mode == .onDemand
             self.machine.setMode(mode)
             self.updateSnapshot(self.machine.snapshot)
-            if !enabled || mode == .onDemand {
+            if !enabled {
+                self.stopLocked()
+            } else if switchedToOnDemand {
                 self.stopLocked()
             } else if self.machine.snapshot.state == .idle {
                 self.startLocked(seconds: nil)
@@ -200,10 +203,16 @@ final class MicService: NSObject {
         engine.reset()
         var input = engine.inputNode
         var fmt = input.inputFormat(forBus: 0)
-        if !MicInputFormatValidator.isValid(sampleRate: fmt.sampleRate, channels: Int(fmt.channelCount)) {
-            Thread.sleep(forTimeInterval: 0.15)
-            input = engine.inputNode
-            fmt = input.inputFormat(forBus: 0)
+        for attempt in 1...3 {
+            if MicInputFormatValidator.isValid(sampleRate: fmt.sampleRate, channels: Int(fmt.channelCount)) {
+                break
+            }
+            if attempt < 3 {
+                Thread.sleep(forTimeInterval: 0.3)
+                engine.reset()
+                input = engine.inputNode
+                fmt = input.inputFormat(forBus: 0)
+            }
         }
         guard MicInputFormatValidator.isValid(sampleRate: fmt.sampleRate, channels: Int(fmt.channelCount)) else {
             let route = session.currentRoute.inputs.first?.portType.rawValue ?? "none"

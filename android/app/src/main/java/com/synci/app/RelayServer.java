@@ -73,6 +73,7 @@ public final class RelayServer {
     private final java.util.concurrent.atomic.AtomicLong reconnects = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean deviceEverConnected = false;
     private volatile Runnable stateListener;
+    private volatile java.util.function.Consumer<String> uiEventSink;
     private final JSONObject health = new JSONObject();
     private final JSONObject mic = initialMic();
     private String photo;
@@ -194,6 +195,14 @@ public final class RelayServer {
     public String statusText() { return "relay: " + (deviceConnected() ? "up" : "down") + " · " + queueDepth() + " queued"; }
 
     public void setStateListener(Runnable listener) { this.stateListener = listener; }
+
+    // setUiEventSink installs the local dashboard event forwarder.
+    public void setUiEventSink(java.util.function.Consumer<String> s) { uiEventSink = s; }
+
+    private void emitToLocalUi(JSONObject m) {
+        java.util.function.Consumer<String> s = uiEventSink;
+        if (s != null) { try { s.accept(m.toString()); } catch (Exception ignored) {} }
+    }
 
     private void notifyState() { Runnable r = stateListener; if (r != null) r.run(); }
 
@@ -430,6 +439,7 @@ public final class RelayServer {
             case "loc": {
                 synchronized (lock) { gps = m; }
                 broadcast(m);
+                emitToLocalUi(m);
                 break;
             }
             case "key": {
@@ -521,6 +531,7 @@ public final class RelayServer {
             }
             case "call": case "battery": case "power": case "motion": case "photoLoc": case "pcm": case "clip": {
                 broadcast(m);
+                emitToLocalUi(m);
                 break;
             }
             default:

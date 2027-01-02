@@ -17,11 +17,13 @@ import android.os.Build;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 public class RelayService extends Service {
     private static volatile boolean ready = false;
     private static RelayServer server;
     private static volatile Runnable uiListener;
+    private static final ConcurrentLinkedQueue<String> uiEvents = new ConcurrentLinkedQueue<>();
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
     private static final long[] BACKOFF_MS = {1000L, 2000L, 4000L, 8000L, 16000L, 30000L};
     private int backoffIndex;
@@ -39,6 +41,8 @@ public class RelayService extends Service {
     public static void setUiListener(Runnable r) { uiListener = r; }
 
     public static void clearUiListener(Runnable r) { if (uiListener == r) uiListener = null; }
+
+    public static String pollUiEvent() { return uiEvents.poll(); }
 
     public static String stateJson() {
         RelayServer s = server;
@@ -131,6 +135,13 @@ public class RelayService extends Service {
                 }
             }, BuildConfig.HARNESS);
             server.start();
+            server.setUiEventSink(json -> {
+                if (json != null) {
+                    uiEvents.offer(json);
+                    while (uiEvents.size() > 64) uiEvents.poll();
+                }
+                updateNotificationAndUi();
+            });
             ready = true;
             backoffIndex = 0;
             MAIN.removeCallbacks(retryRunnable);
@@ -214,7 +225,8 @@ public class RelayService extends Service {
         ready = false;
         if (receiverRegistered && unlockReceiver != null) { try { unregisterReceiver(unlockReceiver); } catch (Exception ignored) {} }
         receiverRegistered = false;
-        if (server != null) { server.setStateListener(null); server.stop(); server = null; }
+        uiEvents.clear();
+        if (server != null) { server.setStateListener(null); server.setUiEventSink(null); server.stop(); server = null; }
         if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
         super.onDestroy();
     }
