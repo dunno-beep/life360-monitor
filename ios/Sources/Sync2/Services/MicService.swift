@@ -188,9 +188,16 @@ final class MicService: NSObject {
             tapInstalled = false
         }
         engine.reset()
-        let input = engine.inputNode
-        let fmt = input.outputFormat(forBus: 0)
-        guard fmt.sampleRate > 0, fmt.channelCount > 0 else {
+        var input = engine.inputNode
+        var fmt = input.inputFormat(forBus: 0)
+        if !MicInputFormatValidator.isValid(sampleRate: fmt.sampleRate, channels: Int(fmt.channelCount)) {
+            Thread.sleep(forTimeInterval: 0.15)
+            input = engine.inputNode
+            fmt = input.inputFormat(forBus: 0)
+        }
+        guard MicInputFormatValidator.isValid(sampleRate: fmt.sampleRate, channels: Int(fmt.channelCount)) else {
+            let route = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
+            Diag.shared.log("mic invalid input format sampleRate=\(fmt.sampleRate) channels=\(fmt.channelCount) category=\(session.category.rawValue) route=\(route)")
             activationFailedLocked("invalid input format")
             return
         }
@@ -223,6 +230,7 @@ final class MicService: NSObject {
     }
 
     private func activationFailedLocked(_ reason: String) {
+        teardownEngineLocked()
         let tr = machine.handle(.activationFailed(reason: reason))
         emit(tr)
     }

@@ -154,6 +154,12 @@ enum MicEvent: Equatable {
     case engineFailed(reason: String)
 }
 
+enum MicInputFormatValidator {
+    static func isValid(sampleRate: Double, channels: Int) -> Bool {
+        sampleRate.isFinite && sampleRate > 0 && channels > 0
+    }
+}
+
 struct MicSnapshot: Equatable {
     let state: MicState
     let on: Bool
