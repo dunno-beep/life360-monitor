@@ -24,6 +24,16 @@ func expectThrows<E: Error>(_ expected: E, _ msg: String, _ body: () throws -> V
         exit(1)
     }
 }
+func wireErrorName(_ error: WireCryptoError) -> String {
+    switch error {
+    case .malformed: return "malformed"
+    case .badDirection: return "badDirection"
+    case .badMagic: return "badMagic"
+    case .counterRegression: return "counterRegression"
+    case .decryptFailed: return "decryptFailed"
+    case .duplicateId: return "duplicateId"
+    }
+}
 func waitUntil(_ timeout: TimeInterval, _ cond: @escaping () -> Bool) -> Bool {
     let end = Date().addingTimeInterval(timeout)
     while Date() < end {
@@ -132,6 +142,88 @@ expectThrows(WireCryptoError.badMagic, "clip magic rejected") { _ = try crypto.o
 var badTag = sealedClip
 badTag[badTag.count - 1] ^= 0x01
 expectThrows(WireCryptoError.decryptFailed, "clip tag rejected") { _ = try crypto.openClip(badTag) }
+
+// MARK: shared Swift/Java wire conformance fixture
+let conformanceURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+    .appendingPathComponent("tests/fixtures/wire-conformance.json")
+guard let conformanceData = try? Data(contentsOf: conformanceURL),
+      let conformanceObject = try? JSONSerialization.jsonObject(with: conformanceData),
+      let conformanceRoot = conformanceObject as? [String: Any],
+      let conformanceScenarios = conformanceRoot["scenarios"] as? [[String: Any]],
+      !conformanceScenarios.isEmpty else {
+    fputs("FAIL: cannot load tests/fixtures/wire-conformance.json\n", stderr)
+    exit(1)
+}
+for (scenarioIndex, scenario) in conformanceScenarios.enumerated() {
+    let scenarioName = (scenario["name"] as? String) ?? "scenario-\(scenarioIndex)"
+    let steps = (scenario["steps"] as? [[String: Any]]) ?? []
+    let store = MemoryCryptoStore()
+    let wire = WireCrypto(token: AppConfig.deviceToken)
+    for (stepIndex, step) in steps.enumerated() {
+        let label = "wire conformance \(scenarioName) step \(stepIndex + 1)"
+        guard let frameB64 = step["frame_b64"] as? String,
+              let frame = Data(base64Encoded: frameB64) else {
+            expect(false, "\(label): invalid frame_b64")
+            continue
+        }
+        guard let directionNumber = step["direction"] as? NSNumber else {
+            expect(false, "\(label): missing direction")
+            continue
+        }
+        let directionInt = directionNumber.intValue
+        guard directionInt == 0 || directionInt == 1 else {
+            expect(false, "\(label): invalid direction \(directionInt)")
+            continue
+        }
+        let direction = UInt8(directionInt)
+        guard let expectObj = step["expect"] as? [String: Any],
+              let expectOk = expectObj["ok"] as? Bool else {
+            expect(false, "\(label): missing expect")
+            continue
+        }
+        if expectOk {
+            guard let expectDuplicate = expectObj["duplicate"] as? Bool,
+                  let expectIdSeen = expectObj["idSeen"] as? Bool,
+                  let expectCounter = (expectObj["counter"] as? NSNumber)?.uint64Value else {
+                expect(false, "\(label): incomplete ok expectation")
+                continue
+            }
+            do {
+                let opened = try wire.openMessageDetailed(frame, direction: direction, store: store)
+                expect(opened.duplicate == expectDuplicate,
+                       "\(label): duplicate expected \(expectDuplicate) got \(opened.duplicate)")
+                let id = opened.object["id"] as? String ?? ""
+                let idSeen = store.seenIds().contains(id)
+                expect(idSeen == expectIdSeen,
+                       "\(label): idSeen expected \(expectIdSeen) got \(idSeen)")
+                let counter = store.highWater(direction: direction)
+                expect(counter == expectCounter,
+                       "\(label): counter expected \(expectCounter) got \(counter)")
+                if !opened.duplicate {
+                    wire.commitId(id, store: store)
+                }
+            } catch let error as WireCryptoError {
+                expect(false, "\(label): unexpected \(wireErrorName(error))")
+            } catch {
+                expect(false, "\(label): unexpected error \(error)")
+            }
+        } else {
+            guard let expectedError = expectObj["error"] as? String else {
+                expect(false, "\(label): missing expected error")
+                continue
+            }
+            do {
+                _ = try wire.openMessageDetailed(frame, direction: direction, store: store)
+                expect(false, "\(label): expected \(expectedError) but ok")
+            } catch let error as WireCryptoError {
+                expect(wireErrorName(error) == expectedError,
+                       "\(label): expected \(expectedError) got \(wireErrorName(error))")
+            } catch {
+                expect(false, "\(label): expected \(expectedError) got \(error)")
+            }
+        }
+    }
+}
 
 // MARK: real HEIC fixture -> capped JPEG re-encode (not passthrough)
 let heicURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("tests/fixtures/real.heic")

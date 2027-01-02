@@ -1,0 +1,164 @@
+{
+  "scenarios": [
+    {
+      "name": "valid frame, direction 0, unseen id, counter 1",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGv1gyyeQphD/JHsu7v1yiIyOGUZBx6IgV04nvw3G6em2oEk2ADCbN0QnSO0neGrcvzzWvVD8Ow==",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "same frame replayed",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGv1gyyeQphD/JHsu7v1yiIyOGUZBx6IgV04nvw3G6em2oEk2ADCbN0QnSO0neGrcvzzWvVD8Ow==",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 1
+          }
+        },
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGv1gyyeQphD/JHsu7v1yiIyOGUZBx6IgV04nvw3G6em2oEk2ADCbN0QnSO0neGrcvzzWvVD8Ow==",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": true,
+            "idSeen": true,
+            "counter": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "unseen id with counter below high-water (epoch resync)",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAUAAAAAHVW1utCavQ5OdCJcloj3I9fzhGWP0VK6Jlb6Q9RoiO4O+03J+Af7sDmah86k4c1CDNwIMhes7Whq0KnHe/Sw4g==",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 5
+          }
+        },
+        {
+          "frame_b64": "AAAAAAAAAAIAAAAA2h0pLI9a9gyaV2w/65mRn8JhBQWaSKZaBRrq3jJOAmo1B5fmlmohvRQBC6VDwFJA+Htcu5aIhuHxu3nYdyc=",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 2
+          }
+        }
+      ]
+    },
+    {
+      "name": "seen id with counter below high-water",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAUAAAAAHVW1utCavQ9OYjUfmcriYIi00jDdwAnwYRCpANcjxatAvgHAs1O8+mrfjY2qqDXsEh5+47mevTj4+5wwaw==",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 5
+          }
+        },
+        {
+          "frame_b64": "AAAAAAAAAAMAAAAAlRkAOcpe/qj7KN5kVQQWa+zlz5i6o+r6IlZoCP8xDKhAzzgcRcaoQcLlRtecYergVCn/Le2oXPBtwun1",
+          "direction": 0,
+          "expect": {
+            "ok": false,
+            "error": "duplicateId"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tampered ciphertext",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGv9gyj6R+QzsKnV44/Rnz5SWX0tJwecuWQAiuAaB8fH8sUQ3H3eUe9NElgoEAxrpeUNZLCAnKb1D",
+          "direction": 0,
+          "expect": {
+            "ok": false,
+            "error": "decryptFailed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "truncated frame",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGv8=",
+          "direction": 0,
+          "expect": {
+            "ok": false,
+            "error": "malformed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "frame with wrong direction bit",
+      "steps": [
+        {
+          "frame_b64": "gAAAAAAAAAEAAAAA41Q8HTouPQPDnd5nPwltoUt0nD1t+R0eHagITaMjKEBth1kQYXA7gaZRdkyL4wZzCNS8fY/57u4mPHKlZNPJ",
+          "direction": 0,
+          "expect": {
+            "ok": false,
+            "error": "badDirection"
+          }
+        }
+      ]
+    },
+    {
+      "name": "two frames in order then first replayed",
+      "steps": [
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGuRzwyuGphD/JHsu7v1yiIyOGUZBx6IgV04nvw3G6emxq0B4EjPRGYeNTQ06GxlKwUnJkg0=",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 1
+          }
+        },
+        {
+          "frame_b64": "AAAAAAAAAAIAAAAA2h0pLI9a9hGNQHAjpYbf3Jc3UFeLE+wdQ0mp3XkDRyRwS56twi138FlPGVkCDDUbCrMQxduW49Blj7g=",
+          "direction": 0,
+          "expect": {
+            "ok": true,
+            "duplicate": false,
+            "idSeen": false,
+            "counter": 2
+          }
+        },
+        {
+          "frame_b64": "AAAAAAAAAAEAAAAA69OPD/FCGuRzwyuGphD/JHsu7v1yiIyOGUZBx6IgV04nvw3G6emxq0B4EjPRGYeNTQ06GxlKwUnJkg0=",
+          "direction": 0,
+          "expect": {
+            "ok": false,
+            "error": "duplicateId"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -50,6 +50,7 @@ for f in \
   android/app/src/main/java/com/synci/app/MediaAssembler.java \
   android/app/src/test/java/com/synci/app/MediaAssemblerTest.java \
   tools/media-chunk.mjs tools/mock-agent.mjs tools/media-acceptance.mjs \
+  tools/gen-wire-conformance.mjs tests/fixtures/wire-conformance.json \
   android/app/src/main/java/com/synci/app/RelayMain.java \
   tests/media-acceptance.sh docs/LIMITS.md docs/MEDIA.md docs/RELAY_LIFECYCLE.md tests/fixtures/real.heic android/app/src/main/assets/harness-real.heic android/app/src/main/java/com/synci/app/DeviceHarness.java; do
   if [ -s "$f" ]; then pass "file $f"; else bad "file $f"; fi
@@ -198,6 +199,9 @@ done
 ck "swift crypto tests" "grep -q 'crypto roundtrip' ios/Tests/main.swift && grep -q 'tamper rejects' ios/Tests/main.swift && grep -q 'counter regression rejected' ios/Tests/main.swift && grep -q 'replay id rejected' ios/Tests/main.swift && grep -q 'clip magic S2CL' ios/Tests/main.swift && grep -q 'clip tag rejected' ios/Tests/main.swift"
 ck "java crypto tests" "grep -q 'roundTripAndTamperAndRegressionAndReplay' android/app/src/test/java/com/synci/app/WireCryptoTest.java && grep -q 'counterRegression' android/app/src/test/java/com/synci/app/WireCryptoTest.java && grep -q 'badMagic' android/app/src/test/java/com/synci/app/WireCryptoTest.java"
 ck "node crypto tests" "grep -q 'wire crypto spec' tests/protocol.test.mjs && grep -q 'clip crypto spec' tests/protocol.test.mjs && grep -q 'counter regression' tests/protocol.test.mjs"
+has "swift wire conformance fixture" ios/Tests/main.swift "tests/fixtures/wire-conformance.json"
+has "java wire conformance fixture" android/app/src/test/java/com/synci/app/WireCryptoTest.java "tests/fixtures/wire-conformance.json"
+has "wire conformance generator protocol token" tools/gen-wire-conformance.mjs "DEVICE_TOKEN"
 
 # ---- transport ----
 has "transport protocol isUp" ios/Sources/Sync2/Core/TransportCore.swift "var isUp: Bool { get }"

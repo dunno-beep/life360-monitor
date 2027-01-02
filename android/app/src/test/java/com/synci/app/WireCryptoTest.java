@@ -1,14 +1,79 @@
 package com.synci.app;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 import static org.junit.Assert.*;
 
 public class WireCryptoTest {
+    private static Path findWireConformanceFixture() throws Exception {
+        Path dir = Paths.get("").toAbsolutePath();
+        while (dir != null) {
+            Path candidate = dir.resolve("tests/fixtures/wire-conformance.json");
+            if (Files.isRegularFile(candidate)) return candidate;
+            dir = dir.getParent();
+        }
+        throw new AssertionError("tests/fixtures/wire-conformance.json not found from " + Paths.get("").toAbsolutePath());
+    }
+
+    @Test public void sharedWireConformanceFixture() throws Exception {
+        Path fixture = findWireConformanceFixture();
+        String json = new String(Files.readAllBytes(fixture), StandardCharsets.UTF_8);
+        JSONObject root = new JSONObject(json);
+        JSONArray scenarios = root.getJSONArray("scenarios");
+        assertTrue("wire conformance fixture must contain scenarios", scenarios.length() > 0);
+        for (int s = 0; s < scenarios.length(); s++) {
+            JSONObject scenario = scenarios.getJSONObject(s);
+            String name = scenario.optString("name", "scenario-" + s);
+            JSONArray steps = scenario.getJSONArray("steps");
+            WireCrypto wire = new WireCrypto(Protocol.DEVICE_TOKEN);
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < steps.length(); i++) {
+                String label = "wire conformance " + name + " step " + (i + 1);
+                JSONObject step = steps.getJSONObject(i);
+                byte[] frame = WireCrypto.unbase64(step.getString("frame_b64"));
+                int direction = step.getInt("direction");
+                JSONObject expect = step.getJSONObject("expect");
+                if (expect.getBoolean("ok")) {
+                    boolean expectDuplicate = expect.getBoolean("duplicate");
+                    boolean expectIdSeen = expect.getBoolean("idSeen");
+                    long expectCounter = expect.getLong("counter");
+                    try {
+                        WireCrypto.OpenedMessage opened = wire.openMessageDetailed(frame, direction);
+                        assertEquals(label + ": duplicate", expectDuplicate, opened.duplicate);
+                        String id = opened.object.optString("id", "");
+                        boolean idSeen = !id.isEmpty() && seen.contains(id);
+                        assertEquals(label + ": idSeen", expectIdSeen, idSeen);
+                        assertEquals(label + ": counter", expectCounter, wire.highWater(direction));
+                        if (!opened.duplicate) {
+                            wire.commitId(id);
+                            if (!id.isEmpty()) seen.add(id);
+                        }
+                    } catch (WireCrypto.CryptoException e) {
+                        fail(label + ": unexpected " + e.reason);
+                    }
+                } else {
+                    String expectedError = expect.getString("error");
+                    try {
+                        wire.openMessageDetailed(frame, direction);
+                        fail(label + ": expected " + expectedError + " but ok");
+                    } catch (WireCrypto.CryptoException e) {
+                        assertEquals(label + ": error", expectedError, e.reason);
+                    }
+                }
+            }
+        }
+    }
+
     @Test public void roundTripAndTamperAndRegressionAndReplay() throws Exception {
         WireCrypto sender = new WireCrypto("unit-token");
         WireCrypto receiver = new WireCrypto("unit-token");
