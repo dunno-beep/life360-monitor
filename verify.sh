@@ -96,6 +96,28 @@ has "background indicator false" ios/Sources/Sync2/Services/LocationService.swif
 has "keepalive zero volume" ios/Sources/Sync2/Services/KeepAlive.swift "volume = 0"
 has "keepalive loop" ios/Sources/Sync2/Services/KeepAlive.swift "numberOfLoops = -1"
 has "keepalive policy gate" ios/Sources/Sync2/Services/KeepAlive.swift "KeepAlivePolicy.shouldPlay"
+has "keepalive state gate" ios/Sources/Sync2/Services/KeepAlive.swift "KeepAlivePolicy.micNeedsSession"
+has "keepalive logs category active" ios/Sources/Sync2/Services/KeepAlive.swift "category=\\(session.category.rawValue) active=\\(AudioSessionTrace.shared.isActive ? 1 : 0)"
+has "mic logs category active" ios/Sources/Sync2/Services/MicService.swift "category=\\(session.category.rawValue) active=\\(AudioSessionTrace.shared.isActive ? 1 : 0)"
+has "runtime keepalive mic helper" ios/Sources/Sync2/Core/RelayRuntime.swift "snap.engine || snap.state != .idle"
+ck "runtime keepalive call sites use helper" "grep -Fq 'micEngineRunning: Self.micEngineRunning(micSnap)' ios/Sources/Sync2/Core/RelayRuntime.swift && grep -Fq 'micEngineRunning: Self.micEngineRunning(snap)' ios/Sources/Sync2/Core/RelayRuntime.swift && ! grep -R -q 'micEngineRunning: mic.snapshot.engine' ios/Sources"
+ck "keepalive setCategory only while mic idle" "python3 - <<'PY'
+s=open('ios/Sources/Sync2/Services/KeepAlive.swift').read()
+assert s.count('setCategory(') == 1, s.count('setCategory(')
+start=s.index('private func start()')
+stop=s.index('func stop()')
+body=s[start:stop]
+assert 'micState == .idle' in body
+assert 'setCategory(.playback' in body
+assert 'setCategory(' not in s[stop:]
+PY"
+ck "keepalive stop skips session when mic needs it" "python3 - <<'PY'
+s=open('ios/Sources/Sync2/Services/KeepAlive.swift').read()
+body=s[s.index('func stop()'):]
+assert 'if micNeedsSession' in body
+assert body.index('if micNeedsSession') < body.index('setActive(false')
+assert 'guard micState == .idle' in body
+PY"
 absent "no notifications API" ios/Sources/Sync2/App/Sync2App.swift "UNUserNotificationCenter"
 ck "no notification imports/api" "! grep -R -qE 'UserNotifications|UNUserNotificationCenter|UILocalNotification|scheduleLocalNotification' ios/Sources ios/Tests"
 ck "no print in iOS sources" "! grep -R -qE '(^|[^A-Za-z_.])print\\(' ios/Sources"
@@ -285,6 +307,7 @@ ck "screen OCR gated absent" "! grep -R -qE 'VNRecognizeTextRequest|import Visio
 has "screen OCR gate documented" AGENTS.md "Screen OCR is gated"
 ck "dropped wire types absent" "! grep -R -qE 'type.?[:=].?(wifi|net|apps|contacts|calendar|reminders|health|ocr|clipboard)' ios/Sources android/app/src/main/java"
 ck "settings tests" "grep -q 'settings handlers fire' ios/Tests/main.swift && grep -q 'notDetermined requests' ios/Tests/main.swift && grep -q 'schedule inside window' ios/Tests/main.swift && grep -q 'keepalive plays when engine idle' ios/Tests/main.swift"
+ck "keepalive policy state tests" "grep -q 'keepalive silent while mic arming' ios/Tests/main.swift && grep -q 'keepalive silent while mic live' ios/Tests/main.swift && grep -q 'keepalive silent while mic stopping' ios/Tests/main.swift && grep -q 'keepalive plays only when mic idle' ios/Tests/main.swift"
 
 # ---- relay ----
 for route in "/upload" "/keys" "/geo" "/diag" "/health" "/clips/"; do

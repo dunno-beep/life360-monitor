@@ -236,6 +236,20 @@ struct MicStateMachine {
 }
 
 struct KeepAlivePolicy {
+    static func micNeedsSession(engine: Bool, state: MicState) -> Bool {
+        engine || state != .idle
+    }
+
+    static func shouldPlay(keepAliveEnabled: Bool, micState: MicState, micEngineRunning: Bool) -> Bool {
+        keepAliveEnabled && !micNeedsSession(engine: micEngineRunning, state: micState)
+    }
+
+    static func shouldPlay(keepAliveEnabled: Bool, snapshot: MicSnapshot) -> Bool {
+        shouldPlay(keepAliveEnabled: keepAliveEnabled,
+                   micState: snapshot.state,
+                   micEngineRunning: snapshot.engine)
+    }
+
     static func shouldPlay(keepAliveEnabled: Bool, micEngineRunning: Bool) -> Bool {
         keepAliveEnabled && !micEngineRunning
     }

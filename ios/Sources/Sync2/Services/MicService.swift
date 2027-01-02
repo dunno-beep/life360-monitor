@@ -109,6 +109,10 @@ final class MicService: NSObject {
         onState?(s)
     }
 
+    private func logSession(_ event: String) {
+        Diag.shared.log("mic session \(event) category=\(session.category.rawValue) active=\(AudioSessionTrace.shared.isActive ? 1 : 0)")
+    }
+
     private func emit(_ transition: MicTransition) {
         updateSnapshot(transition.snapshot)
         Diag.shared.log(transition.snapshot.diagLine)
@@ -164,13 +168,19 @@ final class MicService: NSObject {
             do {
                 // .mixWithOthers allows clip playback without tearing down recording; calls still take the mic.
                 try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth, .mixWithOthers])
+                logSession("set-category-playAndRecord")
                 try session.setActive(true)
+                AudioSessionTrace.shared.setActive(true)
+                logSession("activate")
                 activated = true
                 break
             } catch {
                 lastReason = error.localizedDescription
+                logSession("activation-failed")
                 Diag.shared.log("mic activation failed attempt=\(attempt) reason=\(lastReason)")
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                AudioSessionTrace.shared.setActive(false)
+                logSession("deactivate-after-failure")
                 if attempt < 3 { Thread.sleep(forTimeInterval: 0.3) }
             }
         }
@@ -259,6 +269,8 @@ final class MicService: NSObject {
         if engine.isRunning { engine.stop() }
         engine.reset()
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        AudioSessionTrace.shared.setActive(false)
+        logSession("deactivate")
     }
 
     private func handleBuffer(_ buffer: AVAudioPCMBuffer) {

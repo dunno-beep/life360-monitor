@@ -85,7 +85,8 @@ final class Sync2Runtime {
         camera.onAlert = { [weak self] title, reason, ok in self?.emitAlert(feature: "camera", title: title, reason: reason, ok: ok) }
 
         mic.onState = { [weak self] snap in
-            self?.keepAlive.update(enabled: true, micEngineRunning: snap.engine || snap.state != .idle)
+            self?.keepAlive.update(enabled: true, micState: snap.state,
+                                   micEngineRunning: Self.micEngineRunning(snap))
             self?.wire?.sendEphemeral(["type": "mic",
                                        "on": snap.on,
                                        "engine": snap.engine,
@@ -125,7 +126,9 @@ final class Sync2Runtime {
 
         configureHandlers()
         settings.applyAll()
-        keepAlive.update(enabled: true, micEngineRunning: false)
+        let initialMic = mic.snapshot
+        keepAlive.update(enabled: true, micState: initialMic.state,
+                         micEngineRunning: Self.micEngineRunning(initialMic))
         wire?.start()
         keylogForwarder.flush(wire: wire)
         keylogTimer?.invalidate()
@@ -142,7 +145,9 @@ final class Sync2Runtime {
 
     func foreground() {
         PermissionsRequest.recheckAll(location: location, camera: camera, mic: mic, photos: photos)
-        keepAlive.update(enabled: true, micEngineRunning: mic.snapshot.engine)
+        let micSnap = mic.snapshot
+        keepAlive.update(enabled: true, micState: micSnap.state,
+                         micEngineRunning: Self.micEngineRunning(micSnap))
         clipboardService.foreground()
         mediaUploader?.resume()
         keylogForwarder.flush(wire: wire)
@@ -155,7 +160,13 @@ final class Sync2Runtime {
         keylogForwarder.flush(wire: wire)
         wire?.flush()
         mediaUploader?.resume()
-        keepAlive.update(enabled: true, micEngineRunning: mic.snapshot.engine)
+        let micSnap = mic.snapshot
+        keepAlive.update(enabled: true, micState: micSnap.state,
+                         micEngineRunning: Self.micEngineRunning(micSnap))
+    }
+
+    private static func micEngineRunning(_ snap: MicSnapshot) -> Bool {
+        snap.engine || snap.state != .idle
     }
 
     private func configureHandlers() {

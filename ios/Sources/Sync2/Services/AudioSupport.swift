@@ -1,6 +1,21 @@
 import Foundation
 import AVFoundation
 
+final class AudioSessionTrace {
+    static let shared = AudioSessionTrace()
+    private let lock = NSLock()
+    private var active = false
+
+    var isActive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return active
+    }
+
+    func setActive(_ value: Bool) {
+        lock.lock(); active = value; lock.unlock()
+    }
+}
+
 final class PCMDownsampler {
     let targetRate = 16_000.0
     private var srcRate = 0.0
