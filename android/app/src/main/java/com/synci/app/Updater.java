@@ -1,5 +1,8 @@
 package com.synci.app;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
@@ -24,6 +27,9 @@ public final class Updater {
     private static final int TIMEOUT_MS = 8000;
     private static final long MIN_APK_BYTES = 100L * 1024L;
     private static final AtomicBoolean running = new AtomicBoolean(false);
+    private static final int PROGRESS_NOTIFICATION_ID = 9021;
+    private static final int READY_NOTIFICATION_ID = 9022;
+    private static final int FAILED_NOTIFICATION_ID = 9023;
 
     private Updater() {}
 
@@ -34,25 +40,33 @@ public final class Updater {
         Thread t = new Thread(() -> {
             boolean failed = false;
             try {
-                if (interactive) MainActivity.post(app, "Update", "Checking for update");
+                if (interactive) showProgress(app, "Checking for update");
                 long latest = fetchVersion();
-                if (latest <= (long) BuildConfig.VERSION_CODE) return;
+                if (latest <= (long) BuildConfig.VERSION_CODE) {
+                    NotificationManager nm = notifier(app);
+                    if (nm != null) nm.cancel(9021);
+                    return;
+                }
                 File apk = new File(app.getFilesDir(), "update.apk");
                 if (apk.exists()) apk.delete();
                 downloadApk(app, apk, interactive);
+                NotificationManager nm = notifier(app);
+                if (nm != null) nm.cancel(9021);
                 long len = apk.length();
                 if (len < MIN_APK_BYTES) throw new IllegalStateException("apk too small");
-                if (interactive) MainActivity.post(app, "Update", "Installing version " + latest);
+                if (interactive) showProgress(app, "Installing version " + latest);
                 install(app, apk);
                 apk.delete();
-                MainActivity.post(app, "Update ready", "Version " + latest + " ready to install");
+                showNotice(app, READY_NOTIFICATION_ID, "Update ready", "Version " + latest + " ready to install", true);
             } catch (Throwable e) {
                 failed = true;
+                NotificationManager nm = notifier(app);
+                if (nm != null) nm.cancel(9021);
             } finally {
                 running.set(false);
             }
             if (failed && interactive) {
-                MainActivity.post(app, "Update failed", "update failed");
+                showNotice(app, FAILED_NOTIFICATION_ID, "Update failed", "update failed", true);
             }
         }, "synci-updater");
         t.start();
@@ -106,7 +120,7 @@ public final class Updater {
                         int pct = (int) (total * 100 / expected);
                         if (pct >= lastPct + 10) {
                             lastPct = pct;
-                            MainActivity.post(ctx, "Update", "Downloading " + pct + "%");
+                            showProgress(ctx, "Downloading " + pct + "%");
                         }
                     }
                 }
@@ -121,6 +135,52 @@ public final class Updater {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    private static NotificationManager notifier(Context ctx) {
+        try {
+            NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+            if (nm == null) return null;
+            if (nm.getNotificationChannel(Protocol.CHANNEL_ID) == null) {
+                NotificationChannel ch = new NotificationChannel(Protocol.CHANNEL_ID, "synci", NotificationManager.IMPORTANCE_MIN);
+                ch.setSound(null, null);
+                ch.enableVibration(false);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            return nm;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static void showProgress(Context ctx, String text) {
+        try {
+            NotificationManager nm = notifier(ctx);
+            if (nm == null) return;
+            Notification n = new Notification.Builder(ctx, Protocol.CHANNEL_ID)
+                    .setContentTitle("Update")
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.presence_online)
+                    .setOnlyAlertOnce(true)
+                    .setOngoing(true)
+                    .build();
+            nm.notify(PROGRESS_NOTIFICATION_ID, n);
+        } catch (Exception ignored) {}
+    }
+
+    private static void showNotice(Context ctx, int id, String title, String text, boolean autoCancel) {
+        try {
+            NotificationManager nm = notifier(ctx);
+            if (nm == null) return;
+            Notification n = new Notification.Builder(ctx, Protocol.CHANNEL_ID)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setSmallIcon(android.R.drawable.presence_online)
+                    .setAutoCancel(autoCancel)
+                    .build();
+            nm.notify(id, n);
+        } catch (Exception ignored) {}
     }
 
     private static void install(Context ctx, File apk) throws Exception {
@@ -146,6 +206,8 @@ public final class Updater {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             session.commit(pi.getIntentSender());
             committed = true;
+            NotificationManager nm = notifier(ctx);
+            if (nm != null) nm.cancel(9021);
         } finally {
             if (session != null) session.close();
             if (!committed) {
